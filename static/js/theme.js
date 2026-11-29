@@ -12,7 +12,14 @@ export function getTheme() {
     return root.getAttribute("data-theme") === "light" ? "light" : "dark";
 }
 
+let switchTimer = 0;
+
 export function setTheme(theme) {
+    // Fondu des couleurs pendant le changement (voir .theme-switching dans base.css)
+    root.classList.add("theme-switching");
+    clearTimeout(switchTimer);
+    switchTimer = setTimeout(() => root.classList.remove("theme-switching"), 320);
+
     root.setAttribute("data-theme", theme);
     try {
         localStorage.setItem(THEME_KEY, theme);

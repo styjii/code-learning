@@ -6,6 +6,7 @@
 :root {
     --font-sans: "Noto Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
     --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --font-heading: "Bricolage Grotesque", var(--font-sans);
 
     --radius-sm: 6px;
     --radius: 10px;
@@ -64,6 +65,22 @@
     --tok-hl: #fff8c5;
 
     --section-bg: linear-gradient(135deg, #eef3ff, #f7f0ff);
+
+    /* Cours : encadrés sémantiques (la teinte de fond et de titre est dérivée de --c-*) */
+    --c-note: #2a6bd8;
+    --c-tip: #1b8559;
+    --c-warning: #b5620a;
+    --c-danger: #c5334a;
+    --c-important: #b2337e;
+    --c-definition: #0e7a85;
+    --c-example: #6f55d0;
+    --c-version: #5b6a7e;
+
+    --mark-bg: #fff1a8;
+    --mark-fg: #3b2f00;
+    --doc-quote-border: #b8c1ce;
+    --doc-row-alt: #f7f8fa;
+    --doc-scroll-shadow: rgba(16, 24, 40, 0.16);
 }
 
 /* ---------- Sombre ---------- */
@@ -116,6 +133,22 @@
     --tok-hl: #2d333b;
 
     --section-bg: linear-gradient(135deg, #17203a, #231a3a);
+
+    /* Cours : encadrés sémantiques (la teinte de fond et de titre est dérivée de --c-*) */
+    --c-note: #7ba5ff;
+    --c-tip: #4cc38a;
+    --c-warning: #e5a53d;
+    --c-danger: #f27384;
+    --c-important: #f080b9;
+    --c-definition: #47c4d1;
+    --c-example: #ad9bf6;
+    --c-version: #9fb0c4;
+
+    --mark-bg: #4d4212;
+    --mark-fg: #ffeeb0;
+    --doc-quote-border: #4a566a;
+    --doc-row-alt: #181f29;
+    --doc-scroll-shadow: rgba(0, 0, 0, 0.55);
 }
 
 /* ---------- Alias utilisés par l'éditeur ---------- */

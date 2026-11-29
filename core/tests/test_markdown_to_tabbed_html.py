@@ -163,3 +163,60 @@ def test_html_transform_to_tabs(tmp_path: Path) -> None:
     assert '<ul class="tab-bar"' in result
     assert '<div class="tab-content"' in result
     assert 'id="tab-one"' in result and 'id="tab-two"' in result
+
+
+# ---------------------------------------------------------------------------
+# Encadrés et listes de tâches (design des cours)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("label, expected", [
+    ("Attention.", "warning"),
+    ("Piège classique", "warning"),
+    ("Astuce", "tip"),
+    ("Bonne pratique", "tip"),
+    ("Définition — idempotence.", "definition"),
+    ("À retenir.", "important"),
+    ("Règle d'or", "important"),
+    ("À éviter.", "danger"),
+    ("Sécurité", "security"),
+    ("Note de version.", "version"),
+    ("Version 16.", "version"),
+    ("Note de vérification.", "note"),
+    ("Exemple", "example"),
+    ("Libellé inconnu", "note"),
+])
+def test_callout_type_from_label(label: str, expected: str) -> None:
+    from core.markdown_to_tabbed_html import callout_type
+    assert callout_type(label) == expected
+
+
+def test_labelled_quote_becomes_callout(tmp_path: Path) -> None:
+    """Une citation introduite par un libellé en gras devient un encadré typé ; les autres restent des citations."""
+    md = tmp_path / "doc.md"
+    md.write_text("# A\n\n> **Attention.** Ne jamais faire ça.\n\nTexte entre les deux.\n\n> Une citation simple.\n", encoding="utf-8")
+    soup = BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
+    quotes = soup.find_all("blockquote")
+    assert quotes[0]["class"] == ["callout", "callout-warning"]
+    assert quotes[0]["data-callout"] == "warning"
+    assert quotes[0].select_one("strong.callout-label").text == "Attention."
+    assert "callout" not in (quotes[1].get("class") or [])
+
+
+def test_task_list_items_become_checkboxes(tmp_path: Path) -> None:
+    md = tmp_path / "doc.md"
+    md.write_text("# A\n\n- [ ] À faire\n- [x] Fait\n", encoding="utf-8")
+    soup = BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
+    boxes = soup.select("li.task-item > input.task-box")
+    assert len(boxes) == 2
+    assert not boxes[0].has_attr("checked") and boxes[1].has_attr("checked")
+    assert "[ ]" not in soup.get_text() and "[x]" not in soup.get_text()
+    assert "task-list" in soup.find("ul")["class"]
+
+
+def test_mixed_list_is_not_a_task_list(tmp_path: Path) -> None:
+    """Une liste mêlant éléments simples et cases à cocher garde son aspect de liste normale."""
+    md = tmp_path / "doc.md"
+    md.write_text("# A\n\n- Simple\n- [ ] Tâche\n", encoding="utf-8")
+    soup = BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
+    assert "task-list" not in (soup.find("ul").get("class") or [])
+    assert soup.select_one("li.task-item")

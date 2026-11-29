@@ -1,5 +1,7 @@
 /**
- * Améliorations du contenu Markdown : ancres de titres, tableaux défilants, liens externes.
+ * Améliorations du contenu Markdown : ancres de titres (h2 à h6), tableaux défilants, liens externes.
+ * Les encadrés (note, astuce, attention…) et les cases à cocher sont produits côté serveur
+ * (core/markdown_to_tabbed_html.py).
  */
 export class MarkdownEnhancer {
     static init() {
@@ -9,7 +11,7 @@ export class MarkdownEnhancer {
     }
 
     static addHeadingAnchors() {
-        document.querySelectorAll(".markdown-body :is(h2, h3, h4)").forEach((heading) => {
+        document.querySelectorAll(".markdown-body :is(h2, h3, h4, h5, h6)").forEach((heading) => {
             if (!heading.id || heading.classList.contains("section-title")) return;
             const anchor = document.createElement("a");
             anchor.className = "heading-anchor";
@@ -25,6 +27,10 @@ export class MarkdownEnhancer {
             if (table.parentElement.classList.contains("table-scroll")) return;
             const wrapper = document.createElement("div");
             wrapper.className = "table-scroll";
+            // Région défilante : atteignable au clavier pour pouvoir la faire défiler
+            wrapper.tabIndex = 0;
+            wrapper.setAttribute("role", "region");
+            wrapper.setAttribute("aria-label", "Tableau (défilement horizontal)");
             table.replaceWith(wrapper);
             wrapper.appendChild(table);
         });

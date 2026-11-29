@@ -30,11 +30,12 @@ Dépendances : ``markdown``, ``beautifulsoup4``, ``pygments``.
 """
 
 import re
+import unicodedata
 from pathlib import Path
 from typing import List, Optional, Set, Union
 
 import markdown
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, NavigableString, Tag
 from markdown.extensions.extra import ExtraExtension
 from markdown.extensions.fenced_code import FencedCodeExtension
 from markdown.extensions.tables import TableExtension
@@ -42,7 +43,7 @@ from markdown.extensions.tables import TableExtension
 from core.highlighted_code_extension import CodeHiliteWithLanguage
 
 # À incrémenter quand le format du HTML produit change : les pages en base sont régénérées.
-CONVERTER_VERSION = "3"
+CONVERTER_VERSION = "4"
 
 _NON_SLUG_CHARS = re.compile(r"[^\w\s-]", re.UNICODE)
 _SPACES = re.compile(r"\s")
@@ -56,6 +57,81 @@ def slugify(text: str, separator: str = "-") -> str:
 
 def _toc_slugify(value: str, separator: str) -> str:
     return slugify(value, separator)
+
+
+# Encadrés : une citation dont la première ligne est un libellé en gras (« > **Attention.** … »)
+# devient un encadré typé. Les règles sont testées dans l'ordre, sur le libellé sans accent ni casse.
+_CALLOUT_RULES = [
+    (re.compile(r"^(exemple|cas pratique|demo)"), "example"),
+    (re.compile(r"^(definition|analogie|equivalence|vocabulaire|terminologie)"), "definition"),
+    (re.compile(r"^(astuce|bonne pratique|conseil|bon reflexe|recommandation|a faire)"), "tip"),
+    (re.compile(r"^(securite|faille|risque)"), "security"),
+    (re.compile(r"^(danger|erreur|interdit|jamais|a eviter|retire|supprime|deprecie|obsolete)"), "danger"),
+    (re.compile(r"^(attention|piege|avertissement|warning|prudence|limite)"), "warning"),
+    (re.compile(r"^(important|a retenir|regle|retenir|essentiel|a savoir|en resume)"), "important"),
+    (re.compile(r"^(version|note de version|a jour|aujourd|mise a jour|nouveaute|disponible)"), "version"),
+]
+_DEFAULT_CALLOUT = "note"
+_TASK_MARK = re.compile(r"^\s*\[([ xX])\]\s+")
+
+
+def _fold(text: str) -> str:
+    """Minuscules sans accents ni ponctuation initiale (« À éviter. » -> « a eviter »)."""
+    decomposed = unicodedata.normalize("NFD", text.strip().lower())
+    plain = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return re.sub(r"^[^a-z0-9]+", "", plain.replace("\u2019", "'"))
+
+
+def callout_type(label: str) -> str:
+    """Type d'encadré (note, tip, warning, danger, security, important, definition, example, version)."""
+    folded = _fold(label)
+    for pattern, kind in _CALLOUT_RULES:
+        if pattern.match(folded):
+            return kind
+    return _DEFAULT_CALLOUT
+
+
+def _decorate_callouts(soup: BeautifulSoup) -> None:
+    """Ajoute les classes ``callout callout-<type>`` aux citations introduites par un libellé en gras."""
+    for quote in soup.find_all("blockquote"):
+        first = next((c for c in quote.children if isinstance(c, Tag)), None)
+        if first is None or first.name != "p":
+            continue
+        lead = next((c for c in first.contents if not (isinstance(c, NavigableString) and not c.strip())), None)
+        if not isinstance(lead, Tag) or lead.name != "strong":
+            continue
+        kind = callout_type(lead.get_text())
+        quote["class"] = (quote.get("class") or []) + ["callout", f"callout-{kind}"]
+        quote["data-callout"] = kind
+        lead["class"] = (lead.get("class") or []) + ["callout-label"]
+
+
+def _decorate_task_lists(soup: BeautifulSoup) -> None:
+    """Transforme ``- [ ] texte`` / ``- [x] texte`` en cases à cocher (non mémorisées)."""
+    for item in soup.find_all("li"):
+        holder = item.find("p", recursive=False) or item
+        first = next((c for c in holder.contents if not (isinstance(c, NavigableString) and not c.strip())), None)
+        if not isinstance(first, NavigableString):
+            continue
+        match = _TASK_MARK.match(str(first))
+        if not match:
+            continue
+
+        first.replace_with(NavigableString(str(first)[match.end():]))
+        box = soup.new_tag("input", type="checkbox", **{"class": "task-box"})
+        box["aria-label"] = (item.get_text(" ", strip=True)[:80] or "Élément de liste")
+        if match.group(1).lower() == "x":
+            box["checked"] = "checked"
+        holder.insert(0, box)
+
+        item["class"] = (item.get("class") or []) + ["task-item"]
+
+    # Une liste n'est une « liste de tâches » que si tous ses éléments le sont
+    # (Python-Markdown fusionne parfois des listes voisines en une seule).
+    for lst in soup.find_all(["ul", "ol"]):
+        items = lst.find_all("li", recursive=False)
+        if items and all("task-item" in (li.get("class") or []) for li in items):
+            lst["class"] = (lst.get("class") or []) + ["task-list"]
 
 
 class _TabTransformer:
@@ -114,6 +190,9 @@ class _TabTransformer:
             return html
 
         used_ids: Set[str] = {t["id"] for t in soup.find_all(id=True)}
+
+        _decorate_callouts(soup)
+        _decorate_task_lists(soup)
 
         # 1. Titre du document + introduction
         title: Optional[Tag] = None
