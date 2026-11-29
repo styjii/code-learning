@@ -37,29 +37,47 @@ export class CodeBlockUtils {
         }
     }
 
+    /**
+     * Les blocs arrivent déjà décorés du serveur (cadre + en-tête, voir core/markdown_to_tabbed_html.py) :
+     * on branche seulement le bouton « Copier ». Un bloc sans en-tête (ancien contenu en cache) est complété.
+     */
     static initCodeBlockHeaders() {
         document.querySelectorAll(".markdown-body pre").forEach((pre) => {
-            if (pre.closest(".code-block")) return;
             const code = pre.querySelector("code") ?? pre;
 
-            let host = pre.parentElement;
-            if (!host.classList.contains("codehilite")) {
-                host = document.createElement("div");
-                pre.replaceWith(host);
-                host.appendChild(pre);
+            let host = pre.closest(".code-block");
+            if (!host) {
+                host = pre.parentElement;
+                if (!host.classList.contains("codehilite")) {
+                    host = document.createElement("div");
+                    pre.replaceWith(host);
+                    host.appendChild(pre);
+                }
+                host.classList.add("code-block");
             }
-            host.classList.add("code-block");
 
-            const header = document.createElement("div");
-            header.className = "code-header";
-            const label = document.createElement("span");
-            label.className = "code-lang";
-            label.textContent = CodeBlockUtils.getLang(code);
+            let button = host.querySelector(".copy-button");
+            if (!button) {
+                const header = document.createElement("div");
+                header.className = "code-header";
+                const label = document.createElement("span");
+                label.className = "code-lang";
+                label.textContent = CodeBlockUtils.getLang(code);
 
-            const button = document.createElement("button");
-            button.type = "button";
-            button.className = "copy-button";
-            button.innerHTML = `${COPY_ICON}<span>Copier</span>`;
+                button = document.createElement("button");
+                button.type = "button";
+                button.className = "copy-button";
+                button.innerHTML = `${COPY_ICON}<span>Copier</span>`;
+
+                const actions = document.createElement("div");
+                actions.className = "code-actions";
+                actions.append(button);
+                header.append(label, actions);
+                host.insertBefore(header, pre);
+            }
+
+            if (button.dataset.bound) return;
+            button.dataset.bound = "1";
             button.addEventListener("click", async () => {
                 await CodeBlockUtils.copy(host.runApi?.getValue() ?? code.textContent.replace(/\n$/, ""));
                 button.classList.add("is-done");
@@ -69,12 +87,6 @@ export class CodeBlockUtils {
                     button.innerHTML = `${COPY_ICON}<span>Copier</span>`;
                 }, 1800);
             });
-
-            const actions = document.createElement("div");
-            actions.className = "code-actions";
-            actions.append(button);
-            header.append(label, actions);
-            host.insertBefore(header, pre);
         });
     }
 }

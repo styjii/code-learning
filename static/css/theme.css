@@ -81,6 +81,20 @@
     --doc-quote-border: #b8c1ce;
     --doc-row-alt: #f7f8fa;
     --doc-scroll-shadow: rgba(16, 24, 40, 0.16);
+
+    /* Cours : couleurs du contenu (un ton par niveau de titre) */
+    --doc-h1a: #1f3fb0;
+    --doc-h1b: #6d3fc0;
+    --doc-h2: #2248b8;
+    --doc-h3: #0f766e;
+    --doc-h4: #6d3fc0;
+    --doc-h5: #a35a08;
+    --doc-h6: #586577;
+    --doc-strong: #8a4b08;
+    --doc-em: #0f766e;
+    --doc-code-fg: #a8265c;
+    --doc-code-bg: #fbeaf1;
+    --doc-th: #1f3fb0;
 }
 
 /* ---------- Sombre ---------- */
@@ -149,6 +163,20 @@
     --doc-quote-border: #4a566a;
     --doc-row-alt: #181f29;
     --doc-scroll-shadow: rgba(0, 0, 0, 0.55);
+
+    /* Cours : couleurs du contenu (un ton par niveau de titre) */
+    --doc-h1a: #9bb9ff;
+    --doc-h1b: #c9aefc;
+    --doc-h2: #8fb0ff;
+    --doc-h3: #4fd1b5;
+    --doc-h4: #b79bff;
+    --doc-h5: #e8b05a;
+    --doc-h6: #9aa6b8;
+    --doc-strong: #f3c98b;
+    --doc-em: #7dd3c0;
+    --doc-code-fg: #f4a3c0;
+    --doc-code-bg: #2a1d2c;
+    --doc-th: #9bb9ff;
 }
 
 /* ---------- Alias utilisés par l'éditeur ---------- */

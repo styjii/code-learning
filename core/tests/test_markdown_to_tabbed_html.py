@@ -220,3 +220,17 @@ def test_mixed_list_is_not_a_task_list(tmp_path: Path) -> None:
     soup = BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
     assert "task-list" not in (soup.find("ul").get("class") or [])
     assert soup.select_one("li.task-item")
+
+
+def test_code_blocks_are_decorated_server_side(tmp_path: Path) -> None:
+    """Le cadre et l'en-tête des blocs de code sont dans le HTML : pas de saut au chargement."""
+    md = tmp_path / "doc.md"
+    md.write_text("# A\n\n```python\nprint(1)\n```\n\n```\nbrut\n```\n", encoding="utf-8")
+    soup = BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
+    blocks = soup.select("div.code-block")
+    assert len(blocks) == 2
+    assert [b.select_one(".code-lang").text for b in blocks] == ["Python", "Texte"]
+    for block in blocks:
+        assert block.select_one(".code-header .code-actions button.copy-button")
+        assert block.find("pre") and block.find("pre").find_previous_sibling(class_="code-header")
+    assert len(soup.select(".code-block .code-block")) == 0

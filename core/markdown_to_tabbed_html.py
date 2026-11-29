@@ -43,7 +43,7 @@ from markdown.extensions.tables import TableExtension
 from core.highlighted_code_extension import CodeHiliteWithLanguage
 
 # À incrémenter quand le format du HTML produit change : les pages en base sont régénérées.
-CONVERTER_VERSION = "4"
+CONVERTER_VERSION = "5"
 
 _NON_SLUG_CHARS = re.compile(r"[^\w\s-]", re.UNICODE)
 _SPACES = re.compile(r"\s")
@@ -104,6 +104,65 @@ def _decorate_callouts(soup: BeautifulSoup) -> None:
         quote["class"] = (quote.get("class") or []) + ["callout", f"callout-{kind}"]
         quote["data-callout"] = kind
         lead["class"] = (lead.get("class") or []) + ["callout-label"]
+
+
+# Libellés de langage affichés dans l'en-tête des blocs de code (même table que CodeBlockUtils.js)
+_CODE_LABELS = {
+    "js": "JavaScript", "javascript": "JavaScript", "ts": "TypeScript", "typescript": "TypeScript",
+    "py": "Python", "python": "Python", "pycon": "Python", "html": "HTML", "css": "CSS", "json": "JSON",
+    "php": "PHP", "c": "C", "cpp": "C++", "sql": "SQL", "yaml": "YAML", "yml": "YAML", "xml": "XML",
+    "bash": "Terminal", "sh": "Terminal", "shell": "Terminal", "console": "Terminal", "powershell": "PowerShell",
+    "django": "Django", "jinja": "Jinja", "diff": "Diff", "md": "Markdown", "markdown": "Markdown",
+    "text": "Texte", "txt": "Texte", "ini": "INI", "toml": "TOML", "scss": "SCSS", "java": "Java",
+}
+_LANG_CLASS = re.compile(r"language-([\w+#-]+)")
+_COPY_ICON = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+    'stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/>'
+    '<path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>'
+)
+
+
+def _code_label(code: Tag) -> str:
+    match = _LANG_CLASS.search(" ".join(code.get("class") or []))
+    if not match:
+        return "Texte"
+    lang = match.group(1).lower()
+    return _CODE_LABELS.get(lang, lang[:1].upper() + lang[1:])
+
+
+def _decorate_code_blocks(soup: BeautifulSoup) -> None:
+    """
+    Enveloppe chaque ``<pre>`` dans ``div.code-block`` et lui donne son en-tête (langage + bouton Copier).
+
+    Rendu côté serveur : le bloc a sa forme définitive dès le premier affichage, sans saut de mise
+    en page quand le JavaScript démarre (CodeBlockUtils.js ne fait plus que brancher le bouton).
+    """
+    for pre in soup.find_all("pre"):
+        if pre.find_parent(class_="code-block"):
+            continue
+        code = pre.find("code") or pre
+
+        host = pre.parent
+        if host is None or "codehilite" not in (host.get("class") or []):
+            host = soup.new_tag("div")
+            pre.replace_with(host)
+            host.append(pre)
+        host["class"] = (host.get("class") or []) + ["code-block"]
+
+        header = soup.new_tag("div", **{"class": "code-header"})
+        label = soup.new_tag("span", **{"class": "code-lang"})
+        label.string = _code_label(code)
+        button = soup.new_tag("button", type="button", **{"class": "copy-button"})
+        button.append(BeautifulSoup(_COPY_ICON, "html.parser"))
+        text = soup.new_tag("span")
+        text.string = "Copier"
+        button.append(text)
+        actions = soup.new_tag("div", **{"class": "code-actions"})
+        actions.append(button)
+        header.append(label)
+        header.append(actions)
+        host.insert(host.contents.index(pre), header)
 
 
 def _decorate_task_lists(soup: BeautifulSoup) -> None:
@@ -193,6 +252,7 @@ class _TabTransformer:
 
         _decorate_callouts(soup)
         _decorate_task_lists(soup)
+        _decorate_code_blocks(soup)
 
         # 1. Titre du document + introduction
         title: Optional[Tag] = None

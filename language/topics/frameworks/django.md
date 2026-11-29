@@ -931,6 +931,130 @@ urlpatterns = [
 - **L'ordre compte** : placez les motifs **les plus spécifiques d'abord** (`nouveau/` avant `<slug:slug>/`, sinon `nouveau` serait pris pour un slug).
 - Une **vue basée sur une classe** se branche toujours avec `.as_view()`.
 
+## `path()`, `re_path()` et `include()` en détail *(ajout)*
+
+### Comment Django résout une requête
+
+1. Django détermine l'**URLconf racine** : la valeur de `ROOT_URLCONF`, **sauf** si la requête porte un attribut `request.urlconf` (posé par un middleware) qui la remplace.
+2. Il charge ce module et cherche la variable **`urlpatterns`** : une **liste** d'instances de `django.urls.path()` et/ou `re_path()`.
+3. Il parcourt les motifs **dans l'ordre** et s'arrête au **premier** qui correspond au **`path_info`** de la requête (sans domaine, sans chaîne de requête, sans méthode).
+4. Il appelle la vue avec : la **`HttpRequest`**, les valeurs capturées (en **arguments nommés** pour `path()` et les groupes nommés de `re_path()`), puis les éventuels `kwargs` supplémentaires.
+5. Si aucun motif ne convient, ou si la vue lève `Http404`, Django appelle la vue d'erreur `handler404`.
+
+### Signatures
+
+```python
+path(route, view, kwargs=None, name=None)
+re_path(route, view, kwargs=None, name=None)
+include(module, namespace=None)                      # module (chaîne ou objet), liste de motifs, ou tuple (liste, app_name)
+```
+
+| Paramètre | Rôle |
+| --- | --- |
+| `route` | Motif de l'URL. Pour `path()` : une chaîne avec convertisseurs `<type:nom>`, **sans** barre oblique initiale (`"blog/"`, pas `"/blog/"`). Pour `re_path()` : une expression régulière. Peut être une chaîne « paresseuse » traduite (`gettext_lazy`) |
+| `view` | Une vue (fonction ou `Classe.as_view()`), le résultat de `include(...)`, ou une liste de motifs |
+| `kwargs` | Dictionnaire d'**arguments supplémentaires** transmis à la vue (valeurs fixes) |
+| `name` | Nom de la route, pour l'**inversion** (`reverse`, `{% url %}`) ; à rendre **unique** dans son espace de noms |
+
+```python
+# apps/blog/urls.py
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    # kwargs supplémentaires : la même vue sert deux URL avec un paramètre fixe différent
+    path("brouillons/", views.ListeArticles.as_view(), {"statut": "brouillon"}, name="brouillons"),
+    path("publies/", views.ListeArticles.as_view(), {"statut": "publie"}, name="publies"),
+]
+```
+
+```python
+# apps/blog/views.py
+class ListeArticles(ListView):
+    def get_queryset(self):
+        return Article.objects.filter(statut=self.kwargs["statut"])   # les kwargs de l'URL sont dans self.kwargs
+```
+
+En cas de **conflit** entre un argument capturé et un `kwargs` supplémentaire de même nom, c'est la valeur **supplémentaire** qui l'emporte.
+
+### `re_path()` : règles précises
+
+- Le motif est une expression régulière Python **appliquée avec `re.search`** : écrivez explicitement `^` (début) et `$` (fin) quand vous voulez une correspondance exacte.
+- **Groupes nommés** `(?P<annee>[0-9]{4})` → arguments **nommés** de la vue, en `str` (aucune conversion). **Groupes non nommés** `([0-9]{4})` → arguments **positionnels** ; si le motif contient au moins un groupe nommé, les groupes non nommés sont **ignorés**.
+- Pas de conversion de type : `annee` reste une chaîne.
+- Une URL contenant une alternative `|` peut être **reconnue** mais pas **inversée** (`reverse` ne sait pas choisir).
+- Un `re_path` qui sert de préfixe à `include()` ne doit **pas** se terminer par `$` (le reste de l'URL ne pourrait plus être résolu).
+
+```python
+from django.urls import re_path
+from . import views
+
+urlpatterns = [
+    re_path(r"^archives/(?P<annee>[0-9]{4})/(?P<mois>0[1-9]|1[0-2])/$", views.archives, name="archives-mois"),
+]
+```
+
+### `include()` : formes acceptées
+
+| Forme | Effet |
+| --- | --- |
+| `include("apps.blog.urls")` | Charge le module ; son `app_name` (s'il existe) devient l'**espace de noms d'application** |
+| `include([path(...), path(...)])` | Liste de motifs **en ligne** (utile pour factoriser un préfixe) |
+| `include((liste, "blog"))` | Tuple *(motifs, app_name)* : définit l'espace de noms d'application sans `app_name` dans le module |
+| `include("apps.blog.urls", namespace="blog-v2")` | Définit l'**espace de noms d'instance** ; le module doit déclarer un `app_name` (sinon `ImproperlyConfigured`) |
+
+```python
+# config/urls.py
+from django.urls import include, path
+
+urlpatterns = [
+    path("blog/", include("apps.blog.urls")),
+    path("articles/<int:article_pk>/", include([                    # préfixe commun factorisé
+        path("commentaires/", views.commentaires, name="commentaires"),
+        path("commentaires/<int:pk>/", views.commentaire, name="commentaire"),
+    ])),
+    path("api/v1/", include("apps.blog.urls_api"), {"version": 1}),  # kwargs transmis à CHAQUE route incluse
+]
+```
+
+- Les paramètres capturés par le **préfixe** (`article_pk`) sont **transmis** à toutes les vues incluses : celles-ci doivent les accepter.
+- Les `kwargs` supplémentaires d'un `include()` sont passés à **chaque** vue de l'URLconf incluse (elles doivent tous les accepter, sinon `TypeError`).
+- Un module peut être inclus **plusieurs fois** sous des préfixes différents ; combinez alors `namespace=` pour distinguer les instances.
+
+### Espaces de noms : application et instance
+
+> **Définition.** Un **espace de noms d'application** (`app_name`) identifie *l'application* qui fournit des routes (`blog`). Un **espace de noms d'instance** (`namespace=`) identifie *un déploiement particulier* de cette application (par exemple deux sites d'administration). Par défaut, l'instance porte le même nom que l'application.
+
+```python
+# config/urls.py : deux instances de la même application
+urlpatterns = [
+    path("blog-public/", include("apps.blog.urls", namespace="blog-public")),
+    path("blog-interne/", include("apps.blog.urls", namespace="blog-interne")),
+]
+```
+
+Pour résoudre `reverse("blog:detail", kwargs={"pk": 1})`, Django applique cette **stratégie** :
+
+1. Il cherche l'**application** `blog`. Si aucune n'existe : `NoReverseMatch`.
+2. Si un **indice d'application courante** est fourni (`current_app="blog-interne"`, ou `request.current_app`, que la balise `{% url %}` utilise automatiquement), il choisit **cette instance**.
+3. Sinon, il prend l'**instance par défaut** : celle dont l'espace de noms d'instance **égale** l'`app_name`.
+4. Sinon, la **dernière** instance déployée (la dernière du `urlpatterns`).
+
+Les espaces de noms peuvent s'**imbriquer** (`admin:blog:article_changelist` : `admin` contient `blog` qui contient la route). Avec le site d'administration, `AdminSite(name="admin-interne")` crée une instance qui s'atteint par `admin-interne:index`.
+
+```python
+# Dans une vue d'une instance précise : orienter la résolution
+from django.shortcuts import render
+
+def vue(request):
+    request.current_app = "blog-interne"          # {% url "blog:liste" %} dans le template ciblera cette instance
+    return render(request, "blog/liste.html")
+```
+
+### URLconf et `django.contrib.auth.urls`
+
+`include("django.contrib.auth.urls")` fournit des routes **sans espace de noms**, nommées `login`, `logout`, `password_change`, `password_change_done`, `password_reset`, `password_reset_done`, `password_reset_confirm` (avec `<uidb64>` et `<token>`) et `password_reset_complete` (voir « Authentification et autorisation »).
+
 ## Convertisseurs de chemin
 
 Les parties entre chevrons `<convertisseur:nom>` capturent un segment de l'URL et le transmettent à la vue **comme argument nommé**, déjà converti en type Python.
@@ -1029,6 +1153,117 @@ class Article(models.Model):
 ```
 
 `get_absolute_url()` est une convention reconnue par l'admin (bouton « voir sur le site »), par `redirect(objet)` et par les sitemaps. Dans le code chargé à l'import (attributs de classe, `success_url`), utilisez **`reverse_lazy`** : l'inversion est alors différée jusqu'à l'utilisation.
+
+## `reverse()`, `reverse_lazy()`, `resolve()` et `ResolverMatch` *(ajout)*
+
+### `reverse()` : de la route à l'URL
+
+```python
+reverse(viewname, urlconf=None, args=None, kwargs=None, current_app=None, *, query=None, fragment=None)
+```
+
+| Paramètre | Rôle |
+| --- | --- |
+| `viewname` | Nom de route (`"blog:detail"`, espace de noms compris) ou **objet vue** (fonction ; déconseillé, car les routes à espace de noms ne peuvent pas être inversées ainsi) |
+| `args` / `kwargs` | Arguments **positionnels** *ou* **nommés** de l'URL (**pas les deux** à la fois) |
+| `urlconf` | URLconf à utiliser (par défaut : celui de la requête en cours, sinon `ROOT_URLCONF`) |
+| `current_app` | Indice d'instance d'application (voir « Espaces de noms ») |
+| `query` *(5.2)* | Paramètres de chaîne de requête : `dict`, `QueryDict`, liste de couples ou toute valeur acceptée par `urllib.parse.urlencode` ; encodés et ajoutés après `?` |
+| `fragment` *(5.2)* | Ancre ajoutée après `#`, **sans encodage** |
+
+Si aucune route ne correspond : **`NoReverseMatch`**. Le résultat est **déjà encodé** (`reverse("villes", args=["Orléans"])` donne `/Orl%C3%A9ans/`) : ne le ré-encodez pas avec `quote()`.
+
+```python
+# python manage.py shell
+from django.urls import reverse
+
+reverse("blog:detail", kwargs={"pk": 42})                          # '/blog/42/'
+reverse("blog:archives", args=[2026, 11])                          # '/blog/archives/2026/11/'
+reverse("blog:liste", query={"q": "orm", "page": 2}, fragment="resultats")
+# '/blog/?q=orm&page=2#resultats'
+reverse("blog:liste", query=[("tag", "python"), ("tag", "django")])  # '/blog/?tag=python&tag=django'
+```
+
+Avant 5.2, on assemblait la chaîne à la main (`reverse(...) + "?" + urlencode(...)`). Les convertisseurs personnalisés jouent un rôle : `to_url()` produit le segment, et s'il lève `ValueError`, la route est écartée de l'inversion.
+
+### `reverse_lazy()`
+
+Même signature, mais **évaluation différée** jusqu'à la première utilisation. Indispensable quand l'inversion a lieu **avant** le chargement des URLconf :
+
+- attribut de classe d'une vue générique (`success_url = reverse_lazy("blog:liste")`) ;
+- argument d'un décorateur (`@login_required(login_url=reverse_lazy("connexion"))`, `@permission_required(..., login_url=...)`) ;
+- valeur par défaut d'un paramètre de fonction ou réglage (`LOGIN_URL` accepte directement un **nom** de route).
+
+### `resolve()` : de l'URL à la route
+
+```python
+resolve(path, urlconf=None) -> ResolverMatch          # lève Resolver404 (sous-classe de Http404) si aucune route
+```
+
+| Attribut de `ResolverMatch` | Contenu |
+| --- | --- |
+| `func` | La vue appelée (pour une CBV : la fonction renvoyée par `as_view()`, qui expose `view_class` et `view_initkwargs`) |
+| `args`, `kwargs` | Arguments transmis à la vue (capturés **et** supplémentaires) |
+| `captured_kwargs` | Arguments **capturés dans l'URL** seulement |
+| `extra_kwargs` | Arguments **supplémentaires** déclarés dans `path(..., kwargs={...})` |
+| `url_name` | Nom de la route (`"detail"`) |
+| `view_name` | Nom complet avec espaces de noms (`"blog:detail"`) |
+| `route` | Motif de la route (`"<int:pk>/"`) |
+| `app_name`, `app_names` | Espace de noms d'application (`"blog"`) et ses composantes |
+| `namespace`, `namespaces` | Espace de noms d'instance et ses composantes |
+| `tried` | Motifs essayés avant la correspondance |
+
+Un `ResolverMatch` se « déplie » aussi en triplet : `vue, args, kwargs = resolve("/blog/42/")`.
+
+```python
+# Test : la bonne vue est branchée sur la bonne URL
+from django.test import SimpleTestCase
+from django.urls import resolve, reverse
+
+from apps.blog import views
+
+class RoutageTests(SimpleTestCase):
+    def test_detail(self):
+        correspondance = resolve("/blog/42/")
+        self.assertEqual(correspondance.view_name, "blog:detail")
+        self.assertIs(correspondance.func.view_class, views.DetailArticle)    # CBV
+        self.assertEqual(correspondance.kwargs, {"pk": 42})
+
+    def test_aller_retour(self):
+        self.assertEqual(reverse("blog:detail", kwargs={"pk": 42}), "/blog/42/")
+```
+
+```python
+# apps/accueil/context_processors.py : mettre en évidence l'entrée de menu active
+def navigation(request):
+    correspondance = request.resolver_match          # None avant la résolution (ex. middleware d'entrée)
+    return {"route_active": correspondance.view_name if correspondance else None}
+```
+
+```django
+<a class="{% if route_active == 'blog:liste' %}actif{% endif %}" href="{% url 'blog:liste' %}">Blog</a>
+```
+
+### Autres fonctions de `django.urls`
+
+| Fonction | Rôle |
+| --- | --- |
+| `register_converter(classe, "nom")` | Enregistre un convertisseur de chemin |
+| `get_script_prefix()` | Préfixe sous lequel l'application est montée (`"/"` à la racine). Utilisable **uniquement dans le cycle requête-réponse**. Normalement inutile : `reverse()` s'en charge |
+| `is_valid_path(chemin, urlconf=None)` | `True` si le chemin correspond à une route (sans lever d'exception) |
+| `translate_url(url, lang_code)` | Traduit une URL vers une autre langue (utilisé par le sélecteur de langue) |
+| `get_resolver(urlconf=None)`, `set_urlconf()`, `get_urlconf()` | Accès bas niveau au résolveur courant |
+| `NoReverseMatch`, `Resolver404` | Exceptions d'inversion et de résolution |
+
+### Dans les templates
+
+```django
+{% url 'blog:detail' pk=article.pk %}                    {# affiche l'URL #}
+{% url 'blog:detail' pk=article.pk as url_article %}     {# stocke l'URL dans une variable : pas d'erreur si la route n'existe pas #}
+{% if url_article %}<a href="{{ url_article }}">Lire</a>{% endif %}
+```
+
+Sans `as`, une route introuvable lève `NoReverseMatch` (erreur 500) ; avec `as`, la variable reste vide.
 
 ## Redirections et raccourcis
 
@@ -1158,6 +1393,534 @@ python manage.py show_urls            # (django-extensions) liste toutes les rou
 - `include` + `app_name` = routage modulaire ; **nommez** et **inversez** toujours (`reverse`, `{% url %}`, `get_absolute_url`).
 - Les convertisseurs typent les arguments ; `re_path` en dernier recours.
 
+- `path(route, view, kwargs=None, name=None)` ; `include()` accepte un module, une liste ou un tuple `(motifs, app_name)` ; `app_name` désigne l'**application**, `namespace` l'**instance**.
+- `reverse()` accepte `args` **ou** `kwargs`, plus `query` et `fragment` *(5.2)* ; `reverse_lazy()` sert à tout ce qui est évalué avant le chargement des URLconf ; `resolve()` renvoie un `ResolverMatch` (`view_name`, `kwargs`, `route`…).
+
+---
+
+# Requête et réponse HTTP : `HttpRequest` et `HttpResponse` *(ajout)*
+
+## Objectifs d'apprentissage
+
+Savoir d'où vient chaque information de l'objet `request` et lui accorder le bon niveau de confiance ; lire correctement `GET`, `POST`, `FILES`, `COOKIES`, `headers` et `META` ; comprendre les attributs ajoutés par les middlewares (`user`, `session`, `site`…) ; manipuler les méthodes utiles (`get_host`, `build_absolute_uri`, `accepts`, `get_preferred_type`…) ; construire des réponses (`HttpResponse`, `JsonResponse`, `FileResponse`, `StreamingHttpResponse`, redirections) avec en-têtes et cookies ; connaître les précautions de sécurité propres à chaque donnée entrante.
+
+## Vue d'ensemble
+
+> **Définition.** Un objet **`HttpRequest`** (module `django.http`) est la représentation Python d'**une** requête HTTP. Il est **créé par Django** (jamais par vous, hors tests) à partir de ce que fournit le serveur d'application : un dictionnaire d'environnement **WSGI** (*PEP 3333*) ou une *scope* **ASGI**. Chaque vue le reçoit en **premier argument**. Une **`HttpResponse`**, à l'inverse, est **votre responsabilité** : la vue doit en construire une et la renvoyer.
+
+Sous WSGI, la classe concrète est `WSGIRequest` ; sous ASGI, `ASGIRequest`. Les deux héritent de `HttpRequest` et exposent la même API. Tous les attributs sont à considérer comme **en lecture seule**, sauf mention contraire.
+
+```text
+Serveur (Gunicorn / Uvicorn)  ──environ / scope──>  WSGIRequest / ASGIRequest
+                                                         │
+          middlewares (ajoutent session, user, site…)  <─┘
+                                                         │
+                                                         v
+                                                       vue(request, *args, **kwargs)
+```
+
+> **Principe de défiance.** Presque tout ce que contient `request` vient **du client** et peut être **falsifié** : paramètres, corps, cookies, la plupart des en-têtes (dont `User-Agent`, `Referer`, `Host`, `X-Forwarded-For`), nom et type MIME d'un fichier envoyé. Seuls quelques éléments sont fournis par le serveur (`REMOTE_ADDR` sous réserve de proxys, `wsgi.url_scheme`) ou par vos propres middlewares (`user`, `session`). **Validez** tout ce qui entre (formulaires, convertisseurs d'URL), **n'autorisez** jamais sur la foi d'une donnée client.
+
+## Attributs de `HttpRequest` *(ajout)*
+
+| Attribut | Type | Origine | Utilité et remarques |
+| --- | --- | --- | --- |
+| `request.method` | `str` | Ligne de requête | Toujours **en majuscules** (`"GET"`, `"POST"`…). Testez `request.method == "POST"`, **pas** `if request.POST` (un `POST` sans données donne un dictionnaire vide) |
+| `request.path` | `str` | URL | Chemin complet, **sans** domaine ni chaîne de requête, **préfixe de script inclus** (ex. `/minfo/blog/42/`) |
+| `request.path_info` | `str` | URL | Chemin **sans** préfixe de script (celui que l'URLconf voit). Préférez-le pour la logique de routage |
+| `request.scheme` | `str` | Serveur / `SECURE_PROXY_SSL_HEADER` | `"http"` ou `"https"` |
+| `request.encoding` | `str` ou `None` | Réglage | Encodage utilisé pour décoder `GET`/`POST` ; `None` signifie `DEFAULT_CHARSET`. **Modifiable** (à faire avant le premier accès à `GET`/`POST`) |
+| `request.content_type` | `str` | En-tête `Content-Type` | Type MIME **sans** paramètres (`"multipart/form-data"`, `"application/json"`) |
+| `request.content_params` | `dict` | En-tête `Content-Type` | Paramètres du type (`{"charset": "utf-8", "boundary": …}`) |
+| `request.GET` | `QueryDict` | Chaîne de requête (`?a=1&b=2`) | Immuable (voir plus bas) |
+| `request.POST` | `QueryDict` | Corps du formulaire | **Uniquement** pour `application/x-www-form-urlencoded` et `multipart/form-data`. Pour du JSON, lisez `request.body` |
+| `request.FILES` | `MultiValueDict` | Corps `multipart/form-data` | Fichiers téléversés (objets `UploadedFile`). Vide si le `<form>` n'a pas `enctype="multipart/form-data"` ou si la méthode n'est pas `POST` |
+| `request.COOKIES` | `dict[str, str]` | En-tête `Cookie` | Clés et valeurs sont des **chaînes**, **non signées** : le client en est maître |
+| `request.body` | `bytes` | Corps de la requête | Corps **brut** (JSON, XML, binaire). Lu **en entier en mémoire** |
+| `request.META` | `dict` | Serveur (environnement WSGI/ASGI) | Variables CGI et en-têtes `HTTP_*` (voir section suivante) |
+| `request.headers` | `HttpHeaders` | Dérivé de `META` | En-têtes **insensibles à la casse** (voir plus bas) |
+| `request.resolver_match` | `ResolverMatch` | URLconf | Informations sur la route trouvée (`url_name`, `view_name`, `namespace`, `kwargs`, `route`…). **Absent dans un middleware avant résolution** ; disponible dans `process_view()` et dans les vues |
+| `request.multipart_parser_class` | classe | Réglage *(6.1)* | Classe qui analyse `multipart/form-data` (par défaut `django.http.multipartparser.MultiPartParser`). On peut la remplacer **par requête** (middleware ou vue) pour un traitement spécifique |
+
+### Attributs posés par les middlewares
+
+Ces attributs n'existent **que si le middleware correspondant** figure dans `MIDDLEWARE` (sinon `AttributeError`).
+
+| Attribut | Middleware | Contenu |
+| --- | --- | --- |
+| `request.session` | `SessionMiddleware` | Objet de session, lisible et modifiable, de type dictionnaire (voir « Sessions » dans la section « Authentification et autorisation ») |
+| `request.user` | `AuthenticationMiddleware` | Instance de `AUTH_USER_MODEL` ou `AnonymousUser` ; **paresseux** (la base n'est interrogée qu'au premier accès). Distinguez avec `request.user.is_authenticated` |
+| `request.site` | `CurrentSiteMiddleware` | `Site` ou `RequestSite` du framework `django.contrib.sites` |
+| `request.LANGUAGE_CODE` | `LocaleMiddleware` | Langue active retenue pour la requête (`"fr"`) |
+| `request._messages` *(interne)* | `MessageMiddleware` | Stockage des messages ; utilisez l'API `django.contrib.messages`, pas cet attribut |
+
+`request.htmx`, `request.tenant`… proviennent de **bibliothèques tierces** (`django-htmx`, `django-tenants`) et ne font pas partie de Django.
+
+### Attributs que **votre** code peut poser
+
+Django ne les crée pas, mais les **utilise** s'ils existent :
+
+| Attribut | Effet |
+| --- | --- |
+| `request.current_app` | Utilisé par la balise `{% url %}` comme argument `current_app` de `reverse()` (résolution des espaces de noms d'instance) |
+| `request.urlconf` | Remplace `ROOT_URLCONF` **pour cette requête** (URLconf selon le domaine, le locataire…). `None` rétablit `ROOT_URLCONF` |
+| `request.exception_reporter_filter` | Remplace `DEFAULT_EXCEPTION_REPORTER_FILTER` (masquage de données dans les rapports d'erreur) |
+| `request.exception_reporter_class` | Remplace `DEFAULT_EXCEPTION_REPORTER` |
+
+```python
+# apps/accueil/middleware.py : URLconf différente selon le sous-domaine
+class UrlconfParHoteMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.get_host().startswith("api."):           # get_host() valide ALLOWED_HOSTS
+            request.urlconf = "config.urls_api"             # module d'URL alternatif
+        return self.get_response(request)
+```
+
+## `GET`, `POST` et `QueryDict` *(ajout)*
+
+`request.GET` et `request.POST` sont des **`QueryDict`** (`django.http.QueryDict`) : un dictionnaire qui accepte **plusieurs valeurs par clé** (`<select multiple>`, cases à cocher de même nom, `?tag=a&tag=b`). Ils sont **immuables** pendant le cycle requête-réponse ; `copy()` renvoie une version **modifiable** (copie profonde).
+
+```python
+# python manage.py shell
+from django.http import QueryDict
+
+q = QueryDict("tag=python&tag=django&page=2")
+print(q["tag"])                 # 'django'  → __getitem__ renvoie la DERNIÈRE valeur
+print(q.get("page"))            # '2'       → toujours une chaîne
+print(q.get("absent", "1"))     # '1'       → valeur par défaut
+print(q.getlist("tag"))         # ['python', 'django']
+print(q.dict())                 # {'tag': 'django', 'page': '2'} (dernière valeur de chaque clé)
+print(list(q.lists()))          # [('tag', ['python', 'django']), ('page', ['2'])]
+print(q.urlencode())            # 'tag=python&tag=django&page=2'
+
+modifiable = q.copy()           # q lui-même est immuable
+modifiable["page"] = "3"        # __setitem__ remplace par une liste d'un élément
+modifiable.appendlist("tag", "orm")
+print(modifiable.urlencode())
+```
+
+| Méthode | Rôle |
+| --- | --- |
+| `q[clé]` | **Dernière** valeur ; lève `MultiValueDictKeyError` (sous-classe de `KeyError`) si la clé est absente |
+| `q.get(clé, défaut=None)` | Même logique avec valeur par défaut |
+| `q.getlist(clé, défaut=None)` | **Toutes** les valeurs (liste ; vide si absente) |
+| `q.lists()`, `q.items()`, `q.values()` | `lists()` : toutes les valeurs par clé ; `items()` / `values()` : **dernière** valeur seulement |
+| `q.dict()` | Dictionnaire ordinaire (dernière valeur par clé) |
+| `q.copy()` | Copie **modifiable** |
+| `q.setlist()`, `q.appendlist()`, `q.update()`, `q.pop()`… | Modification (uniquement sur une copie modifiable) ; `update()` **ajoute** aux valeurs existantes |
+| `q.urlencode(safe=None)` | Rend la chaîne de requête (utile pour conserver des filtres dans une pagination) |
+
+**Précautions.**
+
+- Toutes les valeurs sont des **chaînes** : convertissez et validez (`int(request.GET.get("page", "1"))` lève `ValueError` sur `?page=abc`). Mieux : passez par un **formulaire** ou un **convertisseur d'URL**.
+- `request.GET.get("q")` n'est **jamais** un indicateur de confiance : échappez à l'affichage (automatique dans les templates), paramétrez les requêtes SQL (automatique avec l'ORM).
+- Ne placez **pas** de secrets (jetons, mots de passe) dans l'URL : ils finissent dans les journaux, l'historique et l'en-tête `Referer`.
+- Les limites `DATA_UPLOAD_MAX_NUMBER_FIELDS` (1000 par défaut) et `DATA_UPLOAD_MAX_MEMORY_SIZE` (2,5 Mo par défaut, corps hors fichiers) protègent contre les requêtes démesurées : dépassées, elles produisent une erreur **400**.
+
+```python
+# apps/blog/views.py : pagination qui conserve les filtres de la requête
+from django.core.paginator import Paginator
+from django.shortcuts import render
+from .models import Article
+
+def liste(request):
+    parametres = request.GET.copy()          # copie modifiable
+    parametres.pop("page", None)             # on retire l'ancienne page
+    paginator = Paginator(Article.objects.publies(), 10)
+    page = paginator.get_page(request.GET.get("page"))   # tolère les valeurs invalides (renvoie une page valide)
+    return render(request, "blog/liste.html", {
+        "page_obj": page,
+        "filtres": parametres.urlencode(),   # « q=django&tag=orm » à réinjecter dans les liens
+    })
+```
+
+```django
+{# Alternative moderne (5.1) : la balise {% querystring %} fait ce travail #}
+<a href="{% querystring page=page_obj.next_page_number %}">Suivant</a>
+```
+
+## `request.body`, JSON et flux *(ajout)*
+
+`request.body` renvoie le corps brut (`bytes`). Une fois lu, il est **mis en cache** : on peut le relire. À l'inverse, lire le flux avec `request.read()`, `readline()`, `readlines()` ou en **itérant** sur la requête *consomme* le corps ; accéder ensuite à `request.body` lève `RawPostDataException`. Ce mode « fichier » permet de traiter de gros volumes sans tout charger (ex. `ET.iterparse(request)` pour un XML volumineux).
+
+```python
+# apps/blog/views_api.py : recevoir du JSON « à la main » (sans DRF)
+import json
+
+from django.http import HttpRequest, HttpResponseNotAllowed, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.views.decorators.http import require_POST
+
+from .models import Article, Commentaire
+
+@require_POST
+def ajouter_commentaire(request: HttpRequest, pk: int) -> JsonResponse:
+    if request.content_type != "application/json":
+        return JsonResponse({"erreur": "Content-Type attendu : application/json"}, status=415)
+    try:
+        donnees = json.loads(request.body)               # bytes → dict (UTF-8 attendu)
+    except json.JSONDecodeError:
+        return JsonResponse({"erreur": "JSON invalide"}, status=400)
+    if not isinstance(donnees, dict) or not isinstance(donnees.get("texte"), str):
+        return JsonResponse({"erreur": "Champ « texte » requis"}, status=422)
+
+    article = get_object_or_404(Article.objects.publies(), pk=pk)
+    commentaire = Commentaire.objects.create(article=article, auteur=request.user, texte=donnees["texte"][:2000])
+    return JsonResponse({"id": commentaire.pk}, status=201)
+```
+
+> **CSRF et JSON.** Un `POST` JSON envoyé par le navigateur d'un utilisateur **connecté par cookie de session** reste soumis au contrôle CSRF : le client doit envoyer l'en-tête `X-CSRFToken` (section « Sécurité »). Ne désactivez pas `CsrfViewMiddleware` « parce que c'est du JSON ».
+
+## `request.FILES` et `UploadedFile` *(ajout)*
+
+Chaque valeur de `request.FILES` est un objet `UploadedFile` (`InMemoryUploadedFile` si le fichier est petit, `TemporaryUploadedFile` au-delà de `FILE_UPLOAD_MAX_MEMORY_SIZE`, 2,5 Mo par défaut).
+
+| Attribut / méthode | Signification | Fiabilité |
+| --- | --- | --- |
+| `name` | Nom de fichier fourni par le client (déjà nettoyé de ses répertoires par Django) | **Falsifiable** |
+| `size` | Taille en octets | Mesurée par Django |
+| `content_type` | Type MIME **déclaré** par le client | **Falsifiable** |
+| `charset`, `content_type_extra` | Paramètres du type déclaré | Falsifiables |
+| `read()`, `chunks()`, `multiple_chunks()` | Lecture ; `chunks()` pour parcourir **sans tout charger** | — |
+
+`request.FILES.getlist("pieces_jointes")` renvoie tous les fichiers d'un champ à sélection multiple. Les précautions (validation du contenu réel, renommage, stockage hors racine web) sont détaillées dans « Téléversement de fichiers » et « Sécurité des fichiers téléversés ».
+
+## `request.COOKIES` et cookies signés *(ajout)*
+
+```python
+# apps/accueil/views.py
+from django.http import HttpResponse
+
+def theme(request):
+    choix = request.COOKIES.get("theme", "clair")            # lecture : chaîne non fiable
+    if choix not in {"clair", "sombre"}:                      # liste blanche
+        choix = "clair"
+    reponse = HttpResponse(f"Thème : {choix}")
+    reponse.set_cookie("theme", choix, max_age=60 * 60 * 24 * 365, secure=True,
+                       httponly=False, samesite="Lax")        # lisible par JS : préférence non sensible
+    return reponse
+
+def avec_cookie_signe(request):
+    reponse = HttpResponse("ok")
+    reponse.set_signed_cookie("visite", "1", salt="accueil.visite", max_age=3600, httponly=True, secure=True)
+    return reponse
+
+def lire_cookie_signe(request):
+    # BadSignature si altéré ; SignatureExpired si plus vieux que max_age ; défaut fourni → exceptions supprimées
+    valeur = request.get_signed_cookie("visite", default=None, salt="accueil.visite", max_age=3600)
+    return HttpResponse(valeur or "absent ou invalide")
+```
+
+Un **cookie signé** est *authentifié* (toute altération est détectée) mais **pas chiffré** : le client peut le **lire**. N'y mettez ni secret ni donnée personnelle. Pour de vraies données de session, utilisez `request.session`.
+
+## `request.headers` : les en-têtes HTTP *(ajout)*
+
+`request.headers` est un objet de type dictionnaire (`HttpHeaders`), **insensible à la casse**, construit à partir des clés `HTTP_*` de `META` plus `Content-Length` et `Content-Type`. À l'affichage, les noms sont en casse « titre » (`User-Agent`).
+
+```python
+ua = request.headers.get("User-Agent")
+ua = request.headers["user-agent"]          # même résultat ; KeyError si absent
+if "Authorization" in request.headers: ...
+est_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest"   # convention (jQuery) : non garantie
+```
+
+```django
+{# Dans un template : tirets remplacés par des soulignés #}
+{{ request.headers.user_agent }}
+```
+
+| En-tête usuel | Sens | Précaution |
+| --- | --- | --- |
+| `Host` | Nom de domaine demandé | Utilisez `request.get_host()` (validé par `ALLOWED_HOSTS`), **pas** l'en-tête brut |
+| `User-Agent` | Logiciel client | Falsifiable ; ne servez pas à autoriser |
+| `Accept`, `Accept-Language`, `Accept-Encoding` | Préférences du client | Voir `accepts()` / `get_preferred_type()` ; si la réponse en dépend, ajoutez `Vary` |
+| `Referer` | Page d'origine | Falsifiable, souvent absent ; ne pas s'y fier pour la sécurité |
+| `Origin` | Origine de la requête (CORS, CSRF) | Contrôlé par le navigateur, mais absent hors navigateur |
+| `Authorization` | Identifiants (Basic, Bearer) | **Ne jamais journaliser** |
+| `Cookie` | Cookies | Déjà analysés dans `request.COOKIES` |
+| `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` | Ajoutés par les proxys | **Falsifiables** si le proxy ne les réécrit pas (voir `META` et section « Sécurité ») |
+| `If-None-Match`, `If-Modified-Since` | Requêtes conditionnelles | Utilisés par `ConditionalGetMiddleware` et `@condition` |
+| `X-CSRFToken` | Jeton CSRF (AJAX) | Nom configurable (`CSRF_HEADER_NAME`) |
+
+## `request.META` : variables du serveur et en-têtes bruts *(ajout)*
+
+> **Définition.** `request.META` est un **dictionnaire Python ordinaire** contenant les variables que le serveur d'application transmet à Django. Sous **WSGI**, c'est (une copie de) l'`environ` de la *PEP 3333* ; sous **ASGI**, Django le **reconstitue** à partir de la *scope* pour offrir les mêmes clés. Il mêle trois familles : variables de style **CGI** (fournies par le serveur), **en-têtes HTTP** (préfixés `HTTP_`) et clés techniques **`wsgi.*`**.
+
+**Conversion des en-têtes en clés `META`.** Sauf `Content-Length` et `Content-Type` (clés `CONTENT_LENGTH` et `CONTENT_TYPE`, **sans** préfixe), un en-tête devient une clé en **majuscules**, **tirets → soulignés**, préfixée par **`HTTP_`** : `X-Bender` → `HTTP_X_BENDER`. Conséquence : `X-Forwarded-For` et `X_Forwarded_For` donneraient la **même** clé ; pour éviter cette usurpation, le serveur de développement (`runserver`), Nginx et Apache ≥ 2.4 **suppriment** les en-têtes contenant un souligné.
+
+| Clé | Famille / origine | Type | Signification | Fiabilité et précautions |
+| --- | --- | --- | --- | --- |
+| `REQUEST_METHOD` | CGI / serveur | `str` | Verbe HTTP | Fiable (préférez `request.method`) |
+| `SCRIPT_NAME` | CGI / serveur | `str` | Préfixe sous lequel l'application est montée (souvent `""`) | Défini par le déploiement |
+| `PATH_INFO` | CGI / serveur | `str` | Chemin après `SCRIPT_NAME` | Utilisez `request.path_info` |
+| `QUERY_STRING` | CGI / serveur | `str` | Chaîne de requête **non analysée** | Préférez `request.GET` |
+| `CONTENT_TYPE` | En-tête | `str` | Type du corps | Client |
+| `CONTENT_LENGTH` | En-tête | `str` | Taille **déclarée** du corps (chaîne, parfois vide) | Client ; Django ne lit pas plus que la taille déclarée |
+| `SERVER_NAME`, `SERVER_PORT` | CGI / serveur | `str` | Nom et port **du serveur** (le port est une chaîne) | Dépendent de la configuration du serveur |
+| `SERVER_PROTOCOL` | CGI / serveur (WSGI) | `str` | Ex. `"HTTP/1.1"` | Fiable |
+| `REMOTE_ADDR` | CGI / serveur | `str` | Adresse IP du **correspondant TCP direct** | Derrière un proxy, c'est **l'IP du proxy** (voir ci-dessous) |
+| `REMOTE_HOST`, `REMOTE_PORT` | CGI / serveur | `str` | Nom d'hôte (souvent vide) et port du client | Informatifs ; `REMOTE_PORT` selon le serveur |
+| `REMOTE_USER` | CGI / serveur | `str` | Utilisateur authentifié **par le serveur web** (Apache, SSO) | Utilisé par `RemoteUserMiddleware` ; ne le faites confiance que si le serveur est la seule porte d'entrée |
+| `HTTP_HOST` | En-tête | `str` | Domaine demandé | **Non validé** dans `META` ; utilisez `get_host()` |
+| `HTTP_USER_AGENT` | En-tête | `str` | Identification du client | Falsifiable |
+| `HTTP_ACCEPT`, `HTTP_ACCEPT_LANGUAGE`, `HTTP_ACCEPT_ENCODING` | En-tête | `str` | Préférences de contenu, langue, compression | Préférences, pas des ordres |
+| `HTTP_REFERER` | En-tête | `str` | Page précédente | Falsifiable, facultatif |
+| `HTTP_ORIGIN` | En-tête | `str` | Origine de la requête | Posé par les navigateurs ; vérifié par `CsrfViewMiddleware` |
+| `HTTP_COOKIE` | En-tête | `str` | Cookies bruts | Utilisez `request.COOKIES` |
+| `HTTP_AUTHORIZATION` | En-tête | `str` | Identifiants | Sensible ; **certains serveurs ne le transmettent pas** (Apache + mod_wsgi : `WSGIPassAuthorization On`) |
+| `HTTP_X_FORWARDED_FOR` | En-tête (proxy) | `str` | Liste d'IP « client, proxy1, proxy2 » | **Falsifiable** : le client peut en fournir une valeur de départ |
+| `HTTP_X_FORWARDED_PROTO` / `_HOST` / `_PORT` | En-tête (proxy) | `str` | Schéma, hôte, port d'origine | N'ont d'effet dans Django que via `SECURE_PROXY_SSL_HEADER`, `USE_X_FORWARDED_HOST`, `USE_X_FORWARDED_PORT` |
+| `HTTP_X_CSRFTOKEN` | En-tête | `str` | Jeton CSRF envoyé en AJAX | Comparé au jeton attendu |
+| `HTTP_IF_NONE_MATCH`, `HTTP_IF_MODIFIED_SINCE` | En-tête | `str` | Validation de cache | Gérés par `ConditionalGetMiddleware` |
+| `wsgi.url_scheme` | WSGI | `str` | `"http"` ou `"https"` selon le serveur | Base de `is_secure()` |
+| `wsgi.input`, `wsgi.errors` | WSGI | flux | Flux du corps et des erreurs | Utilisez `request.read()` / les journaux |
+| `wsgi.version`, `wsgi.multithread`, `wsgi.multiprocess`, `wsgi.run_once` | WSGI | divers | Capacités du serveur | Informatif ; **absents sous ASGI** |
+
+**Autres variables possibles.** Selon le serveur, des **variables d'environnement du processus** peuvent s'y retrouver : le serveur de développement (`runserver`) y copie l'environnement du processus ; certains serveurs (Apache) y ajoutent leurs propres variables. Les clés `META` ne sont donc **pas** identiques d'un serveur à l'autre : n'écrivez pas de code qui dépend de clés exotiques sans les tester.
+
+```python
+# apps/accueil/reseau.py : adresse IP du client, de façon défendable
+from django.conf import settings
+from django.http import HttpRequest
+
+def adresse_client(request: HttpRequest) -> str:
+    """IP du client réel, en ne croyant que les proxys que VOUS exploitez.
+
+    TRUSTED_PROXY_COUNT = nombre d'adresses que VOTRE infrastructure ajoute à X-Forwarded-For
+    (Nginx seul : 1 ; CDN puis Nginx : 2). 0 = pas de proxy : on prend REMOTE_ADDR.
+    """
+    nombre = getattr(settings, "TRUSTED_PROXY_COUNT", 0)
+    if nombre:
+        parties = [p.strip() for p in request.META.get("HTTP_X_FORWARDED_FOR", "").split(",") if p.strip()]
+        if len(parties) >= nombre:
+            return parties[-nombre]          # on compte depuis la DROITE : la gauche est contrôlée par le client
+    return request.META.get("REMOTE_ADDR", "")
+```
+
+```python
+# settings.py
+TRUSTED_PROXY_COUNT = 1                      # réglage personnalisé (n'existe pas dans Django)
+```
+
+**Précautions essentielles avec `META`.**
+
+1. **`REMOTE_ADDR` derrière un proxy** vaut l'adresse **du proxy**. Lire l'IP dans `X-Forwarded-For` **sans** précaution est une faille classique : un client peut envoyer son propre `X-Forwarded-For: 1.2.3.4` pour contourner une limitation de débit ou une liste d'adresses autorisées. Django **n'a pas** de réglage « faire confiance à X-Forwarded-For » ; la règle sûre est de compter les valeurs **depuis la droite**, comme ci-dessus.
+2. **Hôte** : `request.META["HTTP_HOST"]` n'est **pas** validé ; `request.get_host()` l'est (`ALLOWED_HOSTS`, lève `DisallowedHost`). Pour construire des liens absolus (e-mails), utilisez `request.build_absolute_uri()` ou `get_current_site()`, jamais l'en-tête brut.
+3. **Plusieurs proxys** : `get_host()` ne gère pas seul une chaîne de proxys qui accumulent des valeurs séparées par des virgules ; la documentation propose un middleware qui ne garde que la valeur du proxy le plus proche, placé **avant** `CommonMiddleware` et `CsrfViewMiddleware`.
+4. **Ne jamais exposer `META`** : l'afficher dans une page publique, un journal partagé ou un rapport d'erreur peut divulguer cookies, jetons `Authorization`, adresses internes et, selon le serveur, variables d'environnement (secrets). La page technique de `DEBUG = True` affiche `META` : une raison de plus de ne **jamais** l'activer en production.
+5. **Écriture** : on peut lire `META` librement ; y **écrire** (par exemple pour « réécrire » un en-tête dans un middleware) est possible mais doit rester l'exception, documentée et placée en tête de pile.
+6. **Valeurs de type `str`** même pour les nombres (`SERVER_PORT`, `CONTENT_LENGTH`) : convertissez prudemment.
+7. **Préférez les accesseurs de haut niveau** (`headers`, `get_host()`, `get_port()`, `is_secure()`, `scheme`) : ils sont portables entre WSGI et ASGI et gèrent les cas particuliers.
+
+## Méthodes de `HttpRequest` *(ajout)*
+
+| Méthode | Rôle | Remarques |
+| --- | --- | --- |
+| `get_host()` | Hôte d'origine (avec port éventuel) à partir de `X-Forwarded-Host` (**si** `USE_X_FORWARDED_HOST = True`) puis `Host`, sinon `SERVER_NAME` + `SERVER_PORT` | Lève `DisallowedHost` si absent de `ALLOWED_HOSTS` ou invalide |
+| `get_port()` | Port d'origine (`X-Forwarded-Port` si `USE_X_FORWARDED_PORT`, sinon `SERVER_PORT`) | Renvoie une chaîne |
+| `get_full_path()` | `path` + chaîne de requête (`/blog/?q=a`) | Idéal pour `?next=` |
+| `get_full_path_info()` | Idem avec `path_info` | |
+| `build_absolute_uri(location=None)` | URI absolue (schéma + hôte + chemin) | Sans argument : URL de la requête ; un chemin (`"/bands/"`) est complété ; une URL absolue est inchangée. **Garde toujours le schéma de la requête courante** |
+| `is_secure()` | `True` si la requête est en HTTPS | Dépend du serveur et, derrière un proxy, de `SECURE_PROXY_SSL_HEADER` |
+| `accepts(mime_type)` | `True` si l'en-tête `Accept` admet ce type | Avec `Accept: */*` (navigateurs), renvoie `True` pour tout |
+| `get_preferred_type(media_types)` | Type préféré **parmi ceux que vous proposez**, selon `Accept` et les pondérations `q` ; `None` si aucun ne convient | Avec `*/*`, renvoie le **premier** de la liste. Combinez avec `vary_on_headers("Accept")` si un cache est actif |
+| `get_signed_cookie(key, default=RAISE_ERROR, salt="", max_age=None)` | Lit un cookie signé | Voir plus haut ; `BadSignature` / `SignatureExpired` |
+| `read(size=None)`, `readline()`, `readlines()`, `__iter__()` | Lecture « fichier » du corps | Consomme le flux (ne combinez pas avec `body`) |
+| `auser()` | **Coroutine** : équivalent asynchrone de `request.user` | À utiliser dans les vues `async` : `user = await request.auser()` |
+
+```python
+# apps/blog/views.py : une même URL, HTML ou JSON selon l'en-tête Accept
+from django.http import JsonResponse
+from django.shortcuts import get_object_or_404, render
+from django.views.decorators.vary import vary_on_headers
+
+from .models import Article
+
+@vary_on_headers("Accept")                                   # le cache doit distinguer les variantes
+def detail(request, pk: int):
+    article = get_object_or_404(Article.objects.publies(), pk=pk)
+    type_prefere = request.get_preferred_type(["text/html", "application/json"])
+    if type_prefere == "application/json":
+        return JsonResponse({"id": article.pk, "titre": article.titre})
+    if type_prefere == "text/html":
+        return render(request, "blog/detail.html", {"article": article})
+    return JsonResponse({"erreur": "Format non acceptable"}, status=406)
+```
+
+## `HttpResponse` *(ajout)*
+
+Constructeur (signature de la documentation officielle) :
+
+```python
+HttpResponse(content=b"", content_type=None, status=200, reason=None, charset=None, headers=None)
+```
+
+| Paramètre | Valeurs / rôle |
+| --- | --- |
+| `content` | `str`, `bytes`, `memoryview` ou **itérateur** de chaînes/octets (consommé immédiatement ; pour un vrai flux, voir `StreamingHttpResponse`) |
+| `content_type` | Type MIME éventuellement suivi du charset ; par défaut `text/html; charset=utf-8` |
+| `status` | Code HTTP ; on peut utiliser `http.HTTPStatus` (`HTTPStatus.NO_CONTENT`) |
+| `reason` | Phrase d'état (par défaut, la phrase standard du code) |
+| `charset` | Encodage de la réponse ; sinon déduit de `content_type`, sinon `DEFAULT_CHARSET` |
+| `headers` | Dictionnaire d'en-têtes |
+
+| Attribut | Rôle |
+| --- | --- |
+| `response.content` | Contenu en `bytes` |
+| `response.text` | Contenu décodé (`str`) |
+| `response.status_code`, `response.reason_phrase` | Code et phrase d'état (la phrase suit le code tant qu'elle n'est pas fixée explicitement) |
+| `response.headers` | En-têtes (insensibles à la casse) **sauf `Set-Cookie`** |
+| `response.cookies` | `http.cookies.SimpleCookie` des cookies à envoyer |
+| `response.charset` | Encodage utilisé |
+| `response.streaming` | `False` (toujours) ; `True` pour une réponse en flux |
+| `response.closed` | `True` une fois la réponse fermée |
+
+```python
+# apps/accueil/views.py
+from http import HTTPStatus
+from django.http import HttpResponse
+from django.utils.cache import patch_cache_control, patch_vary_headers
+
+def exemple(request):
+    r = HttpResponse("Bonjour", content_type="text/plain; charset=utf-8", status=HTTPStatus.OK)
+    r.headers["X-Mon-En-Tete"] = "valeur"            # ou r["X-Mon-En-Tete"] = "valeur"
+    patch_vary_headers(r, ["Accept-Language"])        # ajoute à Vary sans écraser les valeurs des middlewares
+    patch_cache_control(r, max_age=60, public=True)   # idem pour Cache-Control
+    r.write("\nDeuxième ligne")                      # la réponse est un objet « fichier »
+    return r
+```
+
+> Un en-tête contenant un retour à la ligne (CR ou LF) lève `BadHeaderError` : protection contre l'**injection d'en-têtes** (*header injection*). Ne copiez jamais une valeur utilisateur dans un en-tête sans la valider.
+
+### Cookies : `set_cookie`, `set_signed_cookie`, `delete_cookie`
+
+```python
+response.set_cookie(key, value="", max_age=None, expires=None, path="/", domain=None,
+                    secure=False, httponly=False, samesite=None)
+```
+
+| Paramètre | Rôle |
+| --- | --- |
+| `max_age` | Durée de vie en secondes (ou `timedelta`) ; `None` = cookie de **session de navigateur** ; `expires` est alors calculé |
+| `expires` | Date d'expiration (`datetime` UTC ou chaîne HTTP) ; `max_age` est alors calculé |
+| `path` | Chemin auquel le cookie s'applique (`"/"` par défaut) |
+| `domain` | `None` = domaine exact ; `"exemple.fr"` rend le cookie lisible par les sous-domaines |
+| `secure` | `True` : envoyé en **HTTPS uniquement** |
+| `httponly` | `True` : **illisible** par JavaScript (atténue le vol par XSS) |
+| `samesite` | `"Lax"`, `"Strict"` ou `"None"` (la chaîne) : limite l'envoi dans les requêtes inter-sites ; défense en profondeur, **pas** un remplacement du CSRF |
+
+`set_signed_cookie` accepte les mêmes paramètres plus `salt` ; `delete_cookie(key, path="/", domain=None, samesite=None)` doit recevoir les **mêmes** `path` et `domain` que lors de la création, sinon le cookie n'est pas supprimé. Taille maximale réaliste d'un cookie : **4096 octets** (Django ne lève pas d'erreur, mais de nombreux navigateurs ignorent les cookies trop gros).
+
+### Sous-classes de réponse
+
+| Classe | Statut | Usage |
+| --- | --- | --- |
+| `HttpResponseRedirect(url)` | 302 (307 si `preserve_request=True`) | Redirection temporaire ; attribut `url` ; paramètre `max_length` *(6.1)* pour surcharger la longueur maximale de l'URL (le raccourci `redirect()` l'accepte aussi) |
+| `HttpResponsePermanentRedirect(url)` | 301 (308 si `preserve_request=True`) | Redirection permanente |
+| `HttpResponseNotModified()` | 304 | Sans contenu |
+| `HttpResponseBadRequest()` | 400 | |
+| `HttpResponseForbidden()` | 403 | |
+| `HttpResponseNotFound()` | 404 | |
+| `HttpResponseNotAllowed(["GET", "POST"])` | 405 | Le premier argument (méthodes permises) est **obligatoire** |
+| `HttpResponseGone()` | 410 | |
+| `HttpResponseServerError()` | 500 | |
+
+*302/301 transforment un `POST` redirigé en `GET` ; 307/308 conservent la méthode et le corps (`preserve_request=True`).* Pour un code sans classe dédiée, créez la vôtre :
+
+```python
+from http import HTTPStatus
+from django.http import HttpResponse
+
+class HttpResponseNoContent(HttpResponse):
+    status_code = HTTPStatus.NO_CONTENT
+```
+
+### `JsonResponse`
+
+```python
+JsonResponse(data, encoder=DjangoJSONEncoder, safe=True, json_dumps_params=None, **kwargs)
+```
+
+- `data` doit être un `dict` ; pour une liste ou autre, passez `safe=False` (une API basée sur des objets `dict` est toutefois plus évolutive).
+- `DjangoJSONEncoder` gère en plus `datetime`, `date`, `time`, `Decimal`, `UUID`, `timedelta` et les chaînes « paresseuses » (traductions).
+- `json_dumps_params={"ensure_ascii": False, "indent": 2}` règle `json.dumps`.
+
+### `StreamingHttpResponse` et `FileResponse`
+
+```python
+# apps/accueil/views.py : export CSV en flux (gros volumes)
+import csv
+
+from django.http import FileResponse, StreamingHttpResponse
+from django.shortcuts import get_object_or_404
+
+from apps.blog.models import Article, Document
+
+class Tampon:
+    def write(self, valeur):                       # csv.writer attend un objet doté de write()
+        return valeur
+
+def export_streaming(request):
+    ecrivain = csv.writer(Tampon())
+    lignes = (ecrivain.writerow([a.pk, a.titre]) for a in Article.objects.publies().iterator(chunk_size=2000))
+    return StreamingHttpResponse(lignes, content_type="text/csv",
+                                 headers={"Content-Disposition": 'attachment; filename="articles.csv"'})
+
+def telecharger(request, pk: int):
+    document = get_object_or_404(Document, pk=pk, proprietaire=request.user)       # contrôle de propriété
+    return FileResponse(document.fichier.open("rb"), as_attachment=True, filename="rapport.pdf")
+```
+
+- **`StreamingHttpResponse`** : n'a ni `content` ni `text` ; on itère sur `streaming_content`. Sous **WSGI** il occupe un *worker* pendant toute la durée du flux ; sous **ASGI**, l'itérateur doit être **asynchrone**. Les middlewares qui ont besoin du contenu (ETag, `Content-Length`) ne peuvent pas fonctionner dessus.
+- **`FileResponse(open_file, as_attachment=False, filename="")`** : sous-classe optimisée pour les fichiers binaires ; déduit `Content-Length` et `Content-Type`. **Ne l'ouvrez pas avec `with`** (la réponse ferme le fichier). Avec `io.BytesIO`, faites `seek(0)` avant. `as_attachment=True` force le téléchargement (`Content-Disposition: attachment`).
+- **Sécurité des téléchargements** : ne construisez **jamais** un chemin de fichier à partir d'une valeur utilisateur sans contrôle (traversée de chemin) ; vérifiez le droit d'accès avant de servir.
+
+### `TemplateResponse`
+
+```python
+# apps/blog/views.py
+from django.template.response import TemplateResponse
+
+def liste(request):
+    return TemplateResponse(request, "blog/liste.html", {"articles": Article.objects.publies()})
+```
+
+Une `TemplateResponse` (module `django.template.response`) **retarde le rendu** : un décorateur ou un middleware (`process_template_response`) peut encore modifier `response.context_data` ou `response.template_name` **avant** le rendu final. `response.render()` effectue le rendu, `response.is_rendered` l'indique, `add_post_render_callback(fn)` enregistre un rappel exécuté après le rendu. Les vues génériques (`TemplateView`, `ListView`…) renvoient des `TemplateResponse`.
+
+## Exceptions HTTP utiles *(ajout)*
+
+| Exception | Module | Réponse |
+| --- | --- | --- |
+| `Http404` | `django.http` | 404 |
+| `PermissionDenied` | `django.core.exceptions` | 403 |
+| `BadRequest` | `django.core.exceptions` | 400 |
+| `SuspiciousOperation` (et sous-classes : `DisallowedHost`, `RequestDataTooBig`, `TooManyFieldsSent`, `SuspiciousFileOperation`…) | `django.core.exceptions` | 400, journalisée dans le logger `django.security.*` |
+| `Resolver404` | `django.urls` | 404 (sous-classe de `Http404`) |
+
+## Pièges fréquents
+
+| Piège | Remède |
+| --- | --- |
+| Tester `if request.POST:` pour détecter un envoi | `if request.method == "POST":` |
+| Lire un corps JSON dans `request.POST` | `json.loads(request.body)` |
+| Se fier à `HTTP_X_FORWARDED_FOR` ou à `HTTP_HOST` bruts | `get_host()` ; compter depuis la droite derrière des proxys de confiance |
+| `request.user` absent (`AttributeError`) | Vérifier `MIDDLEWARE` (`SessionMiddleware` puis `AuthenticationMiddleware`) |
+| Modifier `request.GET` / `request.POST` | `request.GET.copy()` |
+| Faire confiance à `UploadedFile.content_type` ou `name` | Valider le contenu réel (section « Sécurité des fichiers téléversés ») |
+| Cookie « supprimé » qui persiste | Réutiliser les mêmes `path` et `domain` dans `delete_cookie` |
+| `request.body` après `request.read()` | `RawPostDataException` : choisissez un seul mode de lecture |
+
+## À retenir
+
+- `HttpRequest` est construit par Django à partir de l'environnement WSGI/ASGI ; **presque tout vient du client** et doit être validé.
+- `GET`/`POST` sont des `QueryDict` immuables à valeurs multiples ; `FILES` contient des `UploadedFile` ; `body` sert au JSON et au binaire.
+- `META` regroupe variables CGI, en-têtes `HTTP_*` et clés `wsgi.*` ; préférez `headers`, `get_host()`, `is_secure()`, et ne faites confiance à `X-Forwarded-*` que derrière **vos** proxys.
+- `user`, `session`, `site`, `LANGUAGE_CODE` n'existent que si le middleware correspondant est actif.
+- Côté réponse : `HttpResponse` (en-têtes, cookies `secure`/`httponly`/`samesite`), `JsonResponse`, `FileResponse`, `StreamingHttpResponse`, `TemplateResponse`, redirections 301/302/307/308.
+
 ---
 
 # Vues
@@ -1242,6 +2005,8 @@ def creer_article(request):
 | `request.htmx` | Requête HTMX (avec `django-htmx`) |
 
 Réponses : `HttpResponse`, `JsonResponse`, `HttpResponseRedirect`, `FileResponse`, `StreamingHttpResponse`, `HttpResponseNotFound`, `HttpResponseForbidden`, `HttpResponseNotAllowed`, et le raccourci `render()`.
+
+> **Pour aller plus loin.** Chaque attribut de `request` (origine, type, fiabilité), le détail de `request.META` et de `request.headers`, les cookies, les fichiers et toutes les classes de réponse sont décrits dans la section « Requête et réponse HTTP : `HttpRequest` et `HttpResponse` », qui précède ce chapitre.
 
 ## Décorateurs de vue
 
@@ -1361,6 +2126,263 @@ class ModifierArticle(LoginRequiredMixin, UserPassesTestMixin, UpdateView):
 - **Mixins d'accès** (`LoginRequiredMixin`, `PermissionRequiredMixin`, `UserPassesTestMixin`) : **placez-les avant la vue générique** dans la liste d'héritage, car l'ordre de résolution des méthodes (MRO) fait que le mixin doit intercepter `dispatch()` en premier.
 - Référence indispensable : *Classy Class-Based Views* (ccbv.co.uk) montre toutes les méthodes et attributs de chaque vue générique.
 
+## Anatomie d'une vue basée sur une classe *(ajout)*
+
+### Le cycle de vie : `as_view()` → `setup()` → `dispatch()` → méthode HTTP
+
+```text
+URLconf : path("x/", MaVue.as_view(**initkwargs))
+        │  (une seule fois, au chargement) as_view() crée et renvoie une FONCTION « view »
+        v
+Requête → view(request, *args, **kwargs)
+        │  1. self = MaVue(**initkwargs)          ← nouvelle INSTANCE à chaque requête
+        │  2. self.setup(request, *args, **kwargs) ← pose self.request, self.args, self.kwargs
+        │  3. self.dispatch(request, *args, **kwargs)
+        │         └─ choisit get / post / put / … selon request.method.lower()
+        │            (absent ou non listé dans http_method_names → http_method_not_allowed → 405)
+        v
+     réponse
+```
+
+| Élément de `django.views.View` | Rôle |
+| --- | --- |
+| `http_method_names` | Liste des méthodes acceptées (par défaut : `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, `trace`). Restreindre : `http_method_names = ["get", "post"]` |
+| `as_view(**initkwargs)` | Fabrique la fonction de vue. Les `initkwargs` **doivent correspondre à des attributs existants** de la classe (sinon `TypeError`) ; ils servent à configurer une instance sans sous-classer (`TemplateView.as_view(template_name="a-propos.html")`). La fonction obtenue expose `view_class` et `view_initkwargs` |
+| `setup(request, *args, **kwargs)` | Initialise `self.request`, `self.args`, `self.kwargs` (et fait de `head()` un alias de `get()` si `head` n'est pas défini). **Si vous la surchargez, appelez `super().setup(...)`** |
+| `dispatch(request, ...)` | Aiguille vers le gestionnaire ; **point d'accroche idéal** pour des contrôles communs à toutes les méthodes (authentification, propriété) |
+| `http_method_not_allowed()` | Renvoie un `HttpResponseNotAllowed` (405) avec la liste des méthodes permises |
+| `options()` | Répond à `OPTIONS` avec l'en-tête `Allow` |
+| `view_is_async` | `True` si tous les gestionnaires sont des coroutines (voir plus bas) |
+
+> **Attention à l'état.** L'instance est recréée à chaque requête, donc `self.article = ...` dans `dispatch()` est sûr (propre à la requête). En revanche, un **attribut de classe mutable** (liste, dictionnaire) est **partagé** entre toutes les requêtes et tous les threads : ne l'utilisez jamais pour stocker de l'état de requête.
+
+```python
+# apps/blog/views.py : une CBV « à la main » sur View
+from django.http import HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404
+from django.views import View
+
+from .models import Article
+
+class ArticleApi(View):
+    http_method_names = ["get", "delete", "options"]          # le reste donne 405 automatiquement
+
+    def setup(self, request, *args, **kwargs):
+        super().setup(request, *args, **kwargs)
+        self.article = None                                    # état propre à CETTE requête
+
+    def dispatch(self, request, *args, **kwargs):
+        if not request.user.is_authenticated:
+            return JsonResponse({"erreur": "Authentification requise"}, status=401)
+        self.article = get_object_or_404(Article, pk=kwargs["pk"])
+        return super().dispatch(request, *args, **kwargs)     # n'oubliez pas de poursuivre
+
+    def get(self, request, pk):
+        return JsonResponse({"id": self.article.pk, "titre": self.article.titre})
+
+    def delete(self, request, pk):
+        if self.article.auteur_id != request.user.pk:
+            return JsonResponse({"erreur": "Interdit"}, status=403)
+        self.article.delete()
+        return HttpResponse(status=204)
+```
+
+### Les briques de `django.views.generic` : attributs et méthodes
+
+Les vues génériques sont des **assemblages de mixins**. Connaître chaque brique permet de savoir *quelle méthode surcharger*.
+
+| Brique | Attributs principaux | Méthodes principales |
+| --- | --- | --- |
+| `ContextMixin` | `extra_context` (dictionnaire ajouté au contexte) | `get_context_data(**kwargs)` : ajoute `view` (l'instance de la vue) et `extra_context` |
+| `TemplateResponseMixin` | `template_name`, `template_engine`, `response_class` (défaut `TemplateResponse`), `content_type` | `get_template_names()`, `render_to_response(context, **response_kwargs)` |
+| `SingleObjectMixin` | `model`, `queryset`, `slug_field` (`"slug"`), `slug_url_kwarg` (`"slug"`), `pk_url_kwarg` (`"pk"`), `query_pk_and_slug`, `context_object_name` | `get_queryset()`, `get_object(queryset=None)` (**404** si absent), `get_context_object_name(obj)`, `get_context_data()` : ajoute `object` et le nom explicite |
+| `MultipleObjectMixin` | `model`, `queryset`, `ordering`, `paginate_by`, `paginate_orphans`, `page_kwarg` (`"page"`), `paginator_class`, `allow_empty` (`True`), `context_object_name` | `get_queryset()`, `get_ordering()`, `paginate_queryset(qs, taille)`, `get_paginate_by(qs)`, `get_context_data()` : ajoute `object_list`, `paginator`, `page_obj`, `is_paginated` |
+| `FormMixin` | `form_class`, `initial`, `prefix`, `success_url` | `get_form_class()`, `get_form()`, `get_form_kwargs()` (ajoute `initial`, `prefix`, et `data`/`files` pour `POST`/`PUT`), `get_initial()`, `get_success_url()`, `form_valid(form)` (redirige vers `success_url`), `form_invalid(form)` (réaffiche) |
+| `ModelFormMixin` | + `model`, `fields`, `form_class` | `get_form_kwargs()` ajoute `instance`, `form_valid()` **enregistre** (`self.object = form.save()`), `get_success_url()` retombe sur `self.object.get_absolute_url()` |
+| `DeletionMixin` / `DeleteView` | `success_url` (**obligatoire** : l'objet n'existe plus) | `form_valid()` supprime l'objet (depuis Django 4.0, `DeleteView` repose sur un formulaire vide) |
+| `RedirectView` | `url`, `pattern_name`, `permanent` (`False`), `query_string` (`False`), `preserve_request` *(6.1 : redirection 307/308 qui conserve méthode et corps)* | `get_redirect_url(*args, **kwargs)` ; répond à tous les verbes ; sans URL, renvoie **410 Gone** |
+
+**Qui assemble quoi ?**
+
+| Vue | Composée de |
+| --- | --- |
+| `TemplateView` | `TemplateResponseMixin` + `ContextMixin` + `View` |
+| `ListView` | `MultipleObjectTemplateResponseMixin` + `BaseListView` (suffixe de template `_list`) |
+| `DetailView` | `SingleObjectTemplateResponseMixin` + `BaseDetailView` (suffixe `_detail`) |
+| `FormView` | `TemplateResponseMixin` + `BaseFormView` (`FormMixin` + `ProcessFormView`) |
+| `CreateView` / `UpdateView` | `SingleObjectTemplateResponseMixin` + `BaseCreateView` / `BaseUpdateView` (`ModelFormMixin` + `ProcessFormView`) ; suffixe `_form` |
+| `DeleteView` | `SingleObjectTemplateResponseMixin` + `BaseDeleteView` ; suffixe `_confirm_delete` |
+| Vues d'archives (`ArchiveIndexView`, `YearArchiveView`, `MonthArchiveView`, `WeekArchiveView`, `DayArchiveView`, `TodayArchiveView`, `DateDetailView`) | `date_field`, `allow_future`, `year_format`, `month_format`, `day_format`, `week_format`… |
+
+**Chaîne d'appels d'une `ListView` (requête `GET /blog/?page=2`) :**
+
+```text
+dispatch → get
+   → self.object_list = self.get_queryset()           (filtrage, tri via get_ordering())
+   → (allow_empty False et liste vide → 404)
+   → context = self.get_context_data()
+         → paginate_queryset(object_list, get_paginate_by(...))     (page invalide → 404)
+         → ajoute page_obj, paginator, is_paginated, object_list, <context_object_name>
+   → self.render_to_response(context)
+         → get_template_names() → TemplateResponse(...)             (rendu différé)
+```
+
+**Chaîne d'un `CreateView` (`POST` valide) :** `post` → `self.object = None` → `form = self.get_form()` (via `get_form_class()` et `get_form_kwargs()`) → `form.is_valid()` → `form_valid(form)` → `self.object = form.save()` → redirection vers `get_success_url()`. `POST` invalide → `form_invalid(form)` → réaffichage avec erreurs (code 200).
+
+```python
+# apps/blog/views.py : exploiter les points d'extension à bon escient
+from django.contrib import messages
+from django.contrib.auth.mixins import LoginRequiredMixin
+from django.shortcuts import get_object_or_404
+from django.urls import reverse
+from django.views.generic import CreateView
+
+from .forms import CommentaireForm
+from .models import Article
+
+class CommenterArticle(LoginRequiredMixin, CreateView):
+    form_class = CommentaireForm
+    template_name = "blog/commentaire_form.html"
+    extra_context = {"titre_page": "Nouveau commentaire"}              # ContextMixin
+
+    def dispatch(self, request, *args, **kwargs):
+        self.article = get_object_or_404(Article.objects.publies(), pk=kwargs["pk"])   # propre à la requête
+        return super().dispatch(request, *args, **kwargs)
+
+    def get_form_kwargs(self):
+        kwargs = super().get_form_kwargs()
+        kwargs["auteur"] = self.request.user                           # transmis au __init__ du formulaire
+        return kwargs
+
+    def form_valid(self, form):
+        form.instance.article = self.article
+        form.instance.auteur = self.request.user
+        reponse = super().form_valid(form)                             # enregistre puis prépare la redirection
+        messages.success(self.request, "Commentaire publié.")
+        return reponse
+
+    def get_success_url(self):
+        return reverse("blog:detail", kwargs={"pk": self.article.pk})
+
+    def get_context_data(self, **kwargs):
+        contexte = super().get_context_data(**kwargs)
+        contexte["article"] = self.article
+        return contexte
+```
+
+### Décorer une CBV
+
+On décore la **fonction** renvoyée par `as_view()` (dans l'URLconf), ou on adapte un décorateur de fonction à une méthode avec `method_decorator` :
+
+```python
+# apps/blog/views.py
+from django.contrib.auth.decorators import login_required
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import never_cache
+from django.views.generic import TemplateView
+
+@method_decorator(login_required, name="dispatch")                    # appliqué à TOUTES les méthodes HTTP
+@method_decorator(never_cache, name="dispatch")
+class TableauDeBord(TemplateView):
+    template_name = "blog/tableau_de_bord.html"
+
+# Ou dans l'URLconf (décore l'instance de vue entière) :
+# path("tableau-de-bord/", login_required(TableauDeBord.as_view()))
+```
+
+Préférez les **mixins d'accès** (`LoginRequiredMixin`…) pour l'authentification ; `method_decorator` sert surtout aux décorateurs de **cache**, de **CSRF** ou de **débogage**.
+
+### CBV asynchrones
+
+```python
+class StatutApi(View):
+    async def get(self, request):                                    # toutes les méthodes déclarées doivent être async
+        total = await Article.objects.acount()
+        return JsonResponse({"total": total})
+```
+
+Mélanger gestionnaires synchrones et asynchrones dans la **même** classe est interdit (`ImproperlyConfigured`) : tous les gestionnaires doivent être des coroutines **ou** aucun.
+
+## Le module `django.shortcuts` *(ajout)*
+
+| Fonction | Signature | Rôle et remarques |
+| --- | --- | --- |
+| `render` | `render(request, template_name, context=None, content_type=None, status=None, using=None)` | Rend un template (nom ou liste de noms : le premier trouvé) avec `RequestContext` (les **processeurs de contexte** s'appliquent) et renvoie une `HttpResponse`. `using` choisit le moteur de template |
+| `redirect` | `redirect(to, *args, permanent=False, **kwargs)` | `to` peut être : un **modèle** (utilise `get_absolute_url()`), un **nom de route** (arguments via `*args` / `**kwargs`), une **URL** ou un chemin (s'il contient `/` ou `.`). `permanent=True` → 301, sinon 302 |
+| `get_object_or_404` | `get_object_or_404(klass, *args, **kwargs)` | `klass` : modèle, gestionnaire ou **QuerySet** ; lève `Http404` si l'objet n'existe pas. Lève toujours `MultipleObjectsReturned` si plusieurs correspondances |
+| `get_list_or_404` | `get_list_or_404(klass, *args, **kwargs)` | Renvoie une **liste** ; `Http404` si elle est **vide** |
+| `aget_object_or_404`, `aget_list_or_404` | idem | Versions **asynchrones** (`await`) |
+| `resolve_url` | `resolve_url(to, *args, **kwargs)` | Même logique que `redirect()` mais renvoie la **chaîne** d'URL |
+
+```python
+# apps/blog/views.py
+from django.shortcuts import aget_object_or_404, get_list_or_404, get_object_or_404, redirect, render
+
+def par_categorie(request, slug):
+    articles = get_list_or_404(Article.objects.publies().filter(categories__slug=slug))   # 404 si aucune
+    return render(request, "blog/liste.html", {"articles": articles}, status=200)
+
+def nouvel_onglet(request, pk):
+    article = get_object_or_404(Article.objects.publies(), pk=pk)
+    return redirect("blog:detail", pk=article.pk, permanent=False)
+
+async def detail_async(request, pk):
+    article = await aget_object_or_404(Article.objects.publies(), pk=pk)
+    ...
+```
+
+## Décorateurs de vue en détail *(ajout)*
+
+| Module | Décorateurs | Rôle |
+| --- | --- | --- |
+| `django.views.decorators.http` | `require_http_methods([...])`, `require_GET`, `require_POST`, `require_safe` (GET et HEAD) | Renvoient **405** sinon |
+| | `condition(etag_func, last_modified_func)`, `etag(func)`, `last_modified(func)` | Requêtes **conditionnelles** (réponse 304 sans régénérer la page) |
+| `django.views.decorators.cache` | `cache_page(timeout, *, cache=None, key_prefix=None)`, `cache_control(**directives)`, `never_cache` | Cache côté serveur / en-têtes `Cache-Control` |
+| `django.views.decorators.vary` | `vary_on_headers(*en_têtes)`, `vary_on_cookie` | En-tête `Vary` (le cache distingue les variantes) |
+| `django.views.decorators.csrf` | `csrf_protect`, `csrf_exempt`, `requires_csrf_token`, `ensure_csrf_cookie` | Contrôle CSRF par vue (voir « Sécurité ») |
+| `django.views.decorators.clickjacking` | `xframe_options_deny`, `xframe_options_sameorigin`, `xframe_options_exempt` | En-tête `X-Frame-Options` par vue |
+| `django.views.decorators.debug` | `sensitive_variables(*noms)`, `sensitive_post_parameters(*noms)` | Masquent des valeurs dans les rapports d'erreur |
+| `django.views.decorators.gzip` | `gzip_page` | Compresse la réponse |
+| `django.views.decorators.common` | `no_append_slash` | Désactive `APPEND_SLASH` pour cette vue |
+| `django.contrib.auth.decorators` | `login_required(redirect_field_name="next", login_url=None)`, `login_not_required`, `permission_required(perm, login_url=None, raise_exception=False)`, `user_passes_test(test_func, login_url=None, redirect_field_name="next")` | Contrôle d'accès |
+| `django.contrib.admin.views.decorators` | `staff_member_required` | Réservé au personnel (`is_staff`) |
+
+**Ordre des décorateurs.** Ils s'appliquent **de bas en haut** : le plus proche de la fonction s'exécute en dernier. Placez les contrôles d'accès (`login_required`) **au-dessus** du cache (`cache_page`) pour ne jamais servir une page protégée depuis le cache à un visiteur non connecté.
+
+```python
+# apps/accueil/decorateurs.py : écrire son propre décorateur de vue
+from functools import wraps
+
+from django.http import HttpResponseBadRequest
+
+def parametre_get_requis(nom: str):
+    """Renvoie 400 si le paramètre GET `nom` est absent ou vide."""
+    def decorateur(vue):
+        @wraps(vue)                                           # conserve __name__, __doc__… (important pour le débogage)
+        def enveloppe(request, *args, **kwargs):
+            if not request.GET.get(nom):
+                return HttpResponseBadRequest(f"Paramètre « {nom} » requis")
+            return vue(request, *args, **kwargs)
+        return enveloppe
+    return decorateur
+
+# Usage :
+# @parametre_get_requis("q")
+# def recherche(request): ...
+```
+
+*(Pour une vue `async def`, le décorateur doit lui-même être une coroutine ; `asgiref.sync.iscoroutinefunction` permet de gérer les deux cas.)*
+
+## Vues intégrées de Django *(ajout)*
+
+| Vue | Module | Usage |
+| --- | --- | --- |
+| `page_not_found`, `server_error`, `permission_denied`, `bad_request` | `django.views.defaults` | Vues d'erreur par défaut (templates `404.html`, `500.html`, `403.html`, `400.html`) |
+| `csrf_failure` | `django.views.csrf` | Page affichée sur échec CSRF (remplaçable par `CSRF_FAILURE_VIEW`) |
+| `serve` | `django.views.static` | Sert des fichiers **en développement uniquement** |
+| `JavaScriptCatalog`, `set_language` | `django.views.i18n` | Catalogue de traductions JS ; changement de langue |
+| `LoginView`, `LogoutView`, `PasswordChangeView`, `PasswordResetView`… | `django.contrib.auth.views` | Voir « Authentification et autorisation » |
+
 ## FBV ou CBV ?
 
 |  | **FBV** | **CBV** |
@@ -1427,6 +2449,9 @@ Codes de réponse à connaître : **400** requête invalide, **401** non authent
 - Une vue transforme une `HttpRequest` en `HttpResponse` ; gardez-la **mince**.
 - **PRG** après chaque `POST` réussi ; `get_object_or_404` avec un QuerySet filtré.
 - CBV génériques pour le CRUD, FBV pour le spécifique ; mixins d'accès **avant** la vue générique.
+
+- Une CBV est instanciée **à chaque requête** : `as_view()` → `setup()` → `dispatch()` → `get()`/`post()`. Ne stockez jamais d'état de requête dans un attribut de **classe**.
+- Les vues génériques sont des assemblages de mixins (`ContextMixin`, `SingleObjectMixin`, `MultipleObjectMixin`, `FormMixin`…) : sachez quelle méthode surcharger (`get_queryset`, `get_context_data`, `get_form_kwargs`, `form_valid`, `get_success_url`).
 
 ---
 
@@ -1632,6 +2657,139 @@ Utilisez-les **avec parcimonie** : ils s'exécutent à **chaque** rendu. Pas de 
 ```
 
 `{% load %}` doit être répété dans **chaque** template qui utilise une bibliothèque de balises (il n'est pas hérité du parent).
+
+## Résolution des variables et rendu depuis Python *(ajout)*
+
+### Comment `{{ a.b }}` est résolu
+
+Pour `{{ article.titre }}`, Django essaie **dans cet ordre** : (1) recherche par **clé de dictionnaire** (`article["titre"]`), (2) recherche par **attribut** (`article.titre`), (3) recherche par **index** de liste (`article[0]`). Si le résultat est **appelable**, il est **appelé sans argument**. Si rien ne convient : chaîne vide (ou `string_if_invalid`).
+
+| Particularité | Effet |
+| --- | --- |
+| Méthode avec paramètres | **Inappelable** depuis un template : écrivez une propriété, un filtre ou une balise |
+| `fonction.alters_data = True` | Django **refuse** de l'appeler depuis un template (déjà vrai pour `delete()` et `save()` des modèles) |
+| `fonction.do_not_call_in_templates = True` | Le template **n'appelle pas** l'objet (utile pour une classe ou un objet appelable à passer tel quel) |
+| `TemplateSyntaxError` | Erreur de syntaxe de balise (balise non fermée, filtre inconnu) |
+| Variable inexistante | Silencieux par défaut ; **filtres** sur une valeur manquante : voir `default` |
+
+### Rendre un template depuis du code Python
+
+```python
+# python manage.py shell
+from django.template import Context, Template, engines
+from django.template.loader import get_template, render_to_string, select_template
+
+# 1) Template défini dans une chaîne (jamais construit à partir de saisies utilisateur)
+t = Template("Bonjour {{ nom|upper }} !")
+print(t.render(Context({"nom": "alice"})))                       # 'Bonjour ALICE !'
+
+# 2) Template chargé depuis les dossiers configurés (le moteur Django par défaut)
+html = render_to_string("blog/_carte.html", {"article": article}, request=request)   # `request` active les processeurs de contexte
+modele = get_template("blog/liste.html")                          # TemplateDoesNotExist si absent
+modele2 = select_template(["blog/liste_{}.html".format("fr"), "blog/liste.html"])   # le premier qui existe
+print(modele.render({"articles": []}, request))                   # backend DjangoTemplates : render(context=dict, request=None)
+
+# 3) Le moteur lui-même
+moteur = engines["django"]
+```
+
+| Fonction | Rôle |
+| --- | --- |
+| `render_to_string(template_name, context=None, request=None, using=None)` | Rend et renvoie une **chaîne** (e-mails HTML, fragments AJAX, tests) |
+| `get_template(name, using=None)` | Charge un template ; `TemplateDoesNotExist` sinon |
+| `select_template(liste)` | Premier template existant de la liste |
+| `Context(dict)` | Contexte **nu** (aucun processeur de contexte) |
+| `RequestContext(request, dict)` | Contexte **avec** les processeurs de contexte (c'est ce que `render()` utilise) |
+
+> **Injection de template.** Ne construisez **jamais** un `Template(...)` à partir d'une chaîne fournie par un utilisateur : le langage de templates donne accès à des attributs de vos objets. Les templates modifiables par les utilisateurs doivent passer par un moteur sandboxé (Jinja2 `SandboxedEnvironment`).
+
+## Configuration du moteur : `TEMPLATES` et ses options *(ajout)*
+
+```python
+# settings.py
+TEMPLATES = [{
+    "BACKEND": "django.template.backends.django.DjangoTemplates",
+    "DIRS": [BASE_DIR / "templates"],                      # dossiers cherchés en premier
+    "APP_DIRS": True,                                     # puis <app>/templates/ (ordre d'INSTALLED_APPS)
+    "NAME": "django",                                     # nom du moteur (pour engines[...] et `using=`)
+    "OPTIONS": {
+        "context_processors": [                           # fonctions qui enrichissent TOUS les contextes
+            "django.template.context_processors.request",
+            "django.contrib.auth.context_processors.auth",
+            "django.contrib.messages.context_processors.messages",
+        ],
+        "debug": False,                                   # défaut : valeur de DEBUG
+        "string_if_invalid": "",                          # texte affiché pour une variable inexistante
+        "autoescape": True,                               # NE PAS désactiver globalement
+        "builtins": ["apps.blog.templatetags.blog_extras"],   # bibliothèques chargées sans {% load %}
+        "libraries": {"extras": "apps.blog.templatetags.blog_extras"},   # alias pour {% load extras %}
+        # "loaders": [...],                               # incompatible avec APP_DIRS=True
+    },
+}]
+```
+
+| Option | Défaut | Rôle |
+| --- | --- | --- |
+| `context_processors` | `[]` | Processeurs appliqués par `RequestContext` |
+| `debug` | `DEBUG` | Pages d'erreur de template détaillées |
+| `loaders` | cache + système de fichiers + applications | Chargeurs de templates |
+| `string_if_invalid` | `""` | Valeur pour les variables inexistantes |
+| `autoescape` | `True` | Échappement HTML automatique |
+| `file_charset` | `"utf-8"` | Encodage des fichiers de templates |
+| `libraries`, `builtins` | `{}`, `[]` | Bibliothèques de balises personnalisées |
+
+**Processeurs de contexte fournis :** `django.template.context_processors.` + `debug` (variables SQL en mode debug si `INTERNAL_IPS`), `request` (la variable `request`), `i18n` (`LANGUAGES`, `LANGUAGE_CODE`…), `media` (`MEDIA_URL`), `static` (`STATIC_URL`), `tz` (`TIME_ZONE`), `csrf` (toujours actif, intégré) et `csp` *(6.0, `csp_nonce`)* ; `django.contrib.auth.context_processors.auth` (`user`, `perms`) ; `django.contrib.messages.context_processors.messages` (`messages`, `DEFAULT_MESSAGE_LEVELS`).
+
+**Chargeur à cache.** Les templates sont **compilés une fois** puis mis en cache par le chargeur `django.template.loaders.cached.Loader`, **activé par défaut** (même en développement depuis Django 4.1, avec rechargement automatique des fichiers modifiés par le serveur de développement). Si vous définissez `loaders` vous-même, **retirez** `APP_DIRS` et enveloppez vos chargeurs dans `cached.Loader` pour la production.
+
+## Balises et filtres intégrés : compléments *(ajout)*
+
+| Balise | Usage |
+| --- | --- |
+| `{% with total=panier.total_ttc %}…{% endwith %}` | Variable locale (évite de recalculer une propriété coûteuse) |
+| `{% include "x.html" with a=1 only %}` | Inclut un template ; `only` **isole** le contexte (pas de fuite de variables) |
+| `{% regroup articles by categorie as groupes %}` | Regroupe une liste **déjà triée** par un attribut |
+| `{% firstof a b c "défaut" %}` | Premier argument « vrai » (échappé) |
+| `{% cycle "pair" "impair" %}` | Alterne des valeurs (lignes de tableau) ; `{% resetcycle %}` |
+| `{% ifchanged %}` | Affiche si la valeur a changé depuis la boucle précédente |
+| `{% now "d/m/Y H:i" %}` | Date/heure courante formatée |
+| `{% verbatim %}…{% endverbatim %}` | Affiche tel quel (frameworks JS qui utilisent `{{ }}`) |
+| `{% comment %}…{% endcomment %}` / `{# … #}` | Commentaires |
+| `{% url 'nom' arg %}`, `{% static 'x.css' %}` | URL inversée ; fichier statique (avec `{% load static %}`) |
+| `{% querystring page=2 %}` *(5.1)* | Reconstruit la chaîne de requête courante en modifiant des paramètres |
+| `{% csrf_token %}` | Jeton CSRF (dans tout `<form method="post">`) |
+| `{% lorem %}`, `{% widthratio a b 100 %}`, `{% templatetag openblock %}` | Texte factice, proportions, caractères spéciaux |
+
+| Filtre | Usage |
+| --- | --- |
+| `default:"-"`, `default_if_none:"-"` | Valeur de remplacement (`default` : valeur « fausse » ; `default_if_none` : `None` seulement) |
+| `length` | Taille d'une liste ou d'une chaîne (`{% if liste\|length == 3 %}`) |
+| `date:"d/m/Y"`, `time`, `timesince`, `timeuntil`, `naturaltime` (`humanize`) | Dates |
+| `floatformat:2`, `intcomma` (`humanize`), `filesizeformat`, `pluralize` | Nombres et pluriels |
+| `truncatechars:80`, `truncatewords:20`, `slice:":5"`, `join:", "`, `first`, `last` | Textes et listes |
+| `dictsort:"nom"`, `dictsortreversed`, `unordered_list` | Tri et rendu de listes |
+| `yesno:"oui,non,peut-être"` | Booléens lisibles |
+| `linebreaks`, `linebreaksbr`, `urlize`, `urlencode`, `slugify` | Mises en forme et URL |
+| `escape`, `force_escape`, `safe`, `escapejs`, `json_script` | Échappement (voir « Sécurité ») |
+
+*(Le filtre `length_is` a été retiré de Django ; utilisez la comparaison avec `length` dans `{% if %}`.)*
+
+```django
+{# Regrouper des articles par catégorie (la liste doit être triée par catégorie) #}
+{% regroup articles by categorie as groupes %}
+<ul>
+{% for groupe in groupes %}
+  <li>{{ groupe.grouper }} ({{ groupe.list|length }})
+    <ul>{% for a in groupe.list %}<li>{{ a.titre }} — {{ a.publie_le|date:"d/m/Y" }}</li>{% endfor %}</ul>
+  </li>
+{% endfor %}
+</ul>
+```
+
+```python
+# La liste doit être triée sur la clé de regroupement :
+articles = Article.objects.publies().select_related("categorie").order_by("categorie__nom", "-publie_le")
+```
 
 ## Jinja2 et autres moteurs
 
@@ -2313,6 +3471,90 @@ print(Article.objects.using("lecture").all())            # forcer une base préc
 
 Un **routeur** décide quelle base utiliser pour chaque lecture/écriture/migration. Attention au **retard de réplication** : lire sur le réplica juste après une écriture peut renvoyer des données anciennes.
 
+## Référence : méthodes de `QuerySet`, lookups et API d'instance *(ajout)*
+
+### Méthodes qui renvoient un `QuerySet` (chaînables, évaluation paresseuse)
+
+| Méthode | Rôle |
+| --- | --- |
+| `all()`, `none()` | Tous les objets ; QuerySet vide (n'interroge pas la base) |
+| `filter(...)`, `exclude(...)` | Sélection ; conditions multiples = **ET** (utilisez `Q` pour OU / NON) |
+| `annotate(...)`, `alias(...)` | Ajoute une valeur calculée **sélectionnée** / **utilisable seulement dans les filtres** |
+| `order_by(...)`, `reverse()` | Tri (`"-champ"` = décroissant ; `"?"` = aléatoire, coûteux) |
+| `distinct(*champs)` | Supprime les doublons (`DISTINCT ON` : PostgreSQL) |
+| `values(*champs)`, `values_list(*champs, flat=False, named=False)` | Dictionnaires / tuples au lieu d'instances |
+| `select_related(...)`, `prefetch_related(...)`, `Prefetch(...)` | Chargement anticipé des relations (voir « N+1 ») |
+| `defer(*champs)`, `only(*champs)` | Ne pas charger / ne charger que certains champs |
+| `union()`, `intersection()`, `difference()` | Opérations ensemblistes |
+| `select_for_update(nowait=False, skip_locked=False, of=(), no_key=False)` | Verrou de lignes (dans une transaction) |
+| `using("alias")` | Choisir la base de données |
+| `dates(champ, "month")`, `datetimes(champ, "day")` | Dates distinctes |
+| `raw(sql, params)` | SQL brut → instances (toujours **paramétré**) |
+
+### Méthodes qui **évaluent** la requête (ou renvoient autre chose)
+
+| Méthode | Renvoie |
+| --- | --- |
+| `get(...)` | **Un** objet ; `DoesNotExist` ou `MultipleObjectsReturned` |
+| `first()`, `last()`, `earliest(champ)`, `latest(champ)` | Un objet ou `None` (`earliest`/`latest` lèvent `DoesNotExist`) |
+| `count()`, `exists()`, `contains(obj)` | Entier / booléens (efficaces : n'amènent pas les lignes) |
+| `aggregate(...)` | Dictionnaire d'agrégats |
+| `in_bulk(id_list)` | Dictionnaire `{pk: objet}` |
+| `iterator(chunk_size=2000)` | Parcours **sans cache** (gros volumes) |
+| `create(**champs)`, `get_or_create(defaults=..., **recherche)`, `update_or_create(...)` | Objet (et booléen `créé` pour les deux derniers) |
+| `bulk_create(objs, batch_size=None, ignore_conflicts=False, update_conflicts=False, ...)`, `bulk_update(objs, champs)` | Opérations par lots (**ne déclenchent pas** `save()` ni les signaux) |
+| `update(**champs)`, `delete()` | Mise à jour / suppression **en SQL** (ne passent pas par `save()` / `delete()` des instances) |
+| `explain()` | Plan d'exécution SQL |
+
+Presque toutes ont une **version asynchrone** préfixée par `a` (`aget`, `acount`, `acreate`, `aexists`, `afirst`…) et on parcourt un QuerySet avec `async for` (`aiterator()` pour les gros volumes).
+
+### Lookups de champ
+
+| Lookup | SQL approximatif | Exemple |
+| --- | --- | --- |
+| `exact` / `iexact` | `=` / `LIKE` insensible à la casse | `titre__iexact="django"` |
+| `contains` / `icontains` | `LIKE %x%` | `titre__icontains="orm"` |
+| `startswith` / `endswith` (+ `i…`) | `LIKE x%` / `%x` | `slug__startswith="dj"` |
+| `in` | `IN (…)` | `statut__in=["publie", "archive"]` |
+| `gt`, `gte`, `lt`, `lte` | `>`, `>=`, `<`, `<=` | `prix__gte=10` |
+| `range` | `BETWEEN` | `publie_le__range=(debut, fin)` |
+| `isnull` | `IS NULL` | `supprime_le__isnull=True` |
+| `regex` / `iregex` | Expression régulière (selon la base) | `titre__regex=r"^[A-Z]"` |
+| `date`, `year`, `month`, `day`, `week`, `week_day`, `quarter`, `time`, `hour`, `minute`, `second`, `iso_year` | Extraction de parties de date | `publie_le__year=2026` |
+| Relations | `__` traverse les relations | `auteur__email__endswith="@exemple.fr"` |
+| `JSONField` | Clés et contenance | `donnees__cle="x"`, `donnees__has_key="x"`, `donnees__contains={...}` |
+
+Combiner des conditions : `Q(a=1) | Q(b=2)`, `~Q(c=3)`, `Q(a=1) & Q(b=2)` ; comparer deux colonnes : `filter(stock__lt=F("seuil"))`.
+
+### API d'une instance de modèle
+
+| Méthode | Rôle |
+| --- | --- |
+| `save(force_insert=False, force_update=False, using=None, update_fields=None)` | Insère ou met à jour ; `update_fields=["titre"]` n'écrit **que** ces colonnes (plus rapide, évite d'écraser des modifications concurrentes) |
+| `delete(using=None, keep_parents=False)` | Supprime (applique `on_delete`) |
+| `refresh_from_db(fields=None)` | Recharge depuis la base |
+| `full_clean(exclude=None, validate_unique=True, validate_constraints=True)` | Valide champs, `clean()`, unicité et contraintes ; **n'est pas appelé par `save()`** |
+| `clean_fields()`, `clean()`, `validate_unique()`, `validate_constraints()` | Étapes de la validation |
+| `get_FOO_display()` | Libellé d'un champ à `choices` |
+| `get_next_by_FOO()`, `get_previous_by_FOO()` | Voisins selon un champ date |
+| `pk` | Alias de la clé primaire |
+| `Model.from_db(db, field_names, values)` | Crochet de construction depuis une ligne (avancé) |
+| `get_absolute_url()` | À définir : URL canonique (utilisée par `redirect(obj)`, l'admin, les flux) |
+
+### Options de `class Meta` fréquentes
+
+| Option | Rôle |
+| --- | --- |
+| `ordering` | Tri par défaut (ajoute un `ORDER BY` à **chaque** requête : à utiliser avec discernement) |
+| `verbose_name`, `verbose_name_plural` | Noms lisibles |
+| `db_table` | Nom de la table |
+| `indexes`, `constraints` | Index et contraintes (`UniqueConstraint`, `CheckConstraint(condition=...)`) |
+| `permissions`, `default_permissions` | Permissions personnalisées / par défaut |
+| `get_latest_by` | Champ pour `latest()`/`earliest()` |
+| `abstract`, `proxy`, `managed` | Héritage et gestion par les migrations |
+| `unique_together` | **Ancien** : préférez `UniqueConstraint` |
+| `default_related_name`, `base_manager_name`, `default_manager_name` | Gestionnaires et noms inverses |
+
 ## Gestionnaires et QuerySets personnalisés
 
 ```python
@@ -2560,6 +3802,172 @@ class ContactForm(forms.Form):
 
 **Cycle de validation** (`form.is_valid()`) : pour chaque champ, conversion (`to_python`) → validateurs → `clean_<champ>()` ; puis `clean()` global. Les erreurs sont collectées dans `form.errors` ; les données valides finissent dans `form.cleaned_data`. Un formulaire est **lié** (*bound*) s'il reçoit des données (`ContactForm(request.POST)`), **non lié** sinon.
 
+## L'API des formulaires en détail *(ajout)*
+
+### Cycle de vie d'un formulaire
+
+```text
+Form(data=None, files=None, ...)      → formulaire NON lié (« unbound ») : affiche des champs vides / initiaux
+Form(request.POST, request.FILES)     → formulaire LIÉ (« bound ») : prêt à être validé
+form.is_valid()                       → déclenche full_clean() :
+      1. _clean_fields()   : pour chaque champ → field.clean(valeur) = to_python → validate → run_validators ; puis clean_<champ>()
+      2. _clean_form()     : clean() (validation globale)
+      3. _post_clean()     : (ModelForm) construit l'instance et appelle full_clean() du modèle
+form.cleaned_data / form.errors       → résultats
+```
+
+| Attribut / méthode de `Form` | Rôle |
+| --- | --- |
+| `is_bound` | `True` si le formulaire a reçu des données |
+| `is_valid()` | `True` si aucune erreur (renvoie `False` pour un formulaire non lié) |
+| `cleaned_data` | Dictionnaire des valeurs **validées et converties** (n'existe qu'après `is_valid()`) |
+| `errors` | `ErrorDict` : `{champ: ErrorList}` ; `"__all__"` pour les erreurs globales |
+| `form.errors.as_data()`, `.as_json()` | Erreurs structurées (codes inclus) |
+| `non_field_errors()` | Erreurs globales (levées dans `clean()` sans champ) |
+| `add_error(champ, erreur)` | Ajoute une erreur à un champ (`None` = global) ; retire le champ de `cleaned_data` |
+| `has_error(champ, code=None)` | Teste la présence d'une erreur |
+| `changed_data` / `has_changed()` | Champs modifiés par rapport à `initial` |
+| `initial` | Valeurs initiales du formulaire |
+| `prefix` | Préfixe des noms de champs (plusieurs formulaires dans une page) |
+| `field_order` | Ordre d'affichage des champs ; `order_fields()` |
+| `fields` | Dictionnaire des champs de **cette instance** (modifiable dans `__init__`) |
+| `is_multipart()` | `True` si le formulaire contient un champ fichier (`enctype="multipart/form-data"`) |
+| `use_required_attribute` | Ajoute l'attribut HTML `required` (`True` par défaut) |
+| `error_css_class`, `required_css_class` | Classes CSS ajoutées aux lignes en erreur / obligatoires |
+| `template_name`, `renderer` | Template et moteur de rendu du formulaire (rendu par templates) |
+| `as_div()`, `as_p()`, `as_ul()`, `as_table()` | Rendus prédéfinis (`as_div` est le rendu par défaut de `{{ form }}`) |
+
+### Arguments communs à tous les champs (`forms.Field`)
+
+| Argument | Rôle |
+| --- | --- |
+| `required` (`True`) | Champ obligatoire |
+| `label`, `label_suffix` | Étiquette ; suffixe (`" :"` par défaut selon la locale) |
+| `initial` | Valeur initiale (écrasée par `Form(initial=...)`) |
+| `widget` | Widget d'affichage (`forms.Textarea`, `forms.PasswordInput`…) |
+| `help_text` | Texte d'aide |
+| `error_messages` | Dictionnaire `{code: message}` pour personnaliser les erreurs (`"required"`, `"invalid"`, `"max_length"`…) |
+| `validators` | Liste de validateurs supplémentaires |
+| `localize` | Entrées/sorties localisées (nombres, dates) |
+| `disabled` | Champ **affiché mais ignoré** à la soumission : la valeur envoyée est écartée au profit de l'`initial` (protège contre la falsification) |
+
+**Principaux champs et leurs paramètres.**
+
+| Champ | Paramètres notables | Valeur nettoyée |
+| --- | --- | --- |
+| `CharField` | `max_length`, `min_length`, `strip` (`True`), `empty_value` | `str` |
+| `IntegerField`, `FloatField`, `DecimalField` | `min_value`, `max_value` ; `max_digits`, `decimal_places` | `int`, `float`, `Decimal` |
+| `BooleanField` | `required=False` pour une case facultative | `bool` |
+| `ChoiceField`, `TypedChoiceField`, `MultipleChoiceField` | `choices`, `coerce`, `empty_value` | `str` / valeur convertie / liste |
+| `ModelChoiceField`, `ModelMultipleChoiceField` | `queryset` (**obligatoire**), `empty_label`, `to_field_name` | Instance / QuerySet |
+| `DateField`, `DateTimeField`, `TimeField` | `input_formats` | `date`, `datetime`, `time` |
+| `EmailField`, `URLField`, `SlugField`, `UUIDField`, `GenericIPAddressField` | validateurs intégrés | `str` / `UUID` |
+| `FileField`, `ImageField` | `max_length`, `allow_empty_file` | `UploadedFile` |
+| `JSONField` | `encoder`, `decoder` | Objet Python |
+| `RegexField` | `regex` | `str` |
+
+### Formulaire complet : validation à trois niveaux
+
+```python
+# apps/blog/forms.py
+from django import forms
+from django.core.exceptions import ValidationError
+
+from .models import Article, Categorie
+
+def interdire_majuscules(valeur: str) -> None:                # niveau 1 : validateur réutilisable (fonction)
+    if valeur.isupper() and len(valeur) > 5:
+        raise ValidationError("N'écrivez pas tout en majuscules.", code="majuscules")
+
+class ArticleForm(forms.ModelForm):
+    confirmer = forms.BooleanField(label="Je confirme", required=True)       # champ hors modèle
+
+    class Meta:
+        model = Article
+        fields = ["titre", "slug", "contenu", "categories", "publie_le"]     # liste EXPLICITE
+        widgets = {"contenu": forms.Textarea(attrs={"rows": 10}),
+                   "publie_le": forms.DateTimeInput(attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M")}
+        labels = {"titre": "Titre de l'article"}
+        help_texts = {"slug": "Laissez vide pour le générer."}
+        error_messages = {"titre": {"max_length": "Titre trop long."}}
+
+    def __init__(self, *args, auteur=None, **kwargs):          # argument supplémentaire transmis par la vue
+        super().__init__(*args, **kwargs)
+        self.auteur = auteur
+        self.fields["titre"].validators.append(interdire_majuscules)
+        self.fields["categories"].queryset = Categorie.objects.filter(actif=True)   # restreindre les choix
+        if self.instance.pk and self.instance.statut == "publie":
+            self.fields["slug"].disabled = True                # un slug publié ne change plus
+
+    def clean_titre(self):                                      # niveau 2 : validation d'UN champ (nom : clean_<champ>)
+        titre = self.cleaned_data["titre"].strip()
+        if Article.objects.filter(titre__iexact=titre).exclude(pk=self.instance.pk).exists():
+            raise ValidationError("Un article porte déjà ce titre.", code="doublon")
+        return titre                                            # TOUJOURS renvoyer la valeur nettoyée
+
+    def clean(self):                                            # niveau 3 : validation globale (plusieurs champs)
+        donnees = super().clean()
+        if donnees.get("publie_le") and not donnees.get("contenu"):
+            self.add_error("contenu", "Un article planifié doit avoir un contenu.")   # erreur rattachée à un champ
+        return donnees
+
+    def save(self, commit=True):
+        article = super().save(commit=False)                    # instance non enregistrée : on complète, puis on sauvegarde
+        article.auteur = self.auteur
+        if commit:
+            article.save()
+            self.save_m2m()                                     # nécessaire avec commit=False pour les relations M2M
+        return article
+```
+
+**Points clés.** `clean_<champ>()` s'exécute **après** la validation du champ et ne voit que les champs **déjà valides** ; `clean()` voit `cleaned_data` **partiel** (un champ invalide en est absent : utilisez `.get()`). Pour un `ModelForm`, la validation du **modèle** (`Model.full_clean()` : contraintes d'unicité, `clean()` du modèle) s'exécute en `_post_clean()`. Avec `save(commit=False)`, pensez à `save_m2m()`.
+
+### Options de `ModelForm.Meta`
+
+| Option | Rôle |
+| --- | --- |
+| `model` | Modèle lié |
+| `fields` / `exclude` | Champs inclus / exclus. **Préférez `fields`** ; `"__all__"` et `exclude` exposent les futurs champs (mass assignment) |
+| `widgets`, `labels`, `help_texts`, `error_messages` | Personnalisation par champ |
+| `field_classes` | Classe de champ de formulaire à utiliser (`{"slug": MonSlugField}`) |
+| `localized_fields` | Champs localisés |
+| `formfield_callback` | Fonction qui crée les champs de formulaire à partir des champs du modèle |
+
+### Rendre un formulaire dans un template
+
+```django
+<form method="post" enctype="multipart/form-data" novalidate>
+    {% csrf_token %}
+    {{ form.non_field_errors }}
+    {% for champ in form %}
+        <div class="champ {% if champ.errors %}champ--erreur{% endif %}">
+            {{ champ.label_tag }}
+            {{ champ }}                                          {# le widget #}
+            {% if champ.help_text %}<small id="{{ champ.id_for_label }}_aide">{{ champ.help_text }}</small>{% endif %}
+            {{ champ.errors }}
+        </div>
+    {% endfor %}
+    <button type="submit">Enregistrer</button>
+</form>
+```
+
+| Attribut d'un `BoundField` | Contenu |
+| --- | --- |
+| `champ.name`, `champ.label`, `champ.help_text` | Nom, étiquette, aide |
+| `champ.value` | Valeur courante (initiale ou saisie) |
+| `champ.errors` | Erreurs du champ |
+| `champ.id_for_label` | `id` HTML du widget (pour `<label for>`) |
+| `champ.field`, `champ.form` | Champ et formulaire d'origine |
+| `champ.is_hidden`, `champ.field.required` | Drapeaux |
+| `champ.label_tag`, `champ.legend_tag` | Balises `<label>` / `<legend>` |
+
+### Cas particuliers
+
+- **Fichiers** : `Form(request.POST, request.FILES)` et `enctype="multipart/form-data"`. Un champ `FileField` rendu **modifiable** (édition d'un enregistrement existant) conserve l'ancien fichier si aucun nouveau n'est envoyé.
+- **Plusieurs formulaires** sur une page : utilisez `prefix="a"` / `prefix="b"` pour éviter les collisions de noms.
+- **Soumission AJAX** : renvoyez `form.errors.as_json()` ou `{champ: [str(e) for e in erreurs]}` en `JsonResponse` (statut 400/422).
+- **Formulaire non lié** par erreur : `Form(request.POST)` avec un `GET` donne un formulaire non lié → `is_valid()` est `False` sans erreurs affichées. Distinguez `GET`/`POST` explicitement.
+
 ## Traiter un formulaire dans une vue
 
 ```python
@@ -2721,6 +4129,8 @@ class DocumentForm(forms.ModelForm):
 <body hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'>        <!-- HTMX -->
 ```
 
+Le fonctionnement détaillé du CSRF (contrôle de `Origin` et `Referer`, réglages `CSRF_*`, décorateurs, requêtes `fetch`) est présenté dans la section « CSRF en détail » du chapitre Sécurité.
+
 ## Formulaires et accessibilité
 
 Chaque champ doit avoir un `<label>` ; les erreurs doivent être associées au champ (`aria-describedby`) ; testez la navigation **au clavier**. Django fournit déjà des étiquettes et des messages d'aide structurés ; ne les supprimez pas lors de la personnalisation.
@@ -2749,6 +4159,69 @@ Distinguer **authentification** (qui êtes-vous ?) et **autorisation** (que pouv
 | **Autorisation** | Déterminer les actions permises (permissions, groupes, propriété d'objet) |
 | **Hachage** | Transformation à sens unique du mot de passe (jamais stocké en clair) |
 | **Session** | État serveur lié à un cookie, qui « mémorise » l'utilisateur connecté |
+
+## Architecture : comment fonctionne vraiment l'authentification Django *(ajout)*
+
+L'authentification de Django n'est pas « une fonction de connexion » : c'est un **assemblage de composants** qui coopèrent à chaque requête. Comprendre cet assemblage évite la plupart des erreurs (utilisateur anonyme inattendu, session perdue, permissions « fantômes »).
+
+### Les composants
+
+| Composant | Où ? | Rôle |
+| --- | --- | --- |
+| Applications `django.contrib.auth`, `django.contrib.contenttypes`, `django.contrib.sessions` | `INSTALLED_APPS` | Modèles (`User`, `Group`, `Permission`, `ContentType`, `Session`), vues, formulaires |
+| **Modèle utilisateur** | `AUTH_USER_MODEL` | Qui est connecté (`AbstractUser` ou `AbstractBaseUser`) |
+| **Backends** | `AUTHENTICATION_BACKENDS` | Savent **vérifier des identifiants** (`authenticate`), **retrouver un utilisateur** (`get_user`) et répondre aux **permissions** (`has_perm`) |
+| **Sessions** | `SESSION_ENGINE` | Mémorisent, côté serveur, *quel utilisateur* correspond au cookie `sessionid` |
+| `SessionMiddleware` | `MIDDLEWARE` | Charge/enregistre la session, pose `request.session` |
+| `AuthenticationMiddleware` | `MIDDLEWARE` (**après** `SessionMiddleware`) | Pose `request.user` (paresseux) et `request.auser()` |
+| `LoginRequiredMiddleware` *(5.1)* | `MIDDLEWARE` (facultatif, **après** `AuthenticationMiddleware`) | Exige la connexion pour toutes les vues sauf celles marquées `@login_not_required` |
+| **Fonctions** `authenticate`, `login`, `logout`, `get_user`, `update_session_auth_hash` | `django.contrib.auth` | L'API de bas niveau |
+| **Vues et formulaires** | `django.contrib.auth.views`, `django.contrib.auth.forms` | Connexion, déconnexion, mots de passe, prêts à l'emploi |
+| **Hacheurs et validateurs** | `PASSWORD_HASHERS`, `AUTH_PASSWORD_VALIDATORS` | Stockage et qualité des mots de passe |
+| **Signaux** | `user_logged_in`, `user_logged_out`, `user_login_failed` | Point d'accroche pour journaliser, notifier, limiter |
+
+> **`INSTALLED_APPS` minimal :** `django.contrib.auth` exige `django.contrib.contenttypes` ; la session en base exige `django.contrib.sessions` ; `django.contrib.messages` est nécessaire à l'admin et aux vues qui affichent des messages. Les middlewares correspondants doivent être présents, dans cet ordre : `SessionMiddleware` → `AuthenticationMiddleware`.
+
+### Le parcours complet d'une connexion
+
+```text
+1. POST /comptes/login/  (identifiant + mot de passe + jeton CSRF)
+2. LoginView → AuthenticationForm.clean() → authenticate(request, username=..., password=...)
+3. authenticate() parcourt AUTHENTICATION_BACKENDS dans l'ordre :
+      backend.authenticate(request, **identifiants)
+         → renvoie un utilisateur  : on s'arrête, et on mémorise le chemin du backend (user.backend)
+         → renvoie None            : on essaie le backend suivant
+         → lève PermissionDenied   : on s'arrête, connexion refusée
+      si aucun backend n'accepte : signal user_login_failed
+4. login(request, user) :
+      - régénère la clé de session (anti-fixation) — ou vide la session si elle appartenait à un autre utilisateur
+      - écrit dans la session : l'identifiant de l'utilisateur (SESSION_KEY), le chemin du backend
+        (BACKEND_SESSION_KEY) et un hachage dérivé du mot de passe (HASH_SESSION_KEY)
+      - met à jour user.last_login, envoie le signal user_logged_in
+      - fait changer le jeton CSRF (rotate_token)
+5. Réponse : redirection vers « next » ou LOGIN_REDIRECT_URL + cookie « sessionid »
+
+Requêtes suivantes :
+6. SessionMiddleware charge la session depuis le cookie
+7. AuthenticationMiddleware : request.user = SimpleLazyObject(get_user(request))
+8. get_user() relit SESSION_KEY, demande au backend d'instancier l'utilisateur,
+   puis COMPARE HASH_SESSION_KEY au hachage actuel du mot de passe :
+   différent (mot de passe changé) → session invalidée → AnonymousUser
+```
+
+Deux conséquences à retenir : **changer le mot de passe déconnecte toutes les autres sessions** (le hachage stocké ne correspond plus), et **`request.user` ne coûte rien tant qu'on n'y accède pas** (objet paresseux).
+
+### Les objets de base
+
+| Objet | Description |
+| --- | --- |
+| `User` (ou votre modèle) | `username`/identifiant, `password` (haché), `is_active`, `is_staff`, `is_superuser`, `last_login`, `date_joined`, `groups`, `user_permissions`… |
+| `AnonymousUser` | Objet **sans base de données** pour les visiteurs non connectés : `is_authenticated = False`, `is_anonymous = True`, `has_perm()` à `False` avec les backends standards, `id`/`pk` = `None` |
+| `Group` | Ensemble nommé de permissions ; un utilisateur peut appartenir à plusieurs groupes |
+| `Permission` | Droit nommé (`add_article`) rattaché à un `ContentType` (un modèle) |
+| `ContentType` | Table qui référence chaque modèle installé (`app_label`, `model`) ; sert aux permissions et aux relations génériques |
+
+**`is_authenticated` et `is_active` ne sont pas la même chose.** `is_authenticated` dit « cette personne a prouvé son identité » ; `is_active` dit « ce compte est autorisé à se connecter ». Le `ModelBackend` **refuse** les utilisateurs inactifs : désactiver un compte (`is_active = False`) est la manière recommandée de **suspendre** un utilisateur sans supprimer ses données.
 
 ## Modèle utilisateur personnalisé
 
@@ -2785,6 +4258,102 @@ auteur = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
 ```
 
 > **`AbstractUser`** (modèle complet à étendre) suffit dans la grande majorité des cas ; **`AbstractBaseUser` + `PermissionsMixin`** donne un contrôle total (champs minimaux, gestionnaire personnalisé). Un **profil** séparé (`OneToOneField`) est une alternative pour des données volumineuses ou facultatives. Pour `USERNAME_FIELD = "email"`, un `UserManager` adapté est parfois nécessaire selon vos besoins.
+
+### Un utilisateur sur mesure : `AbstractBaseUser`, `PermissionsMixin` et gestionnaire
+
+> **À décider avant la première migration.** Changer `AUTH_USER_MODEL` **après** avoir appliqué les migrations de `auth` et de l'admin est très pénible (clés étrangères déjà créées vers l'ancienne table). Faites le choix au tout début du projet, même si le modèle ne contient d'abord rien de plus que `AbstractUser`.
+
+Quand `AbstractUser` ne convient pas (connexion **par e-mail uniquement**, pas de `username`, champs minimaux), on part de `AbstractBaseUser` (qui apporte `password` et `last_login` ainsi que la gestion du mot de passe) et de `PermissionsMixin` (qui apporte `is_superuser`, `groups`, `user_permissions` et les méthodes `has_perm`, `has_module_perms`…).
+
+```python
+# apps/comptes/models.py
+from django.contrib.auth.base_user import AbstractBaseUser, BaseUserManager
+from django.contrib.auth.models import PermissionsMixin
+from django.db import models
+from django.db.models.functions import Lower
+from django.utils import timezone
+
+class UtilisateurManager(BaseUserManager):
+    use_in_migrations = True                                   # le gestionnaire est sérialisé dans les migrations
+
+    def _creer(self, email: str, password: str | None, **extra):
+        if not email:
+            raise ValueError("L'adresse e-mail est obligatoire.")
+        utilisateur = self.model(email=self.normalize_email(email), **extra)   # normalise le domaine en minuscules
+        utilisateur.set_password(password)                     # hache ; password=None → mot de passe inutilisable
+        utilisateur.save(using=self._db)
+        return utilisateur
+
+    def create_user(self, email, password=None, **extra):
+        extra.setdefault("is_staff", False)
+        extra.setdefault("is_superuser", False)
+        return self._creer(email, password, **extra)
+
+    def create_superuser(self, email, password=None, **extra):
+        extra.setdefault("is_staff", True)
+        extra.setdefault("is_superuser", True)
+        if not (extra["is_staff"] and extra["is_superuser"]):
+            raise ValueError("Un superutilisateur doit avoir is_staff=True et is_superuser=True.")
+        return self._creer(email, password, **extra)
+
+class Utilisateur(AbstractBaseUser, PermissionsMixin):
+    email = models.EmailField("adresse e-mail", max_length=254, unique=True)   # unique=True exigé pour USERNAME_FIELD
+    nom_complet = models.CharField("nom complet", max_length=150, blank=True)
+    is_active = models.BooleanField("actif", default=True)     # requis par le ModelBackend et l'admin
+    is_staff = models.BooleanField("accès à l'admin", default=False)   # requis par l'admin
+    date_inscription = models.DateTimeField(default=timezone.now)
+
+    objects = UtilisateurManager()
+
+    USERNAME_FIELD = "email"                # champ qui sert d'identifiant de connexion (doit être UNIQUE)
+    EMAIL_FIELD = "email"                   # champ utilisé par get_email_field_name()
+    REQUIRED_FIELDS = ["nom_complet"]       # demandés par createsuperuser (ne PAS y mettre USERNAME_FIELD ni password)
+
+    class Meta:
+        verbose_name = "utilisateur"
+        constraints = [
+            # EN PLUS de unique=True (sensible à la casse sur PostgreSQL) : « A@x.fr » et « a@x.fr » = même compte
+            models.UniqueConstraint(Lower("email"), name="unique_email_lower"),
+        ]
+
+    def get_full_name(self) -> str:
+        return self.nom_complet or self.email
+
+    def get_short_name(self) -> str:
+        return self.nom_complet.split(" ")[0] if self.nom_complet else self.email
+
+    def __str__(self) -> str:
+        return self.email
+```
+
+**Points à respecter.**
+
+| Élément | Règle |
+| --- | --- |
+| `USERNAME_FIELD` | Nom d'un champ **unique** (`unique=True`, vérifié par `manage.py check`) ; c'est lui que `authenticate(username=...)` reçoit. Une contrainte fonctionnelle (`Lower("email")`) **complète** `unique=True` mais ne le remplace pas |
+| `REQUIRED_FIELDS` | Champs demandés par `createsuperuser` en plus de `USERNAME_FIELD` et du mot de passe |
+| `is_active` | Doit exister (le `ModelBackend` s'en sert). `AbstractBaseUser.is_active` vaut `True` par défaut ; on le redéfinit ici pour en faire un champ persistant |
+| `is_staff` | Indispensable pour l'admin |
+| `create_user` / `create_superuser` | Obligatoires pour `createsuperuser` et pour de nombreux paquets tiers (`allauth`, tests) |
+| `normalize_email` | Met le **domaine** en minuscules (la partie locale reste telle quelle) |
+| Formulaires | `UserCreationForm` et `UserChangeForm` de l'admin sont liés au modèle `User` de Django : **sous-classez-les** avec `Meta.model = Utilisateur` et déclarez-les dans votre `UserAdmin` (voir la section « Interface d'administration ») |
+| Références | `get_user_model()` dans le code, `settings.AUTH_USER_MODEL` dans les clés étrangères |
+
+```python
+# apps/comptes/forms.py
+from django.contrib.auth.forms import UserChangeForm, UserCreationForm
+from .models import Utilisateur
+
+class CreationUtilisateurForm(UserCreationForm):
+    class Meta:
+        model = Utilisateur
+        fields = ("email", "nom_complet")
+
+class ModificationUtilisateurForm(UserChangeForm):
+    class Meta:
+        model = Utilisateur
+        fields = ("email", "nom_complet", "is_active", "is_staff", "groups", "user_permissions")
+```
 
 ## Vues d'authentification intégrées
 
@@ -2830,6 +4399,280 @@ class Inscription(CreateView):
 ```
 
 `UserCreationForm` valide les mots de passe avec les validateurs configurés et hache le mot de passe. Django ne fournit pas de vue d'inscription prête à l'emploi (ni vérification d'e-mail) : voir `django-allauth` (12.7).
+
+### `LoginView` et `LogoutView` : attributs et fonctionnement
+
+`LoginView` (module `django.contrib.auth.views`) affiche un `AuthenticationForm`, authentifie, appelle `login()` et redirige. Elle se configure comme une vue générique :
+
+| Attribut | Valeur par défaut | Rôle |
+| --- | --- | --- |
+| `template_name` | `registration/login.html` | Template du formulaire |
+| `authentication_form` | `AuthenticationForm` | Formulaire utilisé (à remplacer pour changer la validation ou ajouter un CAPTCHA) |
+| `redirect_authenticated_user` | `False` | `True` : un utilisateur déjà connecté est redirigé au lieu de revoir le formulaire (**attention** : à n'activer que si `LOGIN_REDIRECT_URL` ne renvoie pas vers la page de connexion, sous peine de boucle) |
+| `next_page` | `None` | Redirection après succès (sinon : paramètre `next`, puis `LOGIN_REDIRECT_URL`) |
+| `redirect_field_name` | `"next"` | Nom du paramètre qui porte l'URL de retour |
+| `success_url_allowed_hosts` | `set()` | Hôtes **supplémentaires** autorisés pour la redirection (l'hôte courant l'est toujours) |
+| `extra_context` | `None` | Contexte additionnel |
+
+Le contexte du template contient `form`, `next` (URL de retour) et `site`/`site_name`. La redirection finale est **vérifiée** : une valeur `next` pointant vers un autre domaine est ignorée (protection contre la **redirection ouverte**).
+
+```python
+# apps/comptes/urls.py : surcharger les vues intégrées plutôt que tout réécrire
+from django.contrib.auth import views as auth_views
+from django.urls import include, path
+
+from .forms import ConnexionForm
+
+app_name = "comptes"
+
+urlpatterns = [
+    path("connexion/", auth_views.LoginView.as_view(
+        template_name="comptes/connexion.html",
+        authentication_form=ConnexionForm,
+        redirect_authenticated_user=True,
+    ), name="connexion"),
+    path("deconnexion/", auth_views.LogoutView.as_view(next_page="accueil"), name="deconnexion"),
+    # … autres routes (inscription, mot de passe) ci-dessous
+]
+```
+
+```python
+# apps/comptes/forms.py
+from django import forms
+from django.contrib.auth.forms import AuthenticationForm
+
+class ConnexionForm(AuthenticationForm):
+    username = forms.EmailField(label="Adresse e-mail", widget=forms.EmailInput(attrs={"autocomplete": "email"}))
+
+    error_messages = {
+        "invalid_login": "Identifiants incorrects.",           # message volontairement identique pour tous les cas
+        "inactive": "Identifiants incorrects.",                # n'indique pas qu'un compte existe mais est inactif
+    }
+
+    def confirm_login_allowed(self, user):                     # appelé après une authentification réussie
+        super().confirm_login_allowed(user)                    # lève ValidationError si user.is_active est faux
+        if not user.email_verifie:                             # exemple de règle supplémentaire (champ à ajouter au modèle)
+            raise forms.ValidationError("Identifiants incorrects.", code="invalid_login")
+```
+
+`LogoutView` accepte **uniquement `POST`** (depuis Django 5.0) : `{% csrf_token %}` obligatoire. Attributs : `next_page`, `template_name` (`registration/logged_out.html`, utilisé si aucune redirection n'est configurée), `redirect_field_name`, `success_url_allowed_hosts`. Elle appelle `logout(request)`, qui **vide la session** (données comprises) et envoie `user_logged_out`.
+
+```django
+{# Bouton de déconnexion : un formulaire POST, jamais un lien #}
+<form method="post" action="{% url 'comptes:deconnexion' %}">
+    {% csrf_token %}
+    <button type="submit">Se déconnecter</button>
+</form>
+```
+
+### Connexion et déconnexion programmatiques
+
+On y recourt pour une connexion **personnalisée** (double authentification, jeton à usage unique, connexion automatique après inscription ou après confirmation d'e-mail).
+
+```python
+# apps/comptes/views.py
+from django.contrib.auth import authenticate, login, logout
+from django.http import HttpRequest, HttpResponse
+from django.shortcuts import redirect, render
+from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.http import require_http_methods
+from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.cache import never_cache
+
+@sensitive_post_parameters("password")                         # masque le mot de passe dans les rapports d'erreur
+@never_cache
+@require_http_methods(["GET", "POST"])
+def connexion(request: HttpRequest) -> HttpResponse:
+    suivant = request.POST.get("next") or request.GET.get("next") or ""
+    if request.method == "POST":
+        user = authenticate(request, username=request.POST.get("email", ""), password=request.POST.get("password", ""))
+        if user is not None:
+            login(request, user)                                # backend déduit de user.backend (posé par authenticate)
+            if not url_has_allowed_host_and_scheme(suivant, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
+                suivant = "accueil"
+            return redirect(suivant)
+        erreur = "Identifiants incorrects."                     # même message quelle que soit la cause
+        return render(request, "comptes/connexion.html", {"erreur": erreur, "next": suivant}, status=200)
+    return render(request, "comptes/connexion.html", {"next": suivant})
+
+def deconnexion(request: HttpRequest) -> HttpResponse:
+    if request.method != "POST":
+        return HttpResponse(status=405)
+    logout(request)                                             # vide la session et change la clé
+    return redirect("accueil")
+```
+
+| Fonction | Signature | Remarques |
+| --- | --- | --- |
+| `authenticate` | `authenticate(request=None, **credentials)` | Renvoie l'utilisateur (avec l'attribut `.backend`) ou `None`. **Ne connecte pas** |
+| `login` | `login(request, user, backend=None)` | Connecte ; `backend` est **obligatoire** si plusieurs backends sont configurés et que l'utilisateur ne vient pas de `authenticate()` |
+| `logout` | `logout(request)` | Supprime les données de session ; `request.user` devient `AnonymousUser` |
+| `get_user` | `get_user(request)` | Utilisateur de la session ou `AnonymousUser` |
+| `aauthenticate`, `alogin`, `alogout`, `aget_user` | idem | Versions **asynchrones** |
+| `update_session_auth_hash` | `update_session_auth_hash(request, user)` | À appeler **après un changement de mot de passe** pour garder la session courante active (voir plus bas) |
+
+### Inscription avec confirmation d'e-mail (sans paquet tiers)
+
+Django ne fournit pas de vue d'inscription. Voici un flux complet et sûr : le compte est créé **inactif**, un **jeton signé** est envoyé par e-mail, et le clic active le compte. On réutilise `PasswordResetTokenGenerator`, qui produit des jetons **à durée limitée** (`PASSWORD_RESET_TIMEOUT`) et **invalidés automatiquement** quand l'état de l'utilisateur change.
+
+```python
+# apps/comptes/tokens.py
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
+
+class JetonActivation(PasswordResetTokenGenerator):
+    def _make_hash_value(self, user, timestamp):
+        # Le jeton cesse d'être valide dès que is_active change : usage unique de fait
+        return f"{user.pk}{user.is_active}{user.email}{timestamp}"
+
+jeton_activation = JetonActivation()
+```
+
+```python
+# apps/comptes/views.py (suite)
+from django.contrib import messages
+from django.contrib.auth import get_user_model, login
+from django.core.mail import send_mail
+from django.shortcuts import redirect, render
+from django.template.loader import render_to_string
+from django.urls import reverse
+from django.utils.encoding import force_bytes, force_str
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+
+from .forms import CreationUtilisateurForm
+from .tokens import jeton_activation
+
+User = get_user_model()
+
+def inscription(request):
+    form = CreationUtilisateurForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        utilisateur = form.save(commit=False)
+        utilisateur.is_active = False                            # compte bloqué tant que l'e-mail n'est pas confirmé
+        utilisateur.save()
+        uid = urlsafe_base64_encode(force_bytes(utilisateur.pk))
+        lien = request.build_absolute_uri(reverse("comptes:activation", kwargs={"uidb64": uid, "token": jeton_activation.make_token(utilisateur)}))
+        send_mail("Confirmez votre inscription", render_to_string("comptes/email_activation.txt", {"lien": lien, "user": utilisateur}),
+                  None, [utilisateur.email])
+        return redirect("comptes:inscription-envoyee")           # PRG : page « vérifiez votre boîte mail »
+    return render(request, "comptes/inscription.html", {"form": form})
+
+def activation(request, uidb64, token):
+    try:
+        utilisateur = User.objects.get(pk=force_str(urlsafe_base64_decode(uidb64)))
+    except (TypeError, ValueError, OverflowError, User.DoesNotExist):
+        utilisateur = None
+    if utilisateur is not None and jeton_activation.check_token(utilisateur, token):
+        utilisateur.is_active = True
+        utilisateur.save(update_fields=["is_active"])
+        login(request, utilisateur, backend="django.contrib.auth.backends.ModelBackend")    # connexion directe
+        messages.success(request, "Adresse confirmée. Bienvenue !")
+        return redirect("accueil")
+    return render(request, "comptes/activation_invalide.html", status=400)
+```
+
+```python
+# apps/comptes/urls.py (suite)
+from django.views.generic import TemplateView
+from . import views
+
+urlpatterns += [
+    path("inscription/", views.inscription, name="inscription"),
+    path("inscription/envoyee/", TemplateView.as_view(template_name="comptes/inscription_envoyee.html"), name="inscription-envoyee"),
+    path("activation/<uidb64>/<token>/", views.activation, name="activation"),
+]
+```
+
+> **Précautions.** (1) Les systèmes anti-courrier indésirable ou les antivirus **ouvrent parfois les liens** des e-mails ; si l'action est sensible, faites afficher une page avec un **bouton `POST` de confirmation** au lieu de modifier l'état sur un simple `GET`. (2) Le message d'erreur ne dit pas *pourquoi* le lien est invalide. (3) Pour éviter l'énumération de comptes à l'inscription, un site sensible répondra toujours « un e-mail vous a été envoyé », que l'adresse existe déjà ou non. (4) `LoginRequiredMiddleware` : exemptez ces vues avec `@login_not_required`.
+
+### Changement de mot de passe (utilisateur connecté)
+
+```python
+# apps/comptes/urls.py (suite)
+from django.contrib.auth import views as auth_views
+from django.urls import reverse_lazy
+
+urlpatterns += [
+    path("mot-de-passe/changer/", auth_views.PasswordChangeView.as_view(
+        template_name="comptes/mdp_changer.html",
+        success_url=reverse_lazy("comptes:mdp-change"),
+    ), name="mdp-changer"),
+    path("mot-de-passe/change/", auth_views.PasswordChangeDoneView.as_view(
+        template_name="comptes/mdp_change.html"), name="mdp-change"),
+]
+```
+
+`PasswordChangeView` utilise `PasswordChangeForm` (ancien mot de passe + deux saisies du nouveau, **validées par `AUTH_PASSWORD_VALIDATORS`**) et appelle `update_session_auth_hash()` : la session **courante** reste ouverte, **toutes les autres sont invalidées**. Si vous changez le mot de passe vous-même dans une vue, faites de même :
+
+```python
+from django.contrib.auth import update_session_auth_hash
+
+def changer_mdp(request, nouveau: str):
+    request.user.set_password(nouveau)             # hache ; ne sauvegarde PAS
+    request.user.save(update_fields=["password"])
+    update_session_auth_hash(request, request.user)   # sans cet appel : l'utilisateur est déconnecté à la requête suivante
+```
+
+### Réinitialisation du mot de passe (« mot de passe oublié »)
+
+Quatre vues, quatre templates, un jeton :
+
+| Étape | Vue | Template par défaut |
+| --- | --- | --- |
+| 1. Saisie de l'e-mail | `PasswordResetView` | `registration/password_reset_form.html` |
+| 2. « E-mail envoyé » | `PasswordResetDoneView` | `registration/password_reset_done.html` |
+| 3. Lien du message : nouveau mot de passe | `PasswordResetConfirmView` (`<uidb64>/<token>/`) | `registration/password_reset_confirm.html` |
+| 4. « Mot de passe changé » | `PasswordResetCompleteView` | `registration/password_reset_complete.html` |
+
+Le message est rendu par `registration/password_reset_email.html` (et le sujet par `registration/password_reset_subject.txt`). Variables disponibles dans l'e-mail : `email`, `domain`, `site_name`, `uid`, `user`, `token`, `protocol`.
+
+```python
+# apps/comptes/urls.py (suite) : toutes les routes avec leurs paramètres utiles
+urlpatterns += [
+    path("mot-de-passe/oublie/", auth_views.PasswordResetView.as_view(
+        template_name="comptes/mdp_oublie.html",
+        email_template_name="comptes/email_reinit.txt",          # corps texte
+        html_email_template_name="comptes/email_reinit.html",    # corps HTML (facultatif)
+        subject_template_name="comptes/email_reinit_sujet.txt",
+        from_email="no-reply@exemple.fr",
+        success_url=reverse_lazy("comptes:mdp-oublie-envoye"),
+    ), name="mdp-oublie"),
+    path("mot-de-passe/oublie/envoye/", auth_views.PasswordResetDoneView.as_view(
+        template_name="comptes/mdp_oublie_envoye.html"), name="mdp-oublie-envoye"),
+    path("mot-de-passe/reinitialiser/<uidb64>/<token>/", auth_views.PasswordResetConfirmView.as_view(
+        template_name="comptes/mdp_reinit.html",
+        success_url=reverse_lazy("comptes:mdp-reinit-termine"),
+    ), name="mdp-reinit"),
+    path("mot-de-passe/reinitialiser/termine/", auth_views.PasswordResetCompleteView.as_view(
+        template_name="comptes/mdp_reinit_termine.html"), name="mdp-reinit-termine"),
+]
+```
+
+```django
+{# templates/comptes/email_reinit.txt : le lien doit pointer vers la route « mdp-reinit » #}
+Bonjour {{ user.get_full_name }},
+
+Pour choisir un nouveau mot de passe : {{ protocol }}://{{ domain }}{% url 'comptes:mdp-reinit' uidb64=uid token=token %}
+
+Ce lien expire dans quelques jours. Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.
+```
+
+| Attribut (`PasswordResetView`) | Rôle |
+| --- | --- |
+| `email_template_name`, `html_email_template_name`, `subject_template_name` | Gabarits de l'e-mail |
+| `from_email` | Expéditeur (sinon `DEFAULT_FROM_EMAIL`) |
+| `extra_email_context` | Variables supplémentaires pour l'e-mail |
+| `token_generator` | Générateur de jeton (par défaut `default_token_generator`) |
+| `success_url` | Destination après envoi (`password_reset_done` par défaut) |
+| `form_class` | `PasswordResetForm` par défaut |
+
+**Mécanique de sécurité à connaître.**
+
+- Le jeton dérive de la **clé secrète**, de l'identifiant, du **mot de passe haché**, de `last_login` et d'un horodatage : **il devient invalide dès qu'on change le mot de passe ou qu'on se connecte**. Il expire après **`PASSWORD_RESET_TIMEOUT`** secondes (3 jours par défaut ; réduisez-le : 1 à 2 heures suffisent souvent).
+- `PasswordResetConfirmView` **remplace le jeton de l'URL par une valeur stockée en session** (redirection vers `set-password`) : le jeton n'est ainsi pas conservé dans l'URL, ni envoyé dans l'en-tête `Referer` à des ressources tierces.
+- Django **n'envoie le message qu'aux comptes actifs ayant un mot de passe utilisable**, mais **répond de la même façon** que l'adresse existe ou non : pas d'énumération de comptes. N'ajoutez pas de message « adresse inconnue ».
+- Il faut un **backend d'e-mail** configuré (`EMAIL_BACKEND` ou `MAILERS`) et `DEFAULT_FROM_EMAIL`. En développement : `django.core.mail.backends.console.EmailBackend`.
+- Les liens de l'e-mail utilisent `request.get_host()` / `Site` : vérifiez `ALLOWED_HOSTS` et `SECURE_PROXY_SSL_HEADER` pour que le protocole affiché soit bien `https`.
+- Pensez à **limiter le débit** de la demande de réinitialisation (e-mail bombing) — voir « Limitation de débit et protection des comptes ».
 
 ## Contrôle d'accès
 
@@ -2888,6 +4731,177 @@ C'est une approche « **fermé par défaut** » : on ne risque plus d'oublier de
 
 Les permissions natives sont **par modèle** (« peut modifier les articles »). Pour des permissions **par objet** (« seul l'auteur peut modifier *cet* article ») : `UserPassesTestMixin`, un filtre sur le QuerySet (`auteur=request.user`), ou **`django-guardian`** / **`django-rules`**.
 
+## Permissions, groupes et `ContentType` en détail *(ajout)*
+
+### Le modèle de données
+
+```text
+ContentType (app_label, model)  ←──  Permission (name, content_type, codename)  ←──M2M──→  Group (name)
+                                                          ↑                                      ↑
+                                                          └───────────M2M (user_permissions)─────┤
+                                                                                                 │
+                                                                      Utilisateur ──M2M (groups)─┘
+```
+
+- Pour **chaque modèle**, Django crée automatiquement **quatre permissions par défaut** : `add_<modèle>`, `change_<modèle>`, `delete_<modèle>`, `view_<modèle>` (au moment de `migrate`, via le signal `post_migrate`).
+- Le nom complet d'une permission est **`<app_label>.<codename>`** : `"blog.add_article"`. Depuis Django 6.1, la propriété `Permission.user_perm_str` renvoie directement cette chaîne, prête pour `user.has_perm()`.
+- Un utilisateur possède une permission **directement** (`user_permissions`) **ou par un groupe** (`groups`). Un **superutilisateur** (`is_superuser`) les a toutes ; un utilisateur **inactif** n'en a aucune.
+- Les permissions natives sont **par modèle**, pas par objet (voir « Permissions d'objet » plus haut et le backend d'exemple ci-dessous).
+
+### Déclarer ses propres permissions
+
+```python
+# apps/blog/models.py
+class Article(models.Model):
+    # …
+    class Meta:
+        permissions = [
+            ("publish_article", "Peut publier un article"),             # (codename, nom lisible)
+            ("moderate_comment", "Peut modérer les commentaires"),
+        ]
+        # default_permissions = ("add", "change", "delete", "view")    # liste des permissions automatiques ; () pour les supprimer
+```
+
+Après `makemigrations`/`migrate`, `blog.publish_article` existe. Pour tester un code de permission, on utilise toujours la forme **`app_label.codename`**.
+
+### Interroger les permissions
+
+| Méthode (sur l'utilisateur) | Résultat |
+| --- | --- |
+| `user.has_perm("blog.add_article")` | `True` si l'utilisateur est actif **et** (superutilisateur **ou** permission directe **ou** via un groupe **ou** accordée par un backend) |
+| `user.has_perm("blog.change_article", article)` | Même chose, avec un **objet** (n'a de sens qu'avec un backend qui gère les objets : le `ModelBackend` renvoie toujours `False` dès qu'un objet est fourni) |
+| `user.has_perms(["blog.add_article", "blog.change_article"])` | `True` si **toutes** sont accordées |
+| `user.has_module_perms("blog")` | `True` s'il a au moins une permission dans l'application (sert à l'admin) |
+| `user.get_user_permissions()` | Ensemble des permissions **directes** (`{"blog.add_article"}`) |
+| `user.get_group_permissions()` | Ensemble des permissions **héritées des groupes** |
+| `user.get_all_permissions()` | Réunion des deux |
+
+> **Cache des permissions.** Les permissions sont **mises en cache sur l'instance de l'utilisateur** après le premier `has_perm`. Si vous ajoutez une permission puis la testez sur **le même objet** `user`, vous obtiendrez l'ancienne réponse. Rechargez l'utilisateur (`user = User.objects.get(pk=user.pk)`) ou récupérez-le à nouveau, notamment dans les **tests**.
+
+```python
+# apps/blog/permissions.py : créer le groupe « Rédacteurs » et ses permissions de façon idempotente
+from django.contrib.auth.models import Group, Permission
+
+def creer_groupes(sender, **kwargs):
+    redacteurs, _ = Group.objects.get_or_create(name="Rédacteurs")
+    perms = Permission.objects.filter(
+        content_type__app_label="blog",
+        codename__in=["add_article", "change_article", "view_article", "publish_article"],
+    )
+    redacteurs.permissions.set(perms)             # remplace l'ensemble des permissions du groupe
+```
+
+```python
+# apps/blog/apps.py
+from django.apps import AppConfig
+from django.db.models.signals import post_migrate
+
+class BlogConfig(AppConfig):
+    name = "apps.blog"
+
+    def ready(self):
+        from .permissions import creer_groupes
+        post_migrate.connect(creer_groupes, sender=self)         # exécuté après chaque migrate, quand les permissions existent
+```
+
+> **Pourquoi `post_migrate` et pas une migration de données ?** Les permissions sont créées *après* l'application des migrations. Une migration de données qui chercherait `add_article` peut donc s'exécuter **avant** sa création (surtout sur une base neuve) et échouer. Le signal `post_migrate` garantit que les permissions existent.
+
+```python
+# python manage.py shell
+from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
+from apps.blog.models import Article
+
+User = get_user_model()
+ct = ContentType.objects.get_for_model(Article)                 # ContentType du modèle (mis en cache)
+perm = Permission.objects.get(content_type=ct, codename="publish_article")
+
+alice = User.objects.get(email="alice@exemple.fr")
+alice.user_permissions.add(perm)                                # permission directe
+alice.groups.add(Group.objects.get(name="Rédacteurs"))          # via un groupe
+alice = User.objects.get(pk=alice.pk)                           # recharger : le cache de permissions est vidé
+print(alice.has_perm("blog.publish_article"))                   # True
+print(sorted(alice.get_all_permissions()))
+```
+
+### Contrôler l'accès dans les vues : mixins et attributs
+
+Tous les mixins d'accès dérivent de **`AccessMixin`**, qui fournit :
+
+| Attribut / méthode | Rôle |
+| --- | --- |
+| `login_url` | URL de connexion (sinon `settings.LOGIN_URL`) |
+| `redirect_field_name` | Paramètre de retour (`"next"`) |
+| `raise_exception` | `True` : lève `PermissionDenied` (**403**) au lieu de rediriger vers la connexion |
+| `permission_denied_message` | Message passé à `PermissionDenied` |
+| `handle_no_permission()` | Décide quoi faire en cas de refus : redirige les **anonymes** vers la connexion, mais renvoie **403** aux utilisateurs **déjà connectés** (évite la boucle « connexion → refus → connexion ») |
+
+| Mixin | À définir | Test effectué |
+| --- | --- | --- |
+| `LoginRequiredMixin` | — | `request.user.is_authenticated` |
+| `PermissionRequiredMixin` | `permission_required` (chaîne **ou** itérable, **toutes** requises) ; surcharge possible de `get_permission_required()` et `has_permission()` | `request.user.has_perms(...)` |
+| `UserPassesTestMixin` | `test_func()` (renvoie un booléen) ; `get_test_func()` | Votre test |
+
+```python
+# apps/blog/views.py
+from django.contrib.auth.mixins import LoginRequiredMixin, PermissionRequiredMixin
+from django.views.generic import UpdateView
+
+class PublierArticle(LoginRequiredMixin, PermissionRequiredMixin, UpdateView):
+    model = Article
+    fields = ["statut"]
+    permission_required = ["blog.change_article", "blog.publish_article"]    # les deux sont exigées
+    raise_exception = True                                                   # connecté mais sans droit → 403
+
+    def has_permission(self):
+        # Permission du modèle ET propriété de l'objet
+        return super().has_permission() and self.get_object().auteur_id == self.request.user.pk
+```
+
+**Décorateurs de fonction :** `login_required`, `permission_required("app.perm", raise_exception=True)`, `user_passes_test(lambda u: u.is_staff, login_url=...)`. **Dans un template :** `{% if perms.blog.publish_article %}` ; `perms` est un objet fourni par le processeur de contexte `auth` (`perms.blog` pour « a au moins une permission dans `blog` »).
+
+### Permissions par objet : un backend sans dépendance
+
+Le `ModelBackend` ne gère pas les objets, mais **n'importe quel backend** de `AUTHENTICATION_BACKENDS` peut répondre à `has_perm(user, perm, obj)`. Django interroge les backends **dans l'ordre** et s'arrête au **premier `True`**.
+
+```python
+# apps/blog/backends.py
+from django.contrib.auth.backends import BaseBackend
+from .models import Article
+
+class AuteurBackend(BaseBackend):
+    """Accorde change/delete sur un article à son auteur (permissions par objet)."""
+
+    PERMS_AUTEUR = {"blog.change_article", "blog.delete_article"}
+
+    def has_perm(self, user_obj, perm, obj=None):
+        if not user_obj.is_active or obj is None:
+            return False                                          # sans objet, on laisse les autres backends décider
+        return isinstance(obj, Article) and perm in self.PERMS_AUTEUR and obj.auteur_id == user_obj.pk
+
+# settings.py : ajouter APRÈS ModelBackend
+AUTHENTICATION_BACKENDS = [
+    "django.contrib.auth.backends.ModelBackend",
+    "apps.blog.backends.AuteurBackend",
+]
+```
+
+```python
+# Utilisation : user.has_perm("blog.change_article", article)
+# Remarque : BaseBackend.authenticate() renvoie None ; ce backend ne sert donc QU'AUX permissions.
+```
+
+Pour des règles complexes (rôles, hiérarchies), envisagez **`django-guardian`** (permissions stockées par objet) ou **`django-rules`** (prédicats Python) plutôt qu'un backend maison.
+
+### Bonnes pratiques d'autorisation
+
+- **Refus par défaut** : une vue sans règle explicite ne doit rien révéler (voir `LoginRequiredMiddleware`).
+- **Vérifiez côté serveur**, à chaque vue : masquer un bouton dans le template ne protège rien.
+- **Filtrez les QuerySets** par propriétaire plutôt que de tester après coup (`Article.objects.filter(auteur=request.user)`) : la ressource d'un autre utilisateur devient alors un **404**, ce qui ne confirme même pas son existence.
+- Utilisez des **groupes** pour les rôles (« Rédacteurs », « Modérateurs ») et réservez les permissions directes aux exceptions : c'est plus lisible et auditable.
+- **Testez les refus**, pas seulement les accès autorisés (voir la section « Tests »).
+
 ## Mots de passe
 
 ```python
@@ -2904,6 +4918,80 @@ AUTH_PASSWORD_VALIDATORS = [
 ```
 
 Le premier hacheur de la liste sert aux **nouveaux** mots de passe ; les suivants permettent de vérifier les anciens, qui sont **mis à niveau** automatiquement à la prochaine connexion. Les validateurs refusent les mots de passe trop courts, trop communs, numériques ou proches des informations de l'utilisateur.
+
+### Hachage et validation en détail
+
+**Format stocké.** Le champ `password` contient une chaîne auto-descriptive : `<algorithme>$<paramètres>$<sel>$<empreinte>` (par exemple `pbkdf2_sha256$…$sel$empreinte`). Chaque mot de passe a son **sel** aléatoire, et l'algorithme est lisible dans la valeur : Django peut donc **vérifier d'anciens hachages** et les **mettre à niveau** quand l'utilisateur se reconnecte (le premier hacheur de `PASSWORD_HASHERS` est celui des nouveaux mots de passe ; si les paramètres de l'algorithme ont évolué, le hachage est recalculé à la connexion suivante).
+
+| Hacheur (`django.contrib.auth.hashers`) | Remarque |
+| --- | --- |
+| `PBKDF2PasswordHasher` (+ `PBKDF2SHA1PasswordHasher`) | **Défaut** ; aucun paquet supplémentaire ; le nombre d'itérations augmente à chaque version de Django (1 500 000 en 6.1) |
+| `Argon2PasswordHasher` | **Recommandé** (résistant au matériel spécialisé) ; nécessite `argon2-cffi` |
+| `BCryptSHA256PasswordHasher` | Alternative éprouvée ; nécessite `bcrypt` |
+| `ScryptPasswordHasher` | Dérivation à mémoire coûteuse (bibliothèque standard Python avec OpenSSL) |
+
+**API de `django.contrib.auth.hashers` et de l'utilisateur :**
+
+| Fonction / méthode | Rôle |
+| --- | --- |
+| `make_password(password, salt=None, hasher="default")` | Renvoie le hachage encodé (`None` donne un mot de passe **inutilisable**) |
+| `check_password(password, encoded, setter=None, preferred="default")` | Vérifie en **temps constant** ; appelle `setter` pour mettre le hachage à niveau |
+| `is_password_usable(encoded)` | `False` pour un mot de passe inutilisable |
+| `user.set_password(brut)` | Hache **sans sauvegarder** (`user.save()` ensuite) |
+| `user.check_password(brut)` | Vérifie (et met à niveau automatiquement si nécessaire) |
+| `user.set_unusable_password()` / `user.has_usable_password()` | Pour les comptes **sans mot de passe** (connexion sociale, SSO) : la connexion par mot de passe devient impossible |
+| `acheck_password(...)` | Version asynchrone |
+
+```python
+# python manage.py shell
+from django.contrib.auth.hashers import check_password, make_password
+
+encode = make_password("un-mot-de-passe-solide")
+print(encode.split("$")[0])                           # algorithme (ex. 'argon2' ou 'pbkdf2_sha256')
+print(check_password("un-mot-de-passe-solide", encode))   # True
+print(check_password("autre", encode))                    # False
+```
+
+**Mettre à niveau sans interruption.** Pour passer de PBKDF2 à Argon2, **placez Argon2 en premier** dans `PASSWORD_HASHERS` et gardez PBKDF2 derrière : chaque utilisateur est migré à sa prochaine connexion. Pour migrer **tous** les hachages immédiatement (sans connaître les mots de passe), on peut **envelopper** les anciens hachages dans le nouvel algorithme (hacheur personnalisé « enveloppant », voir la documentation officielle *Password management in Django*).
+
+**Anti-attaque par mesure de temps.** Quand l'identifiant n'existe pas, le `ModelBackend` exécute tout de même un hachage « à blanc » pour que le temps de réponse ne révèle pas si le compte existe. Si vous écrivez un backend, **faites de même**.
+
+#### Valider la qualité d'un mot de passe
+
+```python
+# settings.py
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
+     "OPTIONS": {"user_attributes": ("email", "nom_complet"), "max_similarity": 0.7}},
+    {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator", "OPTIONS": {"min_length": 12}},
+    {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},     # liste de mots de passe courants
+    {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    {"NAME": "apps.comptes.validators.ContientChiffreValidator"},                    # validateur maison
+]
+```
+
+```python
+# apps/comptes/validators.py
+from django.core.exceptions import ValidationError
+from django.utils.translation import gettext as _
+
+class ContientChiffreValidator:
+    def validate(self, password, user=None):            # appelé par les formulaires et par validate_password()
+        if not any(c.isdigit() for c in password):
+            raise ValidationError(_("Le mot de passe doit contenir au moins un chiffre."), code="password_sans_chiffre")
+
+    def get_help_text(self):                           # affiché dans les formulaires (password_validators_help_texts)
+        return _("Votre mot de passe doit contenir au moins un chiffre.")
+```
+
+Les validateurs s'appliquent **dans les formulaires** (`UserCreationForm`, `SetPasswordForm`, `PasswordChangeForm`…) et dans la commande `changepassword`/`createsuperuser`, **pas** quand vous appelez `set_password()` directement. Dans votre propre code, appelez :
+
+```python
+from django.contrib.auth.password_validation import validate_password
+validate_password(nouveau, user=utilisateur)             # lève ValidationError (liste de messages) si un validateur refuse
+```
+
+Un validateur peut recevoir `user` : c'est ce qui permet à `UserAttributeSimilarityValidator` de refuser un mot de passe proche de l'e-mail ou du nom.
 
 ## Backends d'authentification personnalisés
 
@@ -2931,6 +5019,123 @@ AUTHENTICATION_BACKENDS = ["apps.comptes.backends.EmailBackend", "django.contrib
 ```
 
 Django essaie les backends **dans l'ordre** ; le premier qui renvoie un utilisateur l'emporte. Utile pour une connexion par e-mail, LDAP, SSO.
+
+## Backends, signaux et middlewares d'authentification en détail *(ajout)*
+
+### Le contrat d'un backend
+
+Un **backend** est une classe Python (sans héritage obligatoire ; `BaseBackend` simplifie) qui implémente tout ou partie de ces méthodes :
+
+| Méthode | Rôle | Valeur de retour |
+| --- | --- | --- |
+| `authenticate(self, request, **credentials)` | Vérifie des identifiants. Les **noms** des arguments (`username`/`password`, `token`, `email`…) servent à Django pour savoir **quels backends essayer** | Un utilisateur, ou `None` ; peut lever `PermissionDenied` pour **arrêter** tout le processus |
+| `get_user(self, user_id)` | Recharge l'utilisateur depuis la clé stockée en session (appelée **à chaque requête** authentifiée) | Un utilisateur ou `None` |
+| `user_can_authenticate(self, user)` *(`ModelBackend`)* | Refuse les utilisateurs inactifs (`is_active`) | `bool` |
+| `has_perm`, `has_module_perms`, `get_user_permissions`, `get_group_permissions`, `get_all_permissions` | Gestion des permissions | Voir « Permissions » |
+| `aauthenticate`, `aget_user`… | Versions asynchrones *(facultatives)* | — |
+
+Backends fournis : **`ModelBackend`** (par défaut : identifiant + mot de passe contre la base), **`AllowAllUsersModelBackend`** (accepte aussi les comptes inactifs), **`RemoteUserBackend`** (identité fournie par le serveur web : `REMOTE_USER`).
+
+```python
+# apps/comptes/backends.py : connexion par e-mail OU par jeton à usage unique
+from django.contrib.auth import get_user_model
+from django.contrib.auth.backends import ModelBackend
+from django.core.exceptions import PermissionDenied
+
+User = get_user_model()
+
+class JetonBackend(ModelBackend):
+    def authenticate(self, request, token=None, **kwargs):
+        if token is None:                                     # ce n'est pas une connexion par jeton : on passe la main
+            return None
+        try:
+            user = User.objects.get(jeton_connexion=token)    # champ fictif à ajouter au modèle
+        except User.DoesNotExist:
+            return None
+        if not self.user_can_authenticate(user):              # refuse les comptes inactifs
+            return None
+        if user.est_bloque:
+            raise PermissionDenied                            # arrête TOUS les backends : connexion refusée
+        return user
+
+# settings.py
+AUTHENTICATION_BACKENDS = [
+    "apps.comptes.backends.JetonBackend",
+    "django.contrib.auth.backends.ModelBackend",              # l'ordre compte : premier qui répond gagne
+]
+```
+
+**Règles importantes.**
+
+- `authenticate(request, token="abc")` n'essaie que les backends dont la signature **accepte** l'argument `token`.
+- Quand plusieurs backends existent, `login(request, user)` doit savoir lequel a authentifié l'utilisateur : soit `user` vient de `authenticate()` (l'attribut `user.backend` est posé), soit vous passez `backend="chemin.du.Backend"`.
+- `get_user()` est appelé à chaque requête : gardez-le **léger** (idéalement une seule requête, avec `select_related` si utile).
+- **Ne renvoyez jamais** d'utilisateur sans vérifier `is_active` (sauf choix assumé).
+- Un backend qui interroge un service externe doit gérer les **délais d'attente** et les pannes (sinon toutes les connexions bloquent).
+
+### Les signaux d'authentification
+
+| Signal | Arguments | Emploi typique |
+| --- | --- | --- |
+| `user_logged_in` | `sender`, `request`, `user` | Journal d'audit, notification de nouvelle connexion |
+| `user_logged_out` | `sender`, `request`, `user` | Nettoyage |
+| `user_login_failed` | `sender`, `credentials`, `request` | Comptage des échecs, détection de force brute |
+
+```python
+# apps/comptes/signals.py
+import logging
+
+from django.contrib.auth.signals import user_logged_in, user_login_failed
+from django.dispatch import receiver
+
+journal = logging.getLogger("audit.auth")
+
+@receiver(user_logged_in)
+def connexion_reussie(sender, request, user, **kwargs):
+    journal.info("connexion ok user=%s ip=%s", user.pk, request.META.get("REMOTE_ADDR"))
+
+@receiver(user_login_failed)
+def connexion_echouee(sender, credentials, request=None, **kwargs):
+    # `credentials` contient l'identifiant saisi, MAIS le mot de passe est déjà masqué par Django
+    journal.warning("échec de connexion identifiant=%s ip=%s",
+                    credentials.get("username"), request.META.get("REMOTE_ADDR") if request else "?")
+```
+
+Le receveur doit être **importé au démarrage** (dans `AppConfig.ready()`, voir la section « Signaux »). **Ne journalisez jamais** un mot de passe, ni le jeton de session.
+
+### `AuthenticationMiddleware`, `RemoteUserMiddleware`, `LoginRequiredMiddleware`
+
+| Middleware | Rôle | Remarques |
+| --- | --- | --- |
+| `django.contrib.auth.middleware.AuthenticationMiddleware` | Pose `request.user` (objet paresseux) et `request.auser` (coroutine) à partir de la session | Requiert `SessionMiddleware` placé **avant** |
+| `RemoteUserMiddleware` | Authentifie l'utilisateur **d'après `REMOTE_USER`** (ou l'en-tête configuré par `header`) fourni par le serveur web ; à associer à `RemoteUserBackend` | N'est sûr que si **le serveur web est la seule entrée** possible (sinon n'importe qui forge l'en-tête) |
+| `PersistentRemoteUserMiddleware` *(5.1)* | Variante qui **garde** l'utilisateur connecté même si l'en-tête disparaît sur des requêtes suivantes (ex. ressources statiques) | |
+| `django.contrib.auth.middleware.LoginRequiredMiddleware` *(5.1)* | Redirige vers la connexion toute requête **anonyme**, sauf si la vue est marquée `@login_not_required` | Fonctionne aussi avec les CBV : appliquez `login_not_required` à `dispatch` avec `method_decorator`, ou décorez `MaVue.as_view()` dans l'URLconf |
+
+```python
+# settings.py : « fermé par défaut »
+MIDDLEWARE = [
+    # …
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.auth.middleware.LoginRequiredMiddleware",     # APRÈS AuthenticationMiddleware
+    # …
+]
+LOGIN_URL = "comptes:connexion"                                    # nom de route accepté ; utilisé par le middleware
+```
+
+Le middleware lit `LOGIN_URL` et `redirect_field_name` (`"next"`). Il **n'interfère pas** avec les vues déjà décorées par `login_required` ; la combinaison est cohérente. Vérifiez par un **test** que les routes publiques indispensables (connexion, réinitialisation du mot de passe, pages légales, `robots.txt`, santé de l'application) sont bien accessibles sans connexion.
+
+```python
+# apps/accueil/views.py : une CBV publique sous LoginRequiredMiddleware
+from django.contrib.auth.decorators import login_not_required
+from django.utils.decorators import method_decorator
+from django.views.generic import TemplateView
+
+@method_decorator(login_not_required, name="dispatch")
+class MentionsLegales(TemplateView):
+    template_name = "accueil/mentions.html"
+```
 
 ## Connexion sociale, SSO et 2FA *(ajout)*
 
@@ -2987,6 +5192,109 @@ def vider_session(request):
 
 Cookie de session : **`HttpOnly`** (illisible par JavaScript), **`Secure`** (HTTPS uniquement), **`SameSite`** (limite l'envoi inter-sites, aide contre le CSRF). Django **régénère la clé de session à la connexion** (anti-fixation).
 
+## Sessions en détail *(ajout)*
+
+> **Définition.** Une **session** associe, côté serveur, un **dictionnaire de données** à un **identifiant aléatoire** transmis au navigateur dans un cookie (`sessionid`). Le serveur est la source de vérité : le client ne détient que la clé (sauf avec `signed_cookies`).
+
+### Réglages
+
+| Réglage | Défaut | Rôle |
+| --- | --- | --- |
+| `SESSION_ENGINE` | `...backends.db` | Moteur de stockage : `db`, `cache`, `cached_db`, `file`, `signed_cookies` |
+| `SESSION_COOKIE_NAME` | `"sessionid"` | Nom du cookie |
+| `SESSION_COOKIE_AGE` | `1209600` (2 semaines) | Durée de vie en secondes |
+| `SESSION_COOKIE_SECURE` | `False` | `True` en production : HTTPS uniquement |
+| `SESSION_COOKIE_HTTPONLY` | `True` | Cookie illisible par JavaScript |
+| `SESSION_COOKIE_SAMESITE` | `"Lax"` | Restriction inter-sites (`"Strict"`, `"Lax"`, `"None"` ou `False`) |
+| `SESSION_COOKIE_DOMAIN`, `SESSION_COOKIE_PATH` | `None`, `"/"` | Portée du cookie |
+| `SESSION_EXPIRE_AT_BROWSER_CLOSE` | `False` | `True` : cookie de session de navigateur (sans date d'expiration) |
+| `SESSION_SAVE_EVERY_REQUEST` | `False` | `True` : sauvegarde et **prolonge** la session à chaque requête (expiration « glissante ») |
+| `SESSION_SERIALIZER` | `JSONSerializer` | Les données doivent être **sérialisables en JSON** (`str`, nombres, listes, dictionnaires à clés `str`) |
+| `SESSION_CACHE_ALIAS`, `SESSION_FILE_PATH` | `"default"`, `None` | Réglages des moteurs `cache` et `file` |
+
+### L'API de `request.session`
+
+| Opération | Effet |
+| --- | --- |
+| `s["clé"]`, `s["clé"] = valeur`, `del s["clé"]`, `"clé" in s` | Lecture, écriture, suppression, test |
+| `s.get(clé, défaut)`, `s.pop(clé, défaut)`, `s.setdefault(clé, valeur)` | Comme un dictionnaire |
+| `s.keys()`, `s.items()`, `s.values()` | Itération |
+| `s.clear()` | Vide les données (conserve la **clé**) |
+| `s.flush()` | Vide les données **et** supprime la session (nouvelle clé au prochain accès) ; utilisé par `logout()` |
+| `s.cycle_key()` | Génère une **nouvelle clé** en conservant les données (anti-fixation) ; `login()` l'appelle |
+| `s.set_expiry(valeur)` | `int` = secondes d'inactivité ; `0` = jusqu'à la fermeture du navigateur ; `datetime`/`timedelta` = date précise ; `None` = valeur globale |
+| `s.get_expiry_age()`, `s.get_expiry_date()`, `s.get_expire_at_browser_close()` | Informations sur l'expiration |
+| `s.session_key` | Clé (`None` tant que la session n'est pas sauvegardée) |
+| `s.modified`, `s.accessed` | Indicateurs (utilisés pour décider de sauvegarder et d'ajouter `Vary: Cookie`) |
+| `s.clear_expired()` | Nettoie les sessions expirées (méthode de classe ; en pratique : `manage.py clearsessions`) |
+
+> **Piège : la modification d'un objet imbriqué n'est pas détectée.** `request.session["panier"]["1"] = 2` modifie un dictionnaire *contenu* dans la session ; Django ne voit pas le changement et **ne sauvegarde pas**. Réaffectez (`request.session["panier"] = panier`) ou forcez : `request.session.modified = True`.
+
+```python
+# apps/boutique/panier.py : un panier en session
+from decimal import Decimal
+
+CLE = "panier"
+
+def ajouter(request, produit_id: int, quantite: int = 1) -> None:
+    panier = request.session.get(CLE, {})
+    cle = str(produit_id)                                  # JSON : les clés d'un dictionnaire sont des chaînes
+    panier[cle] = panier.get(cle, 0) + quantite
+    request.session[CLE] = panier                          # ré-affectation → session marquée « modifiée »
+
+def total(request, prix_par_produit: dict[int, Decimal]) -> Decimal:
+    panier = request.session.get(CLE, {})
+    return sum((prix_par_produit[int(i)] * q for i, q in panier.items()), Decimal("0"))
+    # NB : stockez des identifiants et des quantités, jamais des objets ni des prix (Decimal n'est pas sérialisable en JSON)
+```
+
+### Choisir un moteur
+
+| Moteur | Avantages | Limites |
+| --- | --- | --- |
+| `db` | Simple, durable ; requiert `django.contrib.sessions` | Une requête par page ; purge via `clearsessions` |
+| `cache` | Très rapide | Données **perdues** si le cache est vidé ou redémarré |
+| `cached_db` | Lecture rapide + durabilité | Écriture double |
+| `file` | Sans base | Peu adapté à plusieurs serveurs |
+| `signed_cookies` | Aucun stockage serveur | Contenu **lisible** par le client ; taille limitée (~4 Ko) ; **impossible de révoquer** une session côté serveur ; risque de **rejeu** |
+
+### Invalider les sessions d'un utilisateur
+
+```python
+# apps/comptes/services.py : déconnecter un utilisateur de TOUS ses appareils (moteurs db / cached_db)
+from django.contrib.auth import SESSION_KEY
+from django.contrib.sessions.models import Session
+from django.utils import timezone
+
+def deconnecter_partout(user) -> int:
+    supprimees = 0
+    for session in Session.objects.filter(expire_date__gte=timezone.now()).iterator():
+        if session.get_decoded().get(SESSION_KEY) == str(user.pk):      # SESSION_KEY est stocké sous forme de chaîne
+            session.delete()
+            supprimees += 1
+    return supprimees                                                    # coûteux : parcourt toutes les sessions actives
+```
+
+Plus simple et gratuit : **changer le mot de passe** (ou, pour un compte compromis, `user.set_unusable_password()`) rend invalides les sessions existantes, car le hachage mémorisé ne correspond plus. Rotation de `SECRET_KEY` : les sessions restent lisibles tant que l'ancienne clé figure dans `SECRET_KEY_FALLBACKS`.
+
+## Sécurité de l'authentification : synthèse *(ajout)*
+
+| Menace | Mesure | Où |
+| --- | --- | --- |
+| Vol de la base de données | Hachage lent et salé (**Argon2**) ; validateurs ; ne jamais stocker de mot de passe en clair | `PASSWORD_HASHERS`, `AUTH_PASSWORD_VALIDATORS` |
+| Force brute / bourrage d'identifiants | Limitation par IP **et** par compte (`django-axes`, `django-ratelimit`), 2FA, détection via `user_login_failed` | Section « Sécurité » |
+| Énumération de comptes | Messages identiques (connexion, réinitialisation, inscription) ; temps de réponse constant | Formulaires, `ModelBackend` |
+| Fixation de session | `login()` régénère la clé de session | Automatique |
+| Vol du cookie de session | `HttpOnly`, `Secure`, HTTPS + HSTS, durée de vie raisonnable | `SESSION_COOKIE_*` |
+| CSRF | Jeton + `SameSite` ; **déconnexion en `POST`** | `CsrfViewMiddleware` |
+| Redirection ouverte (`?next=`) | `url_has_allowed_host_and_scheme()` (déjà fait par les vues intégrées) | Vues maison |
+| Jeton de réinitialisation divulgué | Courte durée (`PASSWORD_RESET_TIMEOUT`), jeton lié à l'état du compte, remplacement par une valeur de session | `PasswordResetConfirmView` |
+| Compte suspendu qui reste connecté | `is_active = False` : le `ModelBackend` renvoie `None` dans `get_user()` → déconnexion à la requête suivante | Automatique |
+| Escalade de privilèges | Listes de champs **explicites** dans les formulaires ; jamais `is_staff`/`is_superuser` modifiables par l'utilisateur | `ModelForm.Meta.fields` |
+| Accès à l'admin | URL non standard (optionnel), 2FA, `is_staff` accordé avec parcimonie | Section « Interface d'administration » |
+
+**Version asynchrone.** Dans une vue `async def`, `request.user` n'est **pas** utilisable (il déclenche une requête SQL synchrone) : utilisez `user = await request.auser()`, ou `aauthenticate`, `alogin`, `alogout`, `aget_user`.
+
 ## Bonnes pratiques
 
 - **Modèle personnalisé dès le début**, **Argon2**, validateurs de mots de passe, **2FA** pour le personnel.
@@ -3008,6 +5316,10 @@ Cookie de session : **`HttpOnly`** (illisible par JavaScript), **`Secure`** (HTT
 - Authentification ≠ autorisation ; **modèle personnalisé** dès le départ ; **Argon2** et validateurs.
 - Décorateurs/mixins pour les vues ; `LoginRequiredMiddleware` pour « fermé par défaut » ; permissions d'objet à la main ou avec guardian/rules.
 - `django-allauth` pour l'inscription complète, le social et la 2FA.
+
+- L'authentification repose sur des **backends** (`authenticate`, `get_user`, `has_perm`), des **sessions** et `AuthenticationMiddleware` ; `login()` régénère la clé de session, `logout()` la vide, `update_session_auth_hash()` préserve la session courante après un changement de mot de passe.
+- Définissez un **modèle utilisateur personnalisé dès le début** (`AbstractBaseUser` + `PermissionsMixin` + gestionnaire) ; `is_active = False` suspend un compte sans supprimer ses données.
+- Les permissions sont de la forme `app_label.codename`, **mises en cache** sur l'instance utilisateur ; les permissions **par objet** exigent un backend dédié ; testez les **refus** autant que les accès.
 
 ---
 
@@ -3272,6 +5584,129 @@ Chaque middleware peut : **modifier la requête**, **court-circuiter** (renvoyer
 | `GZipMiddleware` | Compression |
 | `ConditionalGetMiddleware` | ETag, réponses 304 |
 
+## Cycle de vie détaillé et ordre d'exécution *(ajout)*
+
+### Comment Django assemble la pile
+
+Au démarrage, Django lit `MIDDLEWARE` **de bas en haut** : le **dernier** middleware reçoit comme `get_response` le gestionnaire qui appelle la vue ; l'avant-dernier reçoit le dernier ; et ainsi de suite. Le **premier** de la liste est donc la couche la plus **externe** : il voit la requête en premier et la réponse en dernier.
+
+```text
+MIDDLEWARE = [A, B, C]
+
+            ┌──────────────────────────────────────────────┐
+Requête ──> │ A.__call__  (code « avant »)                 │
+            │   ┌────────────────────────────────────────┐ │
+            │   │ B.__call__  (code « avant »)           │ │
+            │   │   ┌──────────────────────────────────┐ │ │
+            │   │   │ C.__call__ (code « avant »)      │ │ │
+            │   │   │      résolution de l'URL         │ │ │
+            │   │   │   A.process_view → B → C         │ │ │   ← de haut en bas
+            │   │   │          VUE                     │ │ │
+            │   │   │   (exception) C → B → A          │ │ │   ← process_exception : de bas en haut
+            │   │   │   (TemplateResponse) C → B → A   │ │ │   ← process_template_response : de bas en haut
+            │   │   │ C.__call__ (code « après »)      │ │ │
+            │   │   └──────────────────────────────────┘ │ │
+            │   │ B.__call__  (code « après »)           │ │
+            │   └────────────────────────────────────────┘ │
+            │ A.__call__  (code « après »)                 │
+            └──────────────────────────────────────────────┘ ──> Réponse
+```
+
+| Phase | Ordre | Remarque |
+| --- | --- | --- |
+| Code **avant** `get_response` (et `process_request` des middlewares « à l'ancienne ») | **Premier → dernier** (A, B, C) | `request.user` n'existe que si `AuthenticationMiddleware` est déjà passé |
+| **Résolution d'URL**, puis `process_view` | **Premier → dernier** | `request.resolver_match` est disponible à partir d'ici |
+| **Vue** | — | |
+| `process_exception` (si la vue lève une exception) | **Dernier → premier** | S'arrête au premier qui renvoie une réponse |
+| `process_template_response` (si la réponse a une méthode `render()`) | **Dernier → premier** | Suivi du **rendu** du template |
+| Code **après** `get_response` (et `process_response`) | **Dernier → premier** (C, B, A) | Dernière chance de modifier en-têtes, cookies, contenu |
+
+### Les points d'extension, un par un
+
+| Hook | Signature | Appelé | Valeur de retour |
+| --- | --- | --- | --- |
+| `__init__` | `(self, get_response)` | **Une seule fois**, au démarrage du serveur | — ; peut lever `MiddlewareNotUsed` pour **se désactiver** (ex. en production) |
+| `__call__` | `(self, request)` | À **chaque requête** | Un objet réponse (obligatoire) |
+| `process_view` | `(self, request, view_func, view_args, view_kwargs)` | Juste **avant** la vue, après la résolution d'URL | `None` (on continue) **ou** une réponse : les autres `process_view` et la vue sont **sautés**, mais la phase « réponse » de tous les middlewares s'applique quand même |
+| `process_exception` | `(self, request, exception)` | Quand la vue **lève une exception** (pas celles des middlewares) | `None` (exception transmise au suivant, puis à la gestion par défaut : 404, 403, 500…) **ou** une réponse |
+| `process_template_response` | `(self, request, response)` | Si la réponse possède une méthode `render()` (ex. `TemplateResponse`) | La réponse (modifiée), qui doit **aussi** avoir une méthode `render()` |
+| *Style ancien* `process_request` / `process_response` | `(self, request)` / `(self, request, response)` | Via `MiddlewareMixin` | `process_request` : `None` ou une réponse (court-circuit) ; `process_response` : **toujours** une réponse |
+
+**Court-circuiter.** Un middleware qui renvoie une réponse **sans appeler** `get_response` empêche les couches intérieures et la vue de s'exécuter (ex. maintenance, redirection HTTPS, refus par liste d'adresses). Les middlewares **extérieurs** exécutent malgré tout leur code « après » sur cette réponse.
+
+**Les exceptions ne remontent pas jusqu'à vos `try/except`.** Django enveloppe chaque middleware : toute exception levée par la vue (ou par un middleware intérieur) est **convertie en réponse** (404, 403, 400, 500) *avant* d'arriver à l'appelant. Écrire `try: self.get_response(request) except Exception:` dans `__call__` n'attrape donc **pas** les erreurs de la vue ; utilisez **`process_exception`**.
+
+**Réponses en flux.** Une `StreamingHttpResponse` (`response.streaming` est vrai) n'a pas de `.content` : ne tentez pas de la lire dans un middleware (cela la consommerait). Vous pouvez ajouter des en-têtes ou envelopper `streaming_content` (`response.is_async` indique si c'est un itérateur asynchrone).
+
+### Ce qu'un middleware peut faire de `request` et de `response`
+
+| Sur la requête | Sur la réponse |
+| --- | --- |
+| Ajouter des attributs (`request.id`, `request.locataire`) | Ajouter/modifier des **en-têtes** (`response.headers["X-Truc"] = …`, `patch_vary_headers`) |
+| Remplacer `request.urlconf` | Poser des **cookies** (`response.set_cookie(...)`) |
+| Lire/modifier `request.META` (rare ; en tête de pile) | Changer le **statut** ou remplacer la réponse entière |
+| Court-circuiter (renvoyer une réponse) | Modifier le **contenu** (non streaming) ; **`response.content` doit rester du `bytes`** |
+| Poser une variable de contexte (`contextvars`) pour la journalisation | Enregistrer des métriques (durée, statut) |
+
+### Compatibilité de l'ancien style : `MiddlewareMixin`
+
+Les anciens middlewares (avant Django 1.10) définissaient `process_request` et `process_response`. La classe **`django.utils.deprecation.MiddlewareMixin`** les adapte au modèle moderne (et gère le mode synchrone/asynchrone). Elle reste utile pour écrire vite un middleware simple, mais pour un nouveau code, préférez `__call__` : le flux (avant / après) est plus lisible.
+
+### L'ordre recommandé de `MIDDLEWARE`
+
+```python
+# config/settings/base.py (ordre de `startproject`, auquel on peut ajouter les entrées marquées *)
+MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",                  # 1. redirection HTTPS, HSTS, en-têtes de sécurité
+    # "whitenoise.middleware.WhiteNoiseMiddleware",                  # * (tiers) juste après SecurityMiddleware
+    "django.contrib.sessions.middleware.SessionMiddleware",           # 2. charge la session (cookie → request.session)
+    # "corsheaders.middleware.CorsMiddleware",                       # * (tiers) AVANT CommonMiddleware
+    "django.middleware.common.CommonMiddleware",                      # 3. APPEND_SLASH, www, User-Agent interdits
+    "django.middleware.csrf.CsrfViewMiddleware",                      # 4. contrôle CSRF
+    "django.contrib.auth.middleware.AuthenticationMiddleware",        # 5. request.user (APRÈS SessionMiddleware)
+    # "django.contrib.auth.middleware.LoginRequiredMiddleware",      # * « fermé par défaut » (APRÈS AuthenticationMiddleware)
+    "django.contrib.messages.middleware.MessageMiddleware",           # 6. messages (a besoin de la session)
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",         # 7. X-Frame-Options
+    # "django.middleware.csp.ContentSecurityPolicyMiddleware",       # * (6.0) en-tête CSP
+]
+```
+
+**Règles de placement à retenir (documentation officielle) :**
+
+| Middleware | Placez-le… |
+| --- | --- |
+| `SecurityMiddleware` | **Tout en haut** : les redirections HTTPS doivent précéder tout le reste |
+| `SessionMiddleware` | **Avant** tout ce qui lit la session : `AuthenticationMiddleware`, `MessageMiddleware`, `CsrfViewMiddleware` si `CSRF_USE_SESSIONS` est actif |
+| `LocaleMiddleware` | Après `SessionMiddleware`, **avant** `CommonMiddleware` |
+| `UpdateCacheMiddleware` | **Avant** les middlewares qui modifient `Vary` (`SessionMiddleware`, `GZipMiddleware`, `LocaleMiddleware`) |
+| `FetchFromCacheMiddleware` | **Après** ces mêmes middlewares |
+| `GZipMiddleware` | Avant tout middleware qui lit ou modifie le **corps** de la réponse |
+| `AuthenticationMiddleware` | Après `SessionMiddleware` |
+| `RemoteUserMiddleware`, `LoginRequiredMiddleware` | Après `AuthenticationMiddleware` |
+| Middleware qui réécrit `X-Forwarded-*` | **Avant** `CommonMiddleware` et `CsrfViewMiddleware` (ils appellent `get_host()`) |
+| Votre middleware qui lit `request.user` | Après `AuthenticationMiddleware` |
+| Votre middleware qui doit voir **toutes** les requêtes, même refusées (journal, chrono, identifiant de requête) | **Tout en haut** |
+
+### Les middlewares intégrés et leurs réglages
+
+| Middleware (module) | Réglages associés | Ce qu'il fait |
+| --- | --- | --- |
+| `SecurityMiddleware` (`django.middleware.security`) | `SECURE_SSL_REDIRECT`, `SECURE_SSL_HOST`, `SECURE_REDIRECT_EXEMPT`, `SECURE_HSTS_SECONDS`, `SECURE_HSTS_INCLUDE_SUBDOMAINS`, `SECURE_HSTS_PRELOAD`, `SECURE_CONTENT_TYPE_NOSNIFF`, `SECURE_REFERRER_POLICY`, `SECURE_CROSS_ORIGIN_OPENER_POLICY` | Redirection HTTPS et en-têtes de sécurité |
+| `CommonMiddleware` (`django.middleware.common`) | `APPEND_SLASH`, `PREPEND_WWW`, `DISALLOWED_USER_AGENTS` | Ajoute la barre finale, redirige vers `www`, refuse certains `User-Agent`, renseigne `Content-Length` |
+| `CsrfViewMiddleware` (`django.middleware.csrf`) | `CSRF_COOKIE_*`, `CSRF_HEADER_NAME`, `CSRF_TRUSTED_ORIGINS`, `CSRF_USE_SESSIONS`, `CSRF_FAILURE_VIEW` | Contrôle le jeton CSRF des requêtes non sûres |
+| `SessionMiddleware` (`django.contrib.sessions.middleware`) | `SESSION_*` | Charge et enregistre la session ; ajoute `Vary: Cookie` si elle est lue |
+| `AuthenticationMiddleware`, `LoginRequiredMiddleware`, `RemoteUserMiddleware` (`django.contrib.auth.middleware`) | `LOGIN_URL`… | Voir « Authentification et autorisation » |
+| `MessageMiddleware` (`django.contrib.messages.middleware`) | `MESSAGE_STORAGE`… | Messages à usage unique |
+| `LocaleMiddleware` (`django.middleware.locale`) | `LANGUAGES`, `LANGUAGE_CODE`, `LANGUAGE_COOKIE_NAME` | Choisit la langue (URL, cookie, `Accept-Language`) |
+| `XFrameOptionsMiddleware` (`django.middleware.clickjacking`) | `X_FRAME_OPTIONS` | En-tête anti-clickjacking |
+| `ContentSecurityPolicyMiddleware` (`django.middleware.csp`) *(6.0)* | `SECURE_CSP`, `SECURE_CSP_REPORT_ONLY` | En-tête `Content-Security-Policy` |
+| `GZipMiddleware` (`django.middleware.gzip`) | — | Compresse les réponses ; **attention** à l'attaque *BREACH* si des pages contiennent à la fois un secret (jeton CSRF) et du texte contrôlé par l'attaquant |
+| `ConditionalGetMiddleware` (`django.middleware.http`) | — | Génère l'`ETag` des réponses non en flux et répond **304** aux requêtes conditionnelles |
+| `UpdateCacheMiddleware` / `FetchFromCacheMiddleware` (`django.middleware.cache`) | `CACHE_MIDDLEWARE_ALIAS`, `CACHE_MIDDLEWARE_SECONDS`, `CACHE_MIDDLEWARE_KEY_PREFIX` | Cache de site entier |
+| `CurrentSiteMiddleware` (`django.contrib.sites.middleware`) | `SITE_ID` | Pose `request.site` |
+| `RedirectFallbackMiddleware`, `FlatpageFallbackMiddleware` | — | Redirections et pages statiques gérées en base (si 404) |
+| `BrokenLinkEmailsMiddleware` (`django.middleware.common`) | `MANAGERS`, `IGNORABLE_404_URLS` | Envoie un e-mail pour les liens cassés internes |
+
 ## Écrire un middleware
 
 ```python
@@ -3335,6 +5770,192 @@ class MonMiddleware:
 
 Un middleware **synchrone** placé dans une pile asynchrone force des **conversions** thread ↔ boucle coûteuses : déclarez `sync_capable` et `async_capable` pour éviter ces passages.
 
+## Exemples de middlewares personnalisés *(ajout)*
+
+Tous ces fichiers se placent dans `apps/accueil/middleware.py` (ou un paquet `core/`), puis s'ajoutent à `MIDDLEWARE` sous la forme d'un **chemin pointé** (`"apps.accueil.middleware.RequestIdMiddleware"`).
+
+### 1. Identifiant de requête et journalisation corrélée
+
+```python
+# apps/accueil/middleware.py
+import logging
+import re
+import uuid
+from contextvars import ContextVar
+
+request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
+_FORMAT_VALIDE = re.compile(r"[A-Za-z0-9_-]{8,64}")
+
+class RequestIdFilter(logging.Filter):
+    """Ajoute %(request_id)s à chaque enregistrement de journal."""
+    def filter(self, record: logging.LogRecord) -> bool:
+        record.request_id = request_id_var.get()
+        return True
+
+class RequestIdMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response                      # exécuté UNE fois au démarrage
+
+    def __call__(self, request):
+        fourni = request.headers.get("X-Request-ID", "")      # l'en-tête vient du client : on le VALIDE
+        identifiant = fourni if _FORMAT_VALIDE.fullmatch(fourni) else uuid.uuid4().hex
+        request.id = identifiant                              # accessible dans les vues
+        jeton = request_id_var.set(identifiant)
+        try:
+            reponse = self.get_response(request)
+        finally:
+            request_id_var.reset(jeton)                       # ne pas « fuir » vers la requête suivante du même thread
+        reponse.headers["X-Request-ID"] = identifiant
+        return reponse
+```
+
+```python
+# settings.py
+MIDDLEWARE = ["apps.accueil.middleware.RequestIdMiddleware", "django.middleware.security.SecurityMiddleware", ...]   # tout en haut
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {"request_id": {"()": "apps.accueil.middleware.RequestIdFilter"}},
+    "formatters": {"simple": {"format": "%(asctime)s %(levelname)s [%(request_id)s] %(name)s: %(message)s"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "filters": ["request_id"], "formatter": "simple"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+}
+```
+
+Valider l'identifiant entrant évite l'**injection dans les journaux** (retours à la ligne) et l'usurpation d'identifiants.
+
+### 2. Mode maintenance (court-circuit)
+
+```python
+from django.conf import settings
+from django.http import HttpResponse
+
+class MaintenanceMiddleware:
+    CHEMINS_LIBRES = ("/sante/", "/admin/")
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if getattr(settings, "MAINTENANCE", False) and not request.path_info.startswith(self.CHEMINS_LIBRES):
+            return HttpResponse("Maintenance en cours, revenez dans quelques minutes.",
+                                status=503, content_type="text/plain; charset=utf-8",
+                                headers={"Retry-After": "600"})      # 503 + Retry-After : les moteurs de recherche patientent
+        return self.get_response(request)                            # sinon on poursuit la chaîne
+```
+
+### 3. En-têtes de sécurité supplémentaires (après la réponse)
+
+Django ne définit pas nativement `Permissions-Policy`, `Cross-Origin-Resource-Policy` ou `Cross-Origin-Embedder-Policy` : un petit middleware s'en charge.
+
+```python
+class EnTetesSecuriteMiddleware:
+    EN_TETES = {
+        "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    }
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        reponse = self.get_response(request)
+        for nom, valeur in self.EN_TETES.items():
+            reponse.headers.setdefault(nom, valeur)                  # ne pas écraser ce qu'une vue a déjà posé
+        return reponse
+```
+
+### 4. Traiter les exceptions (`process_exception`)
+
+```python
+# apps/accueil/exceptions.py
+class ErreurMetier(Exception):
+    """Erreur prévue, dont le message peut être montré à l'utilisateur."""
+
+# apps/accueil/middleware.py
+from django.http import JsonResponse
+from .exceptions import ErreurMetier
+
+class ErreursApiMiddleware:
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)                            # rien à faire avant/après
+
+    def process_exception(self, request, exception):                 # appelé SEULEMENT si la vue a levé une exception
+        if request.path_info.startswith("/api/") and isinstance(exception, ErreurMetier):
+            return JsonResponse({"erreur": str(exception)}, status=400)
+        return None                                                  # None : l'exception continue son chemin (404/500 standard)
+```
+
+N'exposez **jamais** `str(exception)` pour une exception **imprévue** (elle peut contenir des chemins, du SQL, des secrets) : n'y renvoyez que le message d'une exception *métier* dont vous maîtrisez le texte.
+
+### 5. Style ancien avec `MiddlewareMixin` : requête et réponse
+
+```python
+from django.utils.deprecation import MiddlewareMixin
+
+class LocataireMiddleware(MiddlewareMixin):
+    def process_request(self, request):
+        sous_domaine = request.get_host().split(".")[0]              # get_host() valide ALLOWED_HOSTS
+        request.locataire = sous_domaine                             # lu par les vues : request.locataire
+        return None                                                  # None : on continue
+
+    def process_response(self, request, response):
+        response.headers["Vary"] = ", ".join(filter(None, [response.headers.get("Vary"), "Host"]))   # la réponse dépend de l'hôte
+        return response                                              # TOUJOURS renvoyer une réponse
+```
+
+### 6. Activer un middleware seulement si utile (`MiddlewareNotUsed`)
+
+```python
+from django.conf import settings
+from django.core.exceptions import MiddlewareNotUsed
+
+class ProfilageMiddleware:
+    def __init__(self, get_response):
+        if not settings.DEBUG:
+            raise MiddlewareNotUsed("Profilage réservé au développement")   # retiré de la chaîne au démarrage
+        self.get_response = get_response
+
+    def __call__(self, request):
+        return self.get_response(request)
+```
+
+### 7. Tester un middleware
+
+```python
+# apps/accueil/tests/test_middleware.py
+from django.http import HttpResponse
+from django.test import RequestFactory, SimpleTestCase, override_settings
+
+from apps.accueil.middleware import MaintenanceMiddleware, RequestIdMiddleware
+
+class MiddlewareTests(SimpleTestCase):
+    def setUp(self):
+        self.rf = RequestFactory()                                   # fabrique une requête SANS passer par la pile complète
+
+    def test_identifiant_genere(self):
+        mw = RequestIdMiddleware(lambda request: HttpResponse("ok"))   # get_response factice
+        reponse = mw(self.rf.get("/"))
+        self.assertIn("X-Request-ID", reponse)
+
+    def test_identifiant_invalide_est_remplace(self):
+        mw = RequestIdMiddleware(lambda request: HttpResponse("ok"))
+        reponse = mw(self.rf.get("/", headers={"X-Request-ID": "x\ny"}))
+        self.assertNotIn("\n", reponse.headers["X-Request-ID"])
+
+    @override_settings(MAINTENANCE=True)
+    def test_maintenance(self):
+        mw = MaintenanceMiddleware(lambda request: HttpResponse("ok"))
+        self.assertEqual(mw(self.rf.get("/blog/")).status_code, 503)
+        self.assertEqual(mw(self.rf.get("/sante/")).status_code, 200)
+```
+
+> `Client` traverse **toute** la pile (middlewares réels) ; `RequestFactory` instancie uniquement la requête : à vous d'appeler le middleware ou la vue directement, et d'ajouter `request.user` / `request.session` si nécessaire.
+
 ## Ordre et bonnes pratiques
 
 - **Ordre** : sécurité / statiques en premier, puis sessions → auth → le reste. Un middleware qui dépend de `request.user` doit être **après** `AuthenticationMiddleware`.
@@ -3346,6 +5967,9 @@ Un middleware **synchrone** placé dans une pile asynchrone force des **conversi
 
 - Un middleware = fonction/classe qui enveloppe le traitement de **toutes** les requêtes ; **l'ordre compte**.
 - Si le besoin ne concerne qu'une vue, préférez un **décorateur** ou un mixin.
+
+- Ordre d'exécution : code « avant » et `process_view` **de haut en bas** ; `process_exception`, `process_template_response` et code « après » **de bas en haut**. Les exceptions de la vue sont converties en réponses *avant* de remonter : utilisez `process_exception`.
+- `SecurityMiddleware` en tête, `SessionMiddleware` avant `AuthenticationMiddleware` ; testez un middleware avec `RequestFactory` (isolé) ou `Client` (pile complète).
 
 ---
 
@@ -4872,6 +7496,179 @@ python manage.py test --parallel --keepdb          # en parallèle, en conservan
 
 Outils : `Client` (HTTP complet, cookies, session), `RequestFactory` (vue isolée, sans middlewares), `override_settings`, `mail.outbox`, `assertContains`, `assertRedirects`, `assertFormError`, `assertNumQueries`, `skipUnless`, `self.client.force_login(user)`.
 
+## Le client de test, `RequestFactory` et les assertions en détail *(ajout)*
+
+### `Client` : un navigateur simulé
+
+Le `Client` (`django.test.Client`, disponible via `self.client` dans `TestCase`) envoie des requêtes **à travers toute la pile** (middlewares, URLconf, vue, templates), **sans serveur réseau**, et conserve **cookies et session** d'une requête à l'autre.
+
+```python
+Client(enforce_csrf_checks=False, raise_request_exception=True, headers=None, **defaults)
+```
+
+| Méthode | Rôle |
+| --- | --- |
+| `get(path, data=None, follow=False, secure=False, headers=None, **extra)` | `GET` (`data` devient la chaîne de requête) |
+| `post(path, data=None, content_type=MULTIPART_CONTENT, follow=False, ...)` | `POST` (multipart par défaut ; `content_type="application/json"` + `json.dumps` pour du JSON) |
+| `put`, `patch`, `delete`, `head`, `options`, `trace` | Autres verbes |
+| `login(**credentials)` | Connecte via `authenticate()` (passe par les backends ; renvoie `bool`) |
+| `force_login(user, backend=None)` | Connecte **sans** vérifier de mot de passe (plus rapide, à préférer) |
+| `logout()` | Déconnecte |
+| `client.session` | Session du client (modifiable : `s = self.client.session; s["k"] = "v"; s.save()`) |
+| `client.cookies` | Cookies (`SimpleCookie`) |
+
+Le **`follow=True`** suit les redirections ; `response.redirect_chain` liste les étapes. Pour tester les redirections sans les suivre, utilisez `assertRedirects`.
+
+| Attribut de la réponse | Contenu |
+| --- | --- |
+| `response.status_code`, `response.content`, `response.headers` | Réponse HTTP |
+| `response.context` | Contexte du dernier template rendu (`response.context["page_obj"]`) |
+| `response.templates` | Templates utilisés |
+| `response.resolver_match` | Route résolue |
+| `response.wsgi_request` | L'objet `request` réellement traité (permet d'inspecter `request.user`, `request.session`) |
+| `response.json()` | Corps décodé si `Content-Type` JSON |
+
+### Assertions utiles
+
+| Assertion | Vérifie |
+| --- | --- |
+| `assertContains(r, "texte", count=None, status_code=200, html=False)` / `assertNotContains` | Présence d'un texte (et statut) |
+| `assertRedirects(r, url, status_code=302, target_status_code=200, fetch_redirect_response=True)` | Redirection vers `url` |
+| `assertTemplateUsed(r, "x.html")` / `assertTemplateNotUsed` | Template utilisé |
+| `assertFormError(form, champ, erreurs)` | Erreur de formulaire (4.1+ : on passe le **formulaire**, `r.context["form"]`) |
+| `assertQuerySetEqual(qs, valeurs, ordered=True)` | Contenu d'un QuerySet |
+| `assertNumQueries(n)` | Nombre de requêtes SQL |
+| `assertJSONEqual(brut, attendu)` | Égalité de JSON |
+| `assertHTMLEqual(a, b)` | Égalité de HTML (insensible aux espaces / ordre des attributs) |
+| `assertRaisesMessage(exc, "message")` | Exception avec un message |
+| `assertLogs("logger", level="WARNING")` | Journal émis |
+| `self.subTest(...)` | Variantes dans une boucle |
+
+### `RequestFactory` : tester une vue isolée
+
+```python
+# apps/blog/tests/test_vues_unitaires.py
+from django.contrib.auth.models import AnonymousUser
+from django.contrib.sessions.middleware import SessionMiddleware
+from django.test import RequestFactory, TestCase
+
+from apps.blog.views import tableau_de_bord
+from apps.comptes.models import Utilisateur
+
+class VueIsoleeTests(TestCase):
+    def setUp(self):
+        self.rf = RequestFactory()
+        self.user = Utilisateur.objects.create_user("a@exemple.fr", "mdp-tres-solide")
+
+    def test_anonyme(self):
+        request = self.rf.get("/tableau-de-bord/")
+        request.user = AnonymousUser()                           # NON posé automatiquement : pas de middlewares
+        response = tableau_de_bord(request)
+        self.assertEqual(response.status_code, 302)              # login_required redirige
+
+    def test_connecte(self):
+        request = self.rf.get("/tableau-de-bord/")
+        request.user = self.user
+        SessionMiddleware(lambda r: None).process_request(request)   # ajoute request.session si la vue en a besoin
+        request.session.save()
+        self.assertEqual(tableau_de_bord(request).status_code, 200)
+```
+
+`RequestFactory` fabrique l'objet `request` **seul** : ni session, ni utilisateur, ni messages, ni CSRF. Utile pour les tests unitaires de vues, de middlewares et de tags ; pour un test de bout en bout, utilisez `Client`.
+
+### Tester la sécurité et les autorisations
+
+```python
+# apps/blog/tests/test_securite.py
+from django.contrib.auth.models import Group, Permission
+from django.test import Client, TestCase, override_settings
+from django.urls import reverse
+
+from apps.blog.models import Article
+from apps.comptes.models import Utilisateur
+
+class SecuriteTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.alice = Utilisateur.objects.create_user("alice@exemple.fr", "mdp-tres-solide")
+        cls.bob = Utilisateur.objects.create_user("bob@exemple.fr", "mdp-tres-solide")
+        cls.article = Article.objects.create(titre="A", slug="a", contenu="x" * 120, auteur=cls.alice, statut="brouillon")
+
+    def test_anonyme_redirige_vers_connexion(self):
+        url = reverse("blog:modifier", kwargs={"pk": self.article.pk})
+        self.assertRedirects(self.client.get(url), f"{reverse('comptes:connexion')}?next={url}")
+
+    def test_idor_un_autre_utilisateur_recoit_404(self):
+        self.client.force_login(self.bob)                        # connecté, mais pas propriétaire
+        r = self.client.get(reverse("blog:modifier", kwargs={"pk": self.article.pk}))
+        self.assertEqual(r.status_code, 404)
+
+    def test_permission_requise(self):
+        self.client.force_login(self.alice)
+        url = reverse("blog:publier", kwargs={"pk": self.article.pk})
+        self.assertEqual(self.client.post(url).status_code, 403)             # sans permission
+        self.alice.user_permissions.add(Permission.objects.get(codename="publish_article"))
+        self.alice = Utilisateur.objects.get(pk=self.alice.pk)               # recharger : cache de permissions
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.post(url).status_code, 302)
+
+    def test_csrf_est_applique(self):
+        client = Client(enforce_csrf_checks=True)                # le Client de test ignore le CSRF par défaut
+        client.force_login(self.alice)
+        r = client.post(reverse("blog:creer"), {"titre": "X"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_deconnexion_exige_post(self):
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.get(reverse("comptes:deconnexion")).status_code, 405)
+        self.client.post(reverse("comptes:deconnexion"))
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_redirection_ouverte_refusee(self):
+        r = self.client.post(reverse("comptes:connexion") + "?next=https://pirate.example",
+                             {"username": "alice@exemple.fr", "password": "mdp-tres-solide"})
+        self.assertRedirects(r, reverse("accueil"), fetch_redirect_response=False)     # le domaine externe est ignoré (suppose LOGIN_REDIRECT_URL = « accueil »)
+
+    def test_en_tetes_de_securite(self):
+        r = self.client.get(reverse("accueil"))
+        self.assertEqual(r.headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(r.headers["X-Frame-Options"], "DENY")
+
+    @override_settings(MIDDLEWARE=["django.middleware.security.SecurityMiddleware"], SECURE_SSL_REDIRECT=True)
+    def test_redirection_https(self):
+        r = self.client.get("/", secure=False)
+        self.assertEqual(r.status_code, 301)
+```
+
+> **Réflexe.** Pour chaque règle d'accès, écrivez le test du **refus** (anonyme, mauvais propriétaire, permission manquante) en plus du test d'accès nominal.
+
+### Tester les e-mails, la réinitialisation de mot de passe et les middlewares
+
+```python
+from django.core import mail
+from django.test import TestCase
+from django.urls import reverse
+
+class ReinitialisationTests(TestCase):
+    def test_flux_complet(self):
+        Utilisateur.objects.create_user("alice@exemple.fr", "ancien-mdp-solide")
+        self.client.post(reverse("comptes:mdp-oublie"), {"email": "alice@exemple.fr"})
+        self.assertEqual(len(mail.outbox), 1)                              # le backend « locmem » est utilisé automatiquement en test
+        # Réponse identique pour une adresse inconnue (pas d'énumération) :
+        r = self.client.post(reverse("comptes:mdp-oublie"), {"email": "inconnu@exemple.fr"})
+        self.assertRedirects(r, reverse("comptes:mdp-oublie-envoye"))
+        self.assertEqual(len(mail.outbox), 1)                              # aucun e-mail supplémentaire
+```
+
+| Outil | Usage |
+| --- | --- |
+| `mail.outbox` | Liste des e-mails « envoyés » (backend en mémoire installé automatiquement par le lanceur de tests) |
+| `self.settings(...)` / `@override_settings(...)` | Modifier des réglages le temps d'un test |
+| `@modify_settings(MIDDLEWARE={"append": [...]})` | Ajouter/retirer un élément d'une liste de réglages |
+| `self.assertLogs("django.security", level="WARNING")` | Vérifier qu'un événement de sécurité est journalisé |
+| `AsyncClient`, `AsyncRequestFactory` | Tester des vues `async` (`await self.async_client.get(...)`) |
+| `@tag("lent")` + `manage.py test --tag lent` | Étiqueter / filtrer les tests |
+
 ## `pytest-django`
 
 ```bash
@@ -5171,6 +7968,308 @@ SECURE_CSP_REPORT_ONLY = {                               # 1) commencer en mode 
 - **Démarche** : d'abord `SECURE_CSP_REPORT_ONLY` (le navigateur **signale** les violations sans rien bloquer), corrigez ce qui est signalé, puis activez `SECURE_CSP`.
 - Évitez `'unsafe-inline'` et `'unsafe-eval'`, qui annulent l'intérêt de la CSP. `json_script` (7.3) est compatible avec une CSP stricte. Pour les versions antérieures : **`django-csp`**.
 
+## CSRF en détail *(ajout)*
+
+> **Rappel.** Le navigateur joint **automatiquement** les cookies (dont la session) à toute requête vers votre domaine, quel que soit le site qui l'a déclenchée. Le CSRF exploite cette propriété ; la parade consiste à exiger une preuve que la requête provient **de vos propres pages**.
+
+### Fonctionnement exact (`CsrfViewMiddleware`)
+
+1. À la première page qui utilise `{% csrf_token %}` (ou `get_token(request)`), Django pose un cookie **`csrftoken`** contenant un **secret** de 32 caractères (ou le stocke en session si `CSRF_USE_SESSIONS = True`).
+2. `{% csrf_token %}` écrit dans le formulaire un champ caché `csrfmiddlewaretoken`. Ce jeton est un **dérivé masqué** du secret (il change à chaque affichage : protection contre l'attaque *BREACH*).
+3. Pour toute requête **non sûre** (`POST`, `PUT`, `PATCH`, `DELETE`), le middleware contrôle, **dans l'ordre** :
+   - l'en-tête **`Origin`**, s'il est présent : il doit correspondre à l'hôte de la requête ou figurer dans `CSRF_TRUSTED_ORIGINS` ;
+   - pour une requête **HTTPS sans `Origin`**, l'en-tête **`Referer`**, vérifié de façon stricte (même origine ou origine de confiance) ;
+   - le **jeton** : champ `csrfmiddlewaretoken` **ou** en-tête `X-CSRFToken`, comparé au secret du cookie/session.
+4. Échec : réponse **403** produite par la vue `CSRF_FAILURE_VIEW` (par défaut `django.views.csrf.csrf_failure`) ; avec `DEBUG = True`, la raison précise est affichée.
+
+Les méthodes **sûres** (`GET`, `HEAD`, `OPTIONS`, `TRACE`) ne sont **jamais** contrôlées : **ne modifiez jamais d'état dans un `GET`**.
+
+### Réglages
+
+| Réglage | Défaut | Rôle |
+| --- | --- | --- |
+| `CSRF_COOKIE_NAME` | `"csrftoken"` | Nom du cookie |
+| `CSRF_COOKIE_AGE` | `31449600` (1 an) | Durée de vie |
+| `CSRF_COOKIE_SECURE` | `False` | `True` en production |
+| `CSRF_COOKIE_HTTPONLY` | `False` | `True` si votre JavaScript n'a **pas** besoin de lire le cookie (le jeton est alors passé par le HTML) |
+| `CSRF_COOKIE_SAMESITE` | `"Lax"` | Restriction inter-sites |
+| `CSRF_COOKIE_DOMAIN`, `CSRF_COOKIE_PATH` | `None`, `"/"` | Portée (un domaine partagé entre sous-domaines **élargit** la surface d'attaque) |
+| `CSRF_USE_SESSIONS` | `False` | Stocke le secret dans la session (pas de cookie dédié) ; exige `SessionMiddleware` avant |
+| `CSRF_HEADER_NAME` | `"HTTP_X_CSRFTOKEN"` | Clé `META` de l'en-tête attendu (donc `X-CSRFToken`) |
+| `CSRF_TRUSTED_ORIGINS` | `[]` | Origines **avec schéma** autorisées pour les requêtes inter-origines (`["https://app.exemple.fr"]`) |
+| `CSRF_FAILURE_VIEW` | `django.views.csrf.csrf_failure` | Chemin pointé de la vue d'échec |
+
+### Décorateurs
+
+| Décorateur | Effet |
+| --- | --- |
+| `@csrf_exempt` | **Désactive** le contrôle pour la vue (webhooks signés, API à jeton non lié aux cookies). À manier avec précaution |
+| `@csrf_protect` | Active le contrôle pour une vue même si le middleware est retiré |
+| `@requires_csrf_token` | Rend `{% csrf_token %}` utilisable sans rejeter la requête |
+| `@ensure_csrf_cookie` | Force l'envoi du cookie (pages sans formulaire qui font du JavaScript `fetch`) |
+
+### Requêtes JavaScript (`fetch`)
+
+```django
+{# templates/base.html #}
+<meta name="csrf-token" content="{{ csrf_token }}">
+```
+
+```javascript
+// static/js/api.js
+const jeton = document.querySelector('meta[name="csrf-token"]').content;
+
+async function envoyer(url, donnees) {
+  const reponse = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-CSRFToken": jeton },
+    credentials: "same-origin",            // joint les cookies uniquement vers le même site
+    body: JSON.stringify(donnees),
+  });
+  if (!reponse.ok) throw new Error(`HTTP ${reponse.status}`);
+  return reponse.json();
+}
+```
+
+### Quand l'exemption est légitime
+
+Un point d'accès qui s'authentifie **par un en-tête** (`Authorization: Bearer …`, signature HMAC de webhook) et **non par un cookie** n'est pas vulnérable au CSRF, car le navigateur d'une victime n'ajoute pas cet en-tête tout seul. Dans ce cas seulement, `@csrf_exempt` est acceptable — et la vue doit **vérifier la signature**. Dans tous les autres cas, gardez la protection.
+
+```python
+import hashlib, hmac
+from django.conf import settings
+from django.http import HttpResponse, HttpResponseForbidden
+from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.http import require_POST
+
+@csrf_exempt                                            # pas de cookie de session ici : l'authenticité vient de la signature
+@require_POST
+def webhook(request):
+    attendu = hmac.new(settings.WEBHOOK_SECRET.encode(), request.body, hashlib.sha256).hexdigest()
+    recu = request.headers.get("X-Signature", "")
+    if not hmac.compare_digest(attendu, recu):          # comparaison en temps constant
+        return HttpResponseForbidden()
+    return HttpResponse(status=204)
+```
+
+> **Tests.** Le `Client` de test **désactive** le contrôle CSRF par défaut ; utilisez `Client(enforce_csrf_checks=True)` pour tester qu'un `POST` sans jeton est rejeté (voir « Tests »).
+
+## XSS et échappement en détail *(ajout)*
+
+### Ce que Django fait pour vous
+
+Le moteur de templates **échappe automatiquement** `<`, `>`, `&`, `"` et `'` dans toute variable `{{ ... }}`. L'échappement est correct **dans un contexte HTML (texte et attributs entre guillemets)**. Il ne suffit **pas** dans les autres contextes :
+
+| Contexte | Exemple | Sûr ? | Remède |
+| --- | --- | --- | --- |
+| Texte HTML | `<p>{{ commentaire }}</p>` | Oui | — |
+| Attribut **entre guillemets** | `<input value="{{ valeur }}">` | Oui | **Toujours** mettre des guillemets |
+| Attribut **sans guillemets** | `<input value={{ valeur }}>` | **Non** | Guillemets obligatoires |
+| URL dans `href`/`src` | `<a href="{{ url }}">` | **Non** : `javascript:alert(1)` passe | Valider le **schéma** (`http`, `https`) à l'enregistrement |
+| Dans un `<script>` | `<script>var n = "{{ nom }}";</script>` | **Non** | `{{ donnees\|json_script:"id" }}` |
+| Dans un gestionnaire `onclick=` | `onclick="f('{{ x }}')"` | **Non** | Éviter ; `data-*` + JS externe |
+| Dans une feuille de style | `style="color: {{ c }}"` | **Non** | Liste blanche de valeurs |
+
+```django
+{# Transmettre des données à JavaScript SANS risque : json_script #}
+{{ stats|json_script:"stats-data" }}
+<script>
+  const stats = JSON.parse(document.getElementById("stats-data").textContent);
+</script>
+```
+
+### Les échappatoires dangereuses
+
+| Outil | Effet | Précaution |
+| --- | --- | --- |
+| `{{ x\|safe }}` | N'échappe **pas** | Uniquement pour du HTML que **vous** avez produit ou assaini |
+| `{% autoescape off %}…{% endautoescape %}` | Désactive l'échappement du bloc | Très rarement justifié |
+| `mark_safe(chaine)` | Déclare une chaîne sûre : **plus aucune protection** | Jamais sur une valeur issue d'une saisie |
+| `format_html(gabarit, *args)` | Assemble du HTML en **échappant les arguments** | **À préférer à `mark_safe` + f-string** |
+| `conditional_escape`, `escape` (`django.utils.html`) | Échappent explicitement | Dans du code Python qui construit du HTML |
+| `strip_tags`, filtre `striptags` | Retire les balises | **Pas une défense XSS** (ne garantit pas un résultat sûr) |
+| `urlize` | Transforme les URL en liens | N'échappe pas dans tous les cas si combiné à `safe` |
+
+```python
+from django.utils.html import format_html, format_html_join
+
+# BON : les arguments sont échappés
+def lien_profil(user):
+    return format_html('<a href="{}">{}</a>', user.get_absolute_url(), user.get_full_name())
+
+# MAUVAIS : f-string + mark_safe → XSS si user.nom contient du HTML
+# return mark_safe(f'<a href="{user.get_absolute_url()}">{user.nom}</a>')
+
+def liste_tags(tags):
+    return format_html("<ul>{}</ul>", format_html_join("", "<li>{}</li>", ((t.nom,) for t in tags)))
+```
+
+Pour du **HTML riche saisi par les utilisateurs** (éditeur WYSIWYG, Markdown), assainissez avec une liste blanche de balises et d'attributs (`nh3`, ou `bleach`) **à l'enregistrement et/ou à l'affichage**, puis seulement ensuite marquez le résultat comme sûr.
+
+**Défense en profondeur :** en-tête **CSP** (voir « Content Security Policy »), cookies de session `HttpOnly`, `X-Content-Type-Options: nosniff`, et — pour les liens saisis — un validateur restreint aux schémas web :
+
+```python
+# apps/blog/models.py
+from django.core.validators import URLValidator
+
+class Lien(models.Model):
+    url = models.URLField(validators=[URLValidator(schemes=["http", "https"])])
+```
+
+## Cookies : attributs, préfixes et bonnes pratiques *(ajout)*
+
+| Attribut | Rôle | Recommandation |
+| --- | --- | --- |
+| `Secure` | Envoi en HTTPS seulement | **Toujours** en production |
+| `HttpOnly` | Illisible depuis JavaScript | Session : **oui** ; CSRF : oui si possible |
+| `SameSite=Lax` | Pas d'envoi sur les sous-requêtes inter-sites ; envoi sur une navigation `GET` de haut niveau | Défaut de Django, bon compromis |
+| `SameSite=Strict` | Jamais envoyé inter-sites | Plus sûr, mais un lien externe vers votre site arrive « déconnecté » |
+| `SameSite=None` | Toujours envoyé (exige `Secure`) | Uniquement pour les contenus intégrés tiers |
+| `Domain` | Partage avec les sous-domaines | Ne le définissez **que si nécessaire** |
+| `Max-Age` / `Expires` | Durée | La plus courte possible |
+| Préfixe **`__Host-`** | Le navigateur impose `Secure`, `Path=/` et **aucun** `Domain` : le cookie ne peut pas être écrasé par un sous-domaine | Recommandé pour la session |
+
+```python
+# settings/prod.py : cookies durcis
+SESSION_COOKIE_NAME = "__Host-sessionid"       # exige Secure, Path="/", pas de SESSION_COOKIE_DOMAIN
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True                  # défaut
+SESSION_COOKIE_SAMESITE = "Lax"                 # défaut
+CSRF_COOKIE_NAME = "__Host-csrftoken"
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_SAMESITE = "Lax"
+```
+
+Règles : **aucune donnée sensible** dans un cookie en clair (préférez la session serveur) ; un cookie **signé** n'est pas chiffré ; la taille totale des cookies d'un domaine est limitée (environ 4 Ko par cookie) ; les cookies sont envoyés à **chaque** requête (y compris les images) : gardez-les petits.
+
+## HTTPS, proxys et en-tête `Host` *(ajout)*
+
+### `ALLOWED_HOSTS` : se protéger de l'en-tête `Host` forgé
+
+Django compare l'hôte demandé à `ALLOWED_HOSTS` (via `get_host()`) et lève `DisallowedHost` (réponse **400**) sinon. Sans cela, un attaquant pourrait faire générer au site de **faux liens** (e-mails de réinitialisation pointant vers son domaine : *host header poisoning*).
+
+| Entrée | Signification |
+| --- | --- |
+| `"exemple.fr"` | Domaine exact |
+| `".exemple.fr"` | `exemple.fr` **et** tous ses sous-domaines |
+| `"*"` | Tout (**à proscrire** en production) |
+
+*(Avec `DEBUG = True` et une liste vide, `localhost`, `127.0.0.1` et `[::1]` sont acceptés.)*
+
+### Derrière un proxy inverse (Nginx, load balancer, CDN)
+
+L'application ne voit que la connexion **du proxy** : sans configuration, elle croit être en HTTP, avec l'hôte interne.
+
+| Réglage | Rôle | Condition de sûreté |
+| --- | --- | --- |
+| `SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")` | Fait de `request.is_secure()` la valeur `True` quand le proxy annonce HTTPS | Le proxy **doit supprimer ou réécrire** cet en-tête venant du client, et l'application **ne doit être joignable que par le proxy** |
+| `USE_X_FORWARDED_HOST = True` | `get_host()` lit `X-Forwarded-Host` | Seulement si le proxy le fixe lui-même ; sinon, laissez `False` et faites transmettre `Host` |
+| `USE_X_FORWARDED_PORT = True` | `get_port()` lit `X-Forwarded-Port` | Idem |
+| `SECURE_SSL_REDIRECT = True` | Redirige HTTP → HTTPS | Sans `SECURE_PROXY_SSL_HEADER`, **boucle de redirections** derrière un proxy TLS |
+| `SECURE_REDIRECT_EXEMPT = [r"^sante/$"]` | Expressions régulières de chemins **non redirigés** | Pour une sonde de santé en HTTP interne |
+| `SECURE_SSL_HOST` | Hôte de la redirection HTTPS | Rarement utile |
+
+```nginx
+# Nginx en bordure (premier proxy) : on ÉCRASE les en-têtes du client plutôt que de les accumuler
+location / {
+    proxy_pass http://127.0.0.1:8000;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For $remote_addr;      # remplace la valeur éventuellement forgée par le client
+}
+```
+
+> **Piège classique.** Activer `SECURE_PROXY_SSL_HEADER` alors que l'application est exposée directement : n'importe quel client peut envoyer `X-Forwarded-Proto: https` et faire croire à Django que la connexion est sécurisée (cookies `Secure`, contournement de `SECURE_SSL_REDIRECT`). Fermez l'accès direct (pare-feu, réseau privé, socket Unix).
+
+### HSTS : déployer progressivement
+
+`SECURE_HSTS_SECONDS` demande aux navigateurs de **n'utiliser que HTTPS** pendant la durée indiquée. Une erreur est **difficile à annuler** (les navigateurs mémorisent la consigne). Procédez par paliers :
+
+```python
+SECURE_HSTS_SECONDS = 3600                  # 1) une heure : on vérifie que tout fonctionne en HTTPS
+# SECURE_HSTS_SECONDS = 2592000             # 2) un mois
+# SECURE_HSTS_SECONDS = 31536000            # 3) un an
+SECURE_HSTS_INCLUDE_SUBDOMAINS = False      # True seulement si TOUS les sous-domaines sont en HTTPS
+SECURE_HSTS_PRELOAD = False                 # True = engagement pour la liste « preload » des navigateurs (quasi irréversible)
+```
+
+## En-têtes HTTP de sécurité : tableau de référence *(ajout)*
+
+| En-tête | Fourni par | Réglage / défaut | Rôle |
+| --- | --- | --- | --- |
+| `Strict-Transport-Security` | `SecurityMiddleware` | `SECURE_HSTS_SECONDS` (`0`) | Force HTTPS |
+| `X-Content-Type-Options: nosniff` | `SecurityMiddleware` | `SECURE_CONTENT_TYPE_NOSNIFF` (`True`) | Interdit au navigateur de « deviner » le type MIME |
+| `Referrer-Policy` | `SecurityMiddleware` | `SECURE_REFERRER_POLICY` (`"same-origin"`) | Limite les fuites d'URL via `Referer` |
+| `Cross-Origin-Opener-Policy` | `SecurityMiddleware` | `SECURE_CROSS_ORIGIN_OPENER_POLICY` (`"same-origin"`) | Isole la fenêtre des autres origines |
+| `X-Frame-Options` | `XFrameOptionsMiddleware` | `X_FRAME_OPTIONS` (`"DENY"`) | Anti-clickjacking |
+| `Content-Security-Policy` | `ContentSecurityPolicyMiddleware` *(6.0)* | `SECURE_CSP`, `SECURE_CSP_REPORT_ONLY` | Liste blanche des sources de scripts, styles, images… |
+| `Permissions-Policy`, `Cross-Origin-Resource-Policy`, `Cross-Origin-Embedder-Policy` | **Pas natif** | Middleware maison (voir « Middleware ») ou proxy | Restreint les API du navigateur / isole les ressources |
+| `Cache-Control: private, no-store` | `@never_cache`, `@cache_control` | — | Empêche de mettre en cache les pages personnelles |
+| `Vary: Cookie` | `SessionMiddleware` | Automatique si la session est lue | Évite de servir à un utilisateur la page d'un autre depuis un cache partagé |
+
+**Vérification :** `python manage.py check --deploy` (avertissements `security.W…`) et un test de l'en-tête de réponse (`self.assertEqual(r.headers["X-Frame-Options"], "DENY")`).
+
+## Sécurité des fichiers téléversés : compléments *(ajout)*
+
+La liste de contrôle de la section « Fichiers statiques et médias » se met en pratique ainsi :
+
+```python
+# apps/blog/models.py
+import uuid
+from pathlib import Path
+
+from django.core.exceptions import ValidationError
+from django.core.validators import FileExtensionValidator
+from django.db import models
+
+def chemin_aleatoire(instance, nom_fichier: str) -> str:
+    """Nom serveur aléatoire : on ne réutilise jamais le nom fourni par le client (traversée de chemin, écrasement)."""
+    return f"documents/{uuid.uuid4().hex}{Path(nom_fichier).suffix.lower()}"
+
+def valider_taille(fichier):
+    if fichier.size > 5 * 1024 * 1024:
+        raise ValidationError("Fichier trop volumineux (5 Mo maximum).", code="trop_gros")
+
+def valider_signature_pdf(fichier):
+    debut = fichier.read(5)
+    fichier.seek(0)                                              # revenir au début, sinon le fichier serait tronqué à l'enregistrement
+    if debut != b"%PDF-":
+        raise ValidationError("Ce fichier n'est pas un PDF valide.", code="pas_un_pdf")
+
+class Document(models.Model):
+    proprietaire = models.ForeignKey("comptes.Utilisateur", on_delete=models.CASCADE)
+    fichier = models.FileField(upload_to=chemin_aleatoire,
+                               validators=[FileExtensionValidator(["pdf"]), valider_taille, valider_signature_pdf])
+```
+
+| Réglage | Défaut | Rôle |
+| --- | --- | --- |
+| `FILE_UPLOAD_MAX_MEMORY_SIZE` | 2,5 Mo | Au-delà, le fichier est écrit sur disque temporaire (**ce n'est pas une limite** de taille) |
+| `DATA_UPLOAD_MAX_MEMORY_SIZE` | 2,5 Mo | Limite du corps **hors fichiers** |
+| `DATA_UPLOAD_MAX_NUMBER_FIELDS` | 1000 | Nombre maximal de champs dans une requête |
+| `DATA_UPLOAD_MAX_NUMBER_FILES` | 100 | Nombre maximal de fichiers par requête |
+| `FILE_UPLOAD_PERMISSIONS` | `0o644` | Droits des fichiers enregistrés |
+| `FILE_UPLOAD_DIRECTORY_PERMISSIONS` | `None` | Droits des répertoires créés |
+| `FILE_UPLOAD_TEMP_DIR` | `None` | Dossier temporaire |
+| `FILE_UPLOAD_HANDLERS` | mémoire + fichier temporaire | Gestionnaires de téléversement (quotas, barres de progression) |
+
+La **vraie** limite de taille se pose **en amont** : `client_max_body_size` (Nginx) ou équivalent, avant même que Django reçoive le corps. Pour les **images**, `ImageField` vérifie avec Pillow que le fichier est une image ; contre les « bombes de décompression », gardez la limite `Image.MAX_IMAGE_PIXELS` de Pillow. Les fichiers **SVG** et **HTML** téléversés sont de potentiels vecteurs de **XSS** : ne les servez pas depuis votre domaine principal (domaine de médias séparé, `Content-Disposition: attachment`).
+
+## `SECRET_KEY` : à quoi elle sert, et ce que sa fuite permet *(ajout)*
+
+| Utilisation | Conséquence d'une fuite |
+| --- | --- |
+| **Signature** des données (`django.core.signing` : cookies signés, sessions `signed_cookies`, messages en cookie) | Forgeage de données signées |
+| **Hachage d'authentification de session** (`HASH_SESSION_KEY`) et moteur de session `signed_cookies` | Avec un hachage de mot de passe connu, forgeage du hachage de session ; avec `signed_cookies`, forgeage d'une session entière |
+| **Jetons** de réinitialisation de mot de passe et d'activation | Création de liens de réinitialisation valides |
+| `salted_hmac()` (utilisé en interne par plusieurs fonctionnalités) | Idem |
+
+Une `SECRET_KEY` doit être **longue, aléatoire et unique** (`django.core.management.utils.get_random_secret_key()`) ; `check --deploy` signale les clés faibles. En cas de fuite : générez une nouvelle clé, placez l'**ancienne** dans `SECRET_KEY_FALLBACKS` le temps de la migration, puis retirez-la.
+
+## Journaux de sécurité *(ajout)*
+
+Django émet des journaux dédiés : `django.security.csrf` (échecs CSRF), `django.security.DisallowedHost`, `django.security.SuspiciousOperation` (et sous-loggers : `SuspiciousFileOperation`, `SuspiciousMultipartForm`…), `django.request` (erreurs 4xx/5xx), `django.server`. Configurez-les dans `LOGGING` pour **alerter** (Sentry, e-mail aux `ADMINS`) sur les rafales de `SuspiciousOperation` : elles trahissent souvent un balayage ou une attaque. Ne journalisez **jamais** de mots de passe, jetons, en-tête `Authorization` ni cookies (`sensitive_variables` / `sensitive_post_parameters` masquent ces valeurs dans les rapports d'erreur).
+
 ## Les vulnérabilités à connaître
 
 | Faille | Cause | Parade |
@@ -5267,6 +8366,8 @@ Le **blocage par IP** est contournable (adresses multiples) et peut pénaliser d
 - Django protège par défaut : **ne contournez pas** l'échappement, le CSRF, l'ORM paramétré.
 - `check --deploy` + HTTPS/HSTS/cookies sécurisés + **CSP** (commencer en mode rapport).
 - Les failles réelles sont surtout **logiques** (IDOR, mass assignment) : filtrez par propriétaire, listez les champs.
+
+- Approfondissements : **CSRF** (jeton masqué + contrôle `Origin`/`Referer`, réglages `CSRF_*`), **XSS** (échappement selon le contexte, `json_script`, `format_html`), **cookies** (`Secure`, `HttpOnly`, `SameSite`, préfixe `__Host-`), **proxys** (`SECURE_PROXY_SSL_HEADER` seulement si l'application n'est joignable que par le proxy), **en-têtes HTTP** et **fichiers téléversés**.
 
 ---
 
@@ -5602,6 +8703,143 @@ Pipeline typique : **lint + types + tests** → **construction de l'image** → 
 - Architecture : **proxy → application → PostgreSQL/Redis + workers** ; **migrations en étape dédiée**.
 - **Docker multi-étapes**, utilisateur non root, secrets hors de l'image ; santé + Sentry + métriques.
 - Migrations **rétrocompatibles** (expand / contract) pour déployer sans interruption.
+
+---
+
+# Référence : les modules Django essentiels *(ajout)*
+
+## Objectifs d'apprentissage
+
+Savoir **où se trouve** chaque outil de Django, ce qu'il fait et à quel moment l'utiliser. Cette section est une **carte** : chaque ligne renvoie à la section du cours qui détaille la notion. Les noms et signatures correspondent à Django 6.x (vérifiez la documentation officielle de votre version pour les détails fins).
+
+## `django.http` *(ajout)*
+
+| Élément | Rôle |
+| --- | --- |
+| `HttpRequest`, `QueryDict` | Requête et dictionnaire à valeurs multiples (`GET`, `POST`) |
+| `HttpResponse`, `JsonResponse`, `StreamingHttpResponse`, `FileResponse` | Réponses |
+| `HttpResponseRedirect` (302), `HttpResponsePermanentRedirect` (301), `HttpResponseNotModified` (304) | Redirections et 304 |
+| `HttpResponseBadRequest` (400), `HttpResponseForbidden` (403), `HttpResponseNotFound` (404), `HttpResponseNotAllowed` (405), `HttpResponseGone` (410), `HttpResponseServerError` (500) | Réponses d'erreur |
+| `Http404` | Exception → page 404 |
+| `BadHeaderError` | En-tête invalide (retour à la ligne) |
+| `UnreadablePostError` | Corps de requête illisible |
+| `http.parse_cookie`, `http.multipartparser` | Utilitaires bas niveau |
+
+## `django.shortcuts` *(ajout)*
+
+`render`, `redirect`, `get_object_or_404`, `get_list_or_404`, `aget_object_or_404`, `aget_list_or_404`, `resolve_url` — voir la section « Le module `django.shortcuts` ».
+
+## `django.urls` *(ajout)*
+
+`path`, `re_path`, `include`, `register_converter`, `reverse`, `reverse_lazy`, `resolve`, `ResolverMatch`, `get_resolver`, `get_script_prefix`, `is_valid_path`, `translate_url`, `NoReverseMatch`, `Resolver404`, `URLPattern`, `URLResolver`.
+
+## `django.views` *(ajout)*
+
+| Élément | Rôle |
+| --- | --- |
+| `django.views.generic` : `View`, `TemplateView`, `RedirectView`, `ListView`, `DetailView`, `CreateView`, `UpdateView`, `DeleteView`, `FormView`, vues d'archives par date | Vues génériques |
+| `django.views.decorators.http/cache/csrf/vary/clickjacking/debug/gzip/common` | Décorateurs de vue |
+| `django.views.defaults` | `page_not_found`, `server_error`, `permission_denied`, `bad_request` |
+| `django.views.static.serve` | Fichiers (développement) |
+| `django.views.i18n` | `set_language`, `JavaScriptCatalog` |
+| `django.views.csrf.csrf_failure` | Page d'échec CSRF |
+
+## `django.contrib.auth` *(ajout)*
+
+| Élément | Rôle |
+| --- | --- |
+| `authenticate`, `login`, `logout`, `get_user`, `get_user_model`, `update_session_auth_hash`, `aauthenticate`, `alogin`, `alogout`, `aget_user` | Fonctions de base |
+| `models` : `User`, `AbstractUser`, `AbstractBaseUser`, `PermissionsMixin`, `Group`, `Permission`, `AnonymousUser`, `UserManager` | Modèles |
+| `base_user.BaseUserManager` | Gestionnaire de base pour un utilisateur sur mesure |
+| `views` : `LoginView`, `LogoutView`, `PasswordChangeView`, `PasswordChangeDoneView`, `PasswordResetView`, `PasswordResetDoneView`, `PasswordResetConfirmView`, `PasswordResetCompleteView`, `redirect_to_login` | Vues prêtes à l'emploi |
+| `forms` : `AuthenticationForm`, `UserCreationForm`, `UserChangeForm`, `PasswordChangeForm`, `SetPasswordForm`, `PasswordResetForm`, `AdminPasswordChangeForm` | Formulaires |
+| `decorators` : `login_required`, `login_not_required`, `permission_required`, `user_passes_test` | Décorateurs |
+| `mixins` : `AccessMixin`, `LoginRequiredMixin`, `PermissionRequiredMixin`, `UserPassesTestMixin` | Mixins de CBV |
+| `backends` : `BaseBackend`, `ModelBackend`, `AllowAllUsersModelBackend`, `RemoteUserBackend` | Backends |
+| `middleware` : `AuthenticationMiddleware`, `LoginRequiredMiddleware`, `RemoteUserMiddleware`, `PersistentRemoteUserMiddleware` | Middlewares |
+| `hashers` : `make_password`, `check_password`, `is_password_usable`, `identify_hasher`, classes de hacheurs | Mots de passe |
+| `password_validation` : `validate_password`, `password_validators_help_texts`, validateurs | Qualité des mots de passe |
+| `tokens` : `PasswordResetTokenGenerator`, `default_token_generator` | Jetons à durée limitée |
+| `signals` : `user_logged_in`, `user_logged_out`, `user_login_failed` | Signaux |
+| `context_processors.auth` | Variables `user` et `perms` dans les templates |
+
+## `django.forms` *(ajout)*
+
+`Form`, `ModelForm`, `BaseForm`, `formset_factory`, `modelformset_factory`, `inlineformset_factory`, `BaseFormSet`, `BaseModelFormSet`, `BaseInlineFormSet` ; champs (`CharField`, `IntegerField`, `DecimalField`, `BooleanField`, `ChoiceField`, `ModelChoiceField`, `DateField`, `EmailField`, `FileField`, `ImageField`, `JSONField`…) ; widgets (`TextInput`, `Textarea`, `PasswordInput`, `HiddenInput`, `CheckboxInput`, `Select`, `SelectMultiple`, `RadioSelect`, `CheckboxSelectMultiple`, `DateInput`, `DateTimeInput`, `FileInput`, `ClearableFileInput`, `MultiWidget`, `SplitDateTimeWidget`) ; `ValidationError` (réexporté depuis `django.core.exceptions`) ; `BoundField`, `renderers`.
+
+## `django.db` et `django.db.models` *(ajout)*
+
+| Élément | Rôle |
+| --- | --- |
+| `models.Model`, champs, `ForeignKey`, `OneToOneField`, `ManyToManyField`, `GenericForeignKey` (`contenttypes`) | Définition des modèles |
+| `models.Manager`, `QuerySet`, `Q`, `F`, `Value`, `Case`/`When`, `Subquery`, `OuterRef`, `Exists`, `Window` | Requêtes |
+| `models.Count`, `Sum`, `Avg`, `Min`, `Max`, `StdDev`, `Variance` | Agrégations |
+| `models.functions` : `Lower`, `Upper`, `Coalesce`, `Concat`, `Length`, `Now`, `TruncDate`, `ExtractYear`… | Fonctions SQL |
+| `models.Index`, `UniqueConstraint`, `CheckConstraint`, `Deferrable` | Index et contraintes |
+| `models.signals` : `pre_save`, `post_save`, `pre_delete`, `post_delete`, `m2m_changed`, `class_prepared` | Signaux de modèle |
+| `models.deletion` : `CASCADE`, `PROTECT`, `RESTRICT`, `SET_NULL`, `SET_DEFAULT`, `SET(...)`, `DO_NOTHING` | Comportements de suppression |
+| `db.transaction` : `atomic`, `on_commit`, `set_autocommit`, `savepoint` | Transactions |
+| `db.connection`, `db.connections`, `connection.cursor()` | Connexion et SQL brut |
+| `db.migrations` : `Migration`, `operations.RunPython`, `RunSQL`, `AddField`, `AlterField`, `AddIndex`… | Migrations |
+| `db.utils` : `IntegrityError`, `OperationalError`, `DatabaseError`, `ProgrammingError` | Erreurs de base |
+
+## `django.template` et `django.template.loader` *(ajout)*
+
+`Template`, `Context`, `RequestContext`, `Engine`, `engines`, `Library` (balises/filtres personnalisés : `@register.simple_tag`, `@register.inclusion_tag`, `@register.filter`), `TemplateDoesNotExist`, `TemplateSyntaxError`, `loader.get_template`, `select_template`, `render_to_string`, `response.TemplateResponse`, `SimpleTemplateResponse`, `defaultfilters`, `defaulttags`, `context_processors`.
+
+## `django.core` *(ajout)*
+
+| Sous-module | Contenu |
+| --- | --- |
+| `core.exceptions` | `ImproperlyConfigured`, `ObjectDoesNotExist`, `MultipleObjectsReturned`, `ValidationError`, `PermissionDenied`, `SuspiciousOperation` (+ sous-classes), `BadRequest`, `FieldError`, `MiddlewareNotUsed`, `DisallowedHost`, `RequestDataTooBig` |
+| `core.mail` | `send_mail`, `send_mass_mail`, `mail_admins`, `mail_managers`, `EmailMessage`, `EmailMultiAlternatives`, `get_connection` |
+| `core.paginator` | `Paginator`, `Page`, `EmptyPage`, `PageNotAnInteger` |
+| `core.signing` | `dumps`, `loads`, `Signer`, `TimestampSigner`, `BadSignature`, `SignatureExpired` |
+| `core.validators` | `RegexValidator`, `EmailValidator`, `URLValidator`, `MinValueValidator`, `MaxValueValidator`, `MinLengthValidator`, `MaxLengthValidator`, `FileExtensionValidator`, `validate_slug`, `validate_email`, `validate_ipv4_address`, `ProhibitNullCharactersValidator` |
+| `core.cache` | `cache`, `caches`, méthodes `get`, `set`, `add`, `get_or_set`, `delete`, `incr`, `get_many`, `set_many`, `touch`, `clear` |
+| `core.files` | `File`, `ContentFile`, `storage` (`default_storage`, `FileSystemStorage`, `Storage`), `uploadedfile.UploadedFile`, `uploadhandler` |
+| `core.management` | `BaseCommand`, `call_command`, `CommandError` (commandes personnalisées) |
+| `core.serializers` | `serialize`, `deserialize` (JSON, XML, YAML) |
+| `core.checks` | Cadre de vérification (`register`, `Error`, `Warning`) |
+| `core.handlers` | `wsgi.WSGIHandler`, `asgi.ASGIHandler` ; `core.wsgi.get_wsgi_application`, `core.asgi.get_asgi_application` |
+| `core.management.utils` | `get_random_secret_key` |
+
+## `django.utils` *(ajout)*
+
+| Module | Éléments utiles |
+| --- | --- |
+| `utils.html` | `escape`, `conditional_escape`, `format_html`, `format_html_join`, `strip_tags`, `json_script` |
+| `utils.safestring` | `mark_safe`, `SafeString` |
+| `utils.http` | `urlencode`, `url_has_allowed_host_and_scheme`, `urlsafe_base64_encode`, `urlsafe_base64_decode` |
+| `utils.encoding` | `force_bytes`, `force_str`, `smart_str` |
+| `utils.text` | `slugify`, `capfirst`, `get_valid_filename`, `Truncator`, `normalize_newlines` |
+| `utils.timezone` | `now`, `localtime`, `make_aware`, `is_aware`, `activate`, `override` |
+| `utils.translation` | `gettext`, `gettext_lazy`, `ngettext`, `pgettext`, `activate`, `override`, `get_language` |
+| `utils.functional` | `cached_property`, `lazy`, `SimpleLazyObject` |
+| `utils.crypto` | `get_random_string`, `constant_time_compare`, `salted_hmac` |
+| `utils.deprecation` | `MiddlewareMixin` |
+| `utils.decorators` | `method_decorator`, `decorator_from_middleware` |
+| `utils.cache` | `patch_vary_headers`, `patch_cache_control`, `add_never_cache_headers` |
+| `utils.dateparse` | `parse_date`, `parse_datetime`, `parse_duration` |
+
+## `django.conf`, `django.middleware`, `django.test`, `django.contrib` *(ajout)*
+
+| Module | Contenu |
+| --- | --- |
+| `django.conf.settings` | Accès aux réglages (`from django.conf import settings`) ; `django.conf.global_settings` (valeurs par défaut) ; `django.conf.urls.static.static` |
+| `django.middleware` | `security`, `common`, `csrf`, `clickjacking`, `gzip`, `http`, `locale`, `cache`, `csp` |
+| `django.test` | `TestCase`, `SimpleTestCase`, `TransactionTestCase`, `LiveServerTestCase`, `Client`, `AsyncClient`, `RequestFactory`, `override_settings`, `modify_settings`, `tag`, `skipUnlessDBFeature`, `TestCase.captureOnCommitCallbacks` |
+| `django.contrib.admin` | `ModelAdmin`, `site`, `register`, `TabularInline`, `StackedInline`, `ListFilter`, `action` |
+| `django.contrib.contenttypes` | `ContentType`, `GenericForeignKey`, `GenericRelation` |
+| `django.contrib.sessions` | `models.Session`, `backends.*`, `middleware.SessionMiddleware` |
+| `django.contrib.messages` | `add_message`, `success`, `info`, `warning`, `error`, `get_messages` |
+| `django.contrib.staticfiles` | `finders`, `storage.StaticFilesStorage`, `ManifestStaticFilesStorage`, commande `collectstatic` |
+| `django.contrib.sites`, `sitemaps`, `syndication`, `humanize`, `postgres`, `gis`, `flatpages`, `redirects` | Modules contrib facultatifs |
+
+## À retenir
+
+- Les imports se rangent par **domaine** : requête/réponse (`django.http`), routage (`django.urls`), vues (`django.views`, `django.shortcuts`), accès (`django.contrib.auth`), données (`django.db`), présentation (`django.template`, `django.forms`), services transverses (`django.core`, `django.utils`).
+- En cas de doute sur une signature ou une nouveauté, la **documentation officielle de la version installée** (`docs.djangoproject.com/en/<version>/`) fait foi ; ne présentez pas comme « native » une fonction qui vient d'un paquet tiers (`django-ratelimit`, `django-axes`, `django-htmx`, `django-guardian`…).
 
 ---
 

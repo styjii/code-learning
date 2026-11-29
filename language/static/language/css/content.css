@@ -44,7 +44,11 @@
     margin: 0 0 0.7rem;
     padding: 0;
     border: 0;
-    color: var(--text-strong);
+    color: var(--doc-h1a);
+    background: linear-gradient(90deg, var(--doc-h1a), var(--doc-h1b));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
     font-family: var(--font-heading);
     font-size: clamp(1.9rem, 4.6vw, 2.75rem);
     font-weight: 800;
@@ -68,7 +72,11 @@
     margin: 0 0 2rem;
     padding-bottom: 1rem;
     border-bottom: 2px solid var(--border);
-    color: var(--text-strong);
+    color: var(--doc-h1a);
+    background: linear-gradient(90deg, var(--doc-h1a), var(--doc-h1b));
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
     font-family: var(--font-heading);
     font-size: clamp(1.85rem, 4vw, 2.5rem);
     font-weight: 800;
@@ -77,6 +85,7 @@
 }
 
 .markdown-body .section-title::after {
+    -webkit-text-fill-color: initial;
     content: "";
     position: absolute;
     left: 0;
@@ -89,9 +98,10 @@
 
 /* h2 : grande rubrique, filet complet et pastille de couleur */
 .markdown-body h2 {
+    color: var(--doc-h2);
     margin: 3.2rem 0 1rem;
     padding-bottom: 0.55rem;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 1px solid color-mix(in srgb, var(--doc-h2) 30%, var(--border));
     font-family: var(--font-heading);
     font-size: 1.65rem;
     font-weight: 700;
@@ -106,7 +116,7 @@
     height: 0.5em;
     margin-right: 0.6em;
     border-radius: 3px;
-    background: var(--lang);
+    background: currentColor;
     vertical-align: 0.07em;
 }
 
@@ -114,7 +124,8 @@
 .markdown-body h3 {
     margin: 2.5rem 0 0.8rem;
     padding-left: 0.9rem;
-    border-left: 4px solid var(--lang);
+    border-left: 4px solid currentColor;
+    color: var(--doc-h3);
     font-family: var(--font-heading);
     font-size: 1.36rem;
     font-weight: 650;
@@ -125,6 +136,7 @@
 /* h4 : point-clé, anneau de couleur */
 .markdown-body h4 {
     margin: 2rem 0 0.6rem;
+    color: var(--doc-h4);
     font-family: var(--font-heading);
     font-size: 1.14rem;
     font-weight: 650;
@@ -139,7 +151,7 @@
     width: 0.55em;
     height: 0.55em;
     margin-right: 0.55em;
-    border: 2px solid var(--lang);
+    border: 2px solid currentColor;
     border-radius: 50%;
     vertical-align: 0.05em;
 }
@@ -147,6 +159,7 @@
 /* h5 : détail, tiret de couleur */
 .markdown-body h5 {
     margin: 1.6rem 0 0.5rem;
+    color: var(--doc-h5);
     font-size: 1rem;
     font-weight: 650;
     line-height: 1.4;
@@ -159,14 +172,14 @@
     height: 2px;
     margin-right: 0.5em;
     border-radius: 2px;
-    background: var(--lang);
+    background: currentColor;
     vertical-align: 0.3em;
 }
 
 /* h6 : repère discret */
 .markdown-body h6 {
     margin: 1.4rem 0 0.4rem;
-    color: var(--muted);
+    color: var(--doc-h6);
     font-size: 0.9rem;
     font-weight: 600;
     font-style: italic;
@@ -174,6 +187,7 @@
 }
 
 .markdown-body :is(h2, h3, h4, h5, h6) code { font-size: 0.84em; }
+.markdown-body :is(h2, h3, h4, h5, h6) :is(strong, em) { color: inherit; }
 
 @media (max-width: 599.98px) {
     .markdown-body h2 { font-size: 1.45rem; margin-top: 2.6rem; }
@@ -197,8 +211,8 @@
 
 /* ---------- Texte courant ---------- */
 .markdown-body p { margin: 1rem 0; }
-.markdown-body strong, .markdown-body b { color: var(--text-strong); font-weight: 650; }
-.markdown-body em, .markdown-body i { font-style: italic; }
+.markdown-body strong, .markdown-body b { color: var(--doc-strong); font-weight: 650; }
+.markdown-body em, .markdown-body i { color: var(--doc-em); font-style: italic; }
 .markdown-body del { color: var(--faint); text-decoration-thickness: 1px; }
 .markdown-body abbr[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .markdown-body :is(sup, sub) { line-height: 0; }
@@ -303,16 +317,16 @@
 
 /* Listes de définitions */
 .markdown-body dl { margin: 1.25rem 0; }
-.markdown-body dt { margin-top: 1rem; color: var(--text-strong); font-weight: 650; }
+.markdown-body dt { margin-top: 1rem; color: var(--doc-h3); font-weight: 650; }
 .markdown-body dd { margin: 0.25rem 0 0; padding-left: 1rem; border-left: 2px solid var(--border-strong); }
 
 /* ---------- Code en ligne ---------- */
 .markdown-body :not(pre) > code {
     padding: 0.14em 0.42em;
-    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    border: 1px solid color-mix(in srgb, var(--doc-code-fg) 22%, transparent);
     border-radius: 6px;
-    background: var(--inline-code-bg);
-    color: var(--inline-code-fg);
+    background: var(--doc-code-bg);
+    color: var(--doc-code-fg);
     font-family: var(--font-mono);
     font-size: 0.86em;
     font-weight: 500;
@@ -329,7 +343,7 @@
     color: var(--muted);
 }
 
-.markdown-body blockquote strong { color: var(--text-strong); }
+.markdown-body blockquote strong { color: var(--doc-strong); }
 .markdown-body blockquote > :first-child { margin-top: 0; }
 .markdown-body blockquote > :last-child { margin-bottom: 0; }
 
@@ -395,7 +409,7 @@
 .markdown-body .callout :not(pre) > code {
     border-color: color-mix(in srgb, var(--c) 22%, transparent);
     background: color-mix(in srgb, var(--c) 13%, var(--surface));
-    color: var(--text-strong);
+    color: color-mix(in srgb, var(--c) 70%, var(--text-strong));
 }
 
 .markdown-body .callout .code-block { margin: 0.9rem 0; }
@@ -430,7 +444,7 @@
 .markdown-body th {
     border-bottom: 2px solid var(--border-strong);
     background: color-mix(in srgb, var(--surface-2) 88%, transparent);
-    color: var(--text-strong);
+    color: var(--doc-th);
     font-weight: 650;
     text-align: left;
     white-space: nowrap;
@@ -479,7 +493,7 @@
     align-items: center;
     gap: 0.65rem;
     padding: 0.7rem 1rem;
-    color: var(--text-strong);
+    color: var(--doc-h3);
     font-weight: 600;
     list-style: none;
     cursor: pointer;
