@@ -1,5 +1,6 @@
 import { CodeBlockUtils } from "./codeBlockUtils/CodeBlockUtils.js";
 import { MarkdownEnhancer } from "./markdownEnhancer/MarkdownEnhancer.js";
+import { Reveal } from "./motion/Reveal.js";
 import { PageOutline } from "./outline/PageOutline.js";
 import { RunnableBlocks } from "./runner/RunnableBlocks.js";
 import { ScrollToTop } from "./scroll/ScrollToTop.js";
@@ -17,6 +18,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     const sections = new SectionNav();
     new PageOutline().init();      // écoute « section:change » : à brancher avant sections.init()
+    new Reveal().init();           // idem
     new SearchDialog(sections).init();
     sections.init();
 });

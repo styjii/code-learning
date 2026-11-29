@@ -1,0 +1,115 @@
+/* =====================================================================
+   Animations du lecteur de cours.
+
+   Règles : seulement opacity / transform (rendu sur le GPU, sans recalcul de mise en page),
+   durées courtes (120 à 500 ms), une seule courbe (--ease), aucune animation sur le texte
+   courant ni sur ce qui se sélectionne. Les couleurs viennent des variables de thème, donc
+   le clair et le sombre sont traités à l'identique.
+   Le déclenchement des apparitions est dans js/motion/Reveal.js.
+   ===================================================================== */
+
+/* ---------- Entrée de section (changement de section uniquement, pas au chargement) ---------- */
+@keyframes doc-enter {
+    from { opacity: 0; transform: translate3d(0, 10px, 0); }
+}
+
+@keyframes bar-grow {
+    from { transform: scaleX(0); }
+}
+
+.tab-content.is-entering { animation: doc-enter 0.34s var(--ease) backwards; }
+
+.tab-content.is-entering .section-title::after {
+    transform-origin: left center;
+    animation: bar-grow 0.6s var(--ease) 0.12s backwards;
+}
+
+/* ---------- Apparition des blocs au défilement ---------- */
+.reveal { opacity: 0; transform: translate3d(0, 14px, 0); }
+
+.reveal.is-in {
+    opacity: 1;
+    transform: none;
+    transition: opacity 0.42s var(--ease) var(--reveal-delay, 0ms),
+                transform 0.5s var(--ease) var(--reveal-delay, 0ms);
+}
+
+.reveal.is-skip { transition: none; }
+
+@media (max-width: 599.98px) {
+    .reveal { transform: translate3d(0, 8px, 0); }
+}
+
+/* ---------- Survols et clics ---------- */
+.markdown-body .code-block { transition: border-color 0.2s, box-shadow 0.2s; }
+.markdown-body .code-block:hover { border-color: var(--border-strong); box-shadow: var(--shadow); }
+
+.markdown-body td { transition: background-color 0.15s; }
+
+.copy-button, .run-button, .run-reset { transition: background-color 0.15s, color 0.15s, transform 0.12s var(--ease); }
+.copy-button:active, .run-button:active, .run-reset:active { transform: scale(0.96); }
+
+@keyframes pop {
+    0% { transform: scale(0.6); opacity: 0.4; }
+    60% { transform: scale(1.18); }
+    100% { transform: none; opacity: 1; }
+}
+
+.copy-button.is-done svg { animation: pop 0.35s var(--ease); }
+
+.markdown-body .task-box { transition: transform 0.12s var(--ease); }
+.markdown-body .task-box:active { transform: scale(0.88); }
+
+.markdown-body details:not(.run-stdin) > summary { transition: background-color 0.2s; }
+
+/* Ouverture / fermeture fluide des blocs repliables (navigateurs récents ; sinon ouverture instantanée) */
+@supports selector(::details-content) {
+    .markdown-body details:not(.run-stdin) { interpolate-size: allow-keywords; }
+
+    .markdown-body details:not(.run-stdin)::details-content {
+        block-size: 0;
+        opacity: 0;
+        overflow: clip;
+        transition: block-size 0.3s var(--ease), opacity 0.25s ease, content-visibility 0.3s allow-discrete;
+    }
+
+    .markdown-body details[open]:not(.run-stdin)::details-content { block-size: auto; opacity: 1; }
+}
+
+/* ---------- Navigation et menus ---------- */
+@keyframes pop-in {
+    from { opacity: 0; transform: translate3d(0, -4px, 0) scale(0.98); }
+}
+
+@keyframes fade-only { from { opacity: 0; } }
+@keyframes mark-in { from { opacity: 0; transform: scaleY(0.3); } }
+
+.nav-item { transition: background-color 0.15s, color 0.15s; }
+.nav-item.is-active::before { animation: mark-in 0.25s var(--ease); }
+.toc a { transition: color 0.15s, border-color 0.2s; }
+
+.switcher-panel:not([hidden]) { transform-origin: top left; animation: pop-in 0.16s var(--ease); }
+.backdrop:not([hidden]) { animation: fade-only 0.2s ease; }
+.search-overlay:not([hidden]) { animation: fade-only 0.16s ease; }
+.to-top:not([hidden]) { animation: pop-in 0.2s var(--ease); }
+
+/* ---------- Moins de mouvement : on supprime tout, le contenu reste immédiatement visible ---------- */
+@media (prefers-reduced-motion: reduce) {
+    .reveal { opacity: 1; transform: none; }
+    .tab-content.is-entering,
+    .tab-content.is-entering .section-title::after,
+    .copy-button.is-done svg,
+    .nav-item.is-active::before,
+    .switcher-panel:not([hidden]),
+    .backdrop:not([hidden]),
+    .search-overlay:not([hidden]),
+    .to-top:not([hidden]) { animation: none; }
+
+    .markdown-body details:not(.run-stdin)::details-content { transition: none; }
+}
+
+/* ---------- Impression ---------- */
+@media print {
+    .reveal { opacity: 1 !important; transform: none !important; }
+    .tab-content.is-entering { animation: none; }
+}
