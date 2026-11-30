@@ -26,7 +26,7 @@ Cette encyclopédie est une **référence technique durable** (pas un simple tut
 - Stocker, interroger et sécuriser des données (SQLite, PostgreSQL, Redis, MongoDB…).
 - Livrer des outils professionnels : CLI, TUI, API, tests, logs, monitoring.
 
-> **Périmètre de cette édition.** Ce cours couvre les six grandes catégories de ce document. Les domaines annoncés ci-dessus mais non rédigés à ce jour (administration Windows/Linux, Web/API, scraping, bases de données, cryptographie appliquée, logs, CLI/TUI, analyse de données, GUI, tests, projet final) n'y figurent pas : les mentions « (à venir) » dans le texte y renvoient.
+> **Périmètre de cette édition.** Ce cours couvre les six grandes catégories de ce document. Quatre catégories ont été ajoutées en fin de document : « Processus, commandes et concurrence » (`subprocess`, `threading`, `queue`, `multiprocessing`, `concurrent.futures`), « Administration Linux avec Python », « Administration Windows avec Python » et « Bases de données avec Python » (DB-API, `sqlite3`, `dbm`/`shelve`, `psycopg`, `PyMySQL`, `pyodbc`/`oracledb`, SQLAlchemy, Alembic, DuckDB, Redis, MongoDB). Les domaines annoncés ci-dessus et non encore rédigés (Web/API, scraping, cryptographie appliquée, logs et observabilité, CLI/TUI, analyse de données, GUI, tests, projet final) n'y figurent pas encore : les mentions « (à venir) » dans le texte y renvoient.
 
 ### Principes de rigueur (engagements)
 
@@ -1390,7 +1390,7 @@ print("Est un dossier ?", stat.S_ISDIR(info.st_mode))
 ##### `os.chmod(path, mode, *, dir_fd=None, follow_symlinks=True)`
 
 - `mode` : entier (`0o644`) ou combinaison de constantes `stat.S_I*`.
-- Windows : **seul** le drapeau lecture seule est honoré (`S_IWRITE` présent ou non) ; les bits de groupe/autres n'ont **aucun effet** (utiliser `icacls` ou les ACL via `pywin32`, volet « Administration Windows » (à venir)).
+- Windows : **seul** le drapeau lecture seule est honoré (`S_IWRITE` présent ou non) ; les bits de groupe/autres n'ont **aucun effet** (utiliser `icacls` ou les ACL via `pywin32`, catégorie [Administration Windows avec Python](#administration-windows-avec-python)).
 - Linux : effet complet. `follow_symlinks=False` : disponible selon plateforme (`os.chmod in os.supports_follow_symlinks`).
 
 ```python
@@ -1529,7 +1529,7 @@ print(os.environ.get("DEMO"))      # None : os.environ n'a pas été mis à jour
 
 - Exécute une **chaîne** via le shell du système (Linux `/bin/sh`, Windows `cmd.exe`). La sortie va directement sur la sortie standard du processus.
 - **Retour.** Windows code de retour du shell ; Linux **statut d'attente encodé** (code de sortie × 256 + signal) : décoder avec `os.waitstatus_to_exitcode(status)` (3.9+, Unix).
-- **Injection de commandes** si la chaîne contient une entrée non fiable. **Préférer `subprocess.run([...])`** (volet « Processus et commandes » (à venir)).
+- **Injection de commandes** si la chaîne contient une entrée non fiable. **Préférer `subprocess.run([...])`** (voir [`subprocess`](#module-subprocess--lancer-des-programmes-externes)).
 
 ```python
 import os
@@ -1652,7 +1652,7 @@ print("moi :", os.getpid(), "| parent :", os.getppid())
 
 ##### `os.getuid()`, `getgid()`, `getgroups()` Linux
 
-UID/GID réels (et `geteuid()`/`getegid()` pour les effectifs). `getgroups()` retourne la liste des GID supplémentaires. **Absents sous Windows** (`AttributeError`) : pour Windows, voir volet « Administration Windows » (à venir) (`getpass.getuser()`, `pywin32`).
+UID/GID réels (et `geteuid()`/`getegid()` pour les effectifs). `getgroups()` retourne la liste des GID supplémentaires. **Absents sous Windows** (`AttributeError`) : pour Windows, voir la catégorie [Administration Windows avec Python](#administration-windows-avec-python) (`getpass.getuser()`, `pywin32`).
 
 ```python
 if hasattr(os, "getuid"):
@@ -1967,7 +1967,7 @@ Le fichier temporaire est dans le **même répertoire** : `replace` n'est atomiq
 ### Spécificités Windows
 
 - Pas de `fork`, `getuid`, `chown`, `fwalk`, `pathconf`, `uname`, `getloadavg`, `sync`.
-- `chmod`/`access` : limités à l'attribut lecture seule ; les droits réels reposent sur les **ACL** (voir volet « Administration Windows » (à venir)).
+- `chmod`/`access` : limités à l'attribut lecture seule ; les droits réels reposent sur les **ACL** (voir la catégorie [Administration Windows avec Python](#administration-windows-avec-python)).
 - Fichiers **verrouillés** à l'ouverture : suppression/renommage échouent (`PermissionError`, `WinError 32/5`).
 - Chemins longs (> 260 caractères) : peuvent exiger un préfixe `\\?\` ou le support activé dans Windows.
 - Noms réservés (`CON`, `NUL`, `COM1`…), insensibilité à la casse, caractères interdits (`<>:"|?*`).
@@ -1980,7 +1980,7 @@ Le fichier temporaire est dans le **même répertoire** : `replace` n'est atomiq
 - API complète : `fork`, `chown`, `getuid`, `fwalk`, `statvfs`, `sched_getaffinity`, `pidfd_open`, `memfd_create`…
 - **Permissions POSIX** (rwx pour propriétaire/groupe/autres), `setuid/setgid`, bit *sticky* ; ACL étendues et capabilities hors du module `os`.
 - Liens symboliques et durs omniprésents : attention aux boucles et aux attaques par liens.
-- `/proc` et `/sys` accessibles comme des fichiers (voir volet « Administration Linux » (à venir)) ; `os.sysconf` pour la configuration noyau.
+- `/proc` et `/sys` accessibles comme des fichiers (voir [`/proc` et `/sys`](#lire-proc-et-sys--létat-du-noyau-linux) et la catégorie [Administration Linux avec Python](#administration-linux-avec-python)) ; `os.sysconf` pour la configuration noyau.
 - macOS : macOS : comportement BSD ; `fork` + threads risqué ; `st_birthtime` disponible.
 
 ### Sécurité
@@ -3165,7 +3165,7 @@ def windows_flags(path: str) -> dict[str, bool]:
     }
 ```
 
- Pour définir ces attributs, `os.chmod` n'agit que sur la lecture seule ; il faut `ctypes` (`SetFileAttributesW`) ou `attrib` via `subprocess` (volet « Administration Windows » (à venir)).
+ Pour définir ces attributs, `os.chmod` n'agit que sur la lecture seule ; il faut `ctypes` (`SetFileAttributesW`) ou `attrib` via `subprocess` (catégorie [Administration Windows avec Python](#administration-windows-avec-python)).
 Les constantes `FILE_ATTRIBUTE_*` existent dans le module sur toutes les plateformes ; seul `st_file_attributes` est propre à Windows.
 
 #### Attributs de `stat_result` : règles d'usage
@@ -3213,7 +3213,7 @@ if __name__ == "__main__":
         print(f"{symbolic}  {reason:45} {path}")
 ```
 
-Lancement : `python permscan.py /usr/local`. Windows : les bits `S_IWOTH`… sont fictifs → résultats non significatifs (voir la volet « Administration Windows » (à venir) pour les ACL).
+Lancement : `python permscan.py /usr/local`. Windows : les bits `S_IWOTH`… sont fictifs → résultats non significatifs (voir la catégorie [Administration Windows avec Python](#administration-windows-avec-python) pour les ACL).
 
 #### Détecter les liens durs et fichiers *sparse*
 
@@ -7521,7 +7521,7 @@ Encodage par défaut UTF-8 (selon la locale) ; fins de ligne `\n` souvent préf�
 3. **Bombes** : lire en flux, jamais `list(reader)` sur des entrées non fiables.
 4. **Encodage** : décoder explicitement ; `errors="strict"` pour détecter la corruption.
 5. **Validation** : ne pas faire confiance aux types, longueurs, valeurs ; contrôler les colonnes obligatoires ; refuser les lignes mal formées (`strict=True`).
-6. Ne **jamais** construire du SQL par concaténation avec des valeurs CSV (requêtes paramétrées, volet « Bases de données » (à venir)).
+6. Ne **jamais** construire du SQL par concaténation avec des valeurs CSV (requêtes paramétrées : voir [`sqlite3`](#module-sqlite3--base-de-données-embarquée) et la [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql)).
 7. Données personnelles : minimiser, chiffrer au repos, journaliser sans contenu sensible.
 8. Chemins de fichiers fournis par l'utilisateur : valider (le modules [`os`](#module-os--interagir-avec-le-système-dexploitation) et [`pathlib`](#module-pathlib--manipuler-les-chemins-comme-des-objets)).
 
@@ -7529,7 +7529,7 @@ Encodage par défaut UTF-8 (selon la locale) ; fins de ligne `\n` souvent préf�
 
 - `csv` est implémenté en C : lecture/écriture rapides ; privilégier les **itérateurs** (pas de `list()`) ; `writer.writerows` avec un générateur.
 - Éviter `DictReader` pour des dizaines de millions de lignes (surcoût de création de dictionnaires) : `reader` + indices.
-- Gros fichiers analytiques : **`pandas.read_csv`**, **`polars.scan_csv`** ou **DuckDB** (`read_csv_auto`) sont bien plus efficaces (typage, colonnes, parallélisme) — voir volet « Bases de données » (à venir) et volet « Analyse de données » (à venir).
+- Gros fichiers analytiques : **`pandas.read_csv`**, **`polars.scan_csv`** ou **DuckDB** (`read_csv_auto`) sont bien plus efficaces (typage, colonnes, parallélisme) — voir [`duckdb`](#module-duckdb--base-analytique-embarquée) et le volet « Analyse de données » (à venir).
 - Pas de conversion de types gratuite : convertir une fois, au bon endroit.
 
 ### Alternatives
@@ -9377,7 +9377,7 @@ def cache_get(name: str, default=None):
 
 #### Passage d'objets entre processus
 
-`multiprocessing`/`concurrent.futures.ProcessPoolExecutor` **picklent** arguments et résultats : fonctions de niveau module, objets picklables, et sous Windows/macOS (démarrage par `spawn`) la garde `if __name__ == "__main__":` est obligatoire (volet « Processus et commandes » (à venir)).
+`multiprocessing`/`concurrent.futures.ProcessPoolExecutor` **picklent** arguments et résultats : fonctions de niveau module, objets picklables, et sous Windows/macOS (démarrage par `spawn`) la garde `if __name__ == "__main__":` est obligatoire (voir [`subprocess`](#module-subprocess--lancer-des-programmes-externes)).
 
 ### Cas d'utilisation réels
 
@@ -14469,7 +14469,7 @@ if __name__ == "__main__":
     print("code retour :", run_streaming([sys.executable, "-c", "import sys; print('sortie'); print('erreur', file=sys.stderr)"]))
 ```
 
-Pourquoi : lire séquentiellement `stdout` puis `stderr` peut **bloquer** (interblocage si l'autre tube se remplit). `subprocess.run(capture_output=True)`/`communicate()` (volet « Processus et commandes » (à venir)) font déjà cela de manière portable.
+Pourquoi : lire séquentiellement `stdout` puis `stderr` peut **bloquer** (interblocage si l'autre tube se remplit). `subprocess.run(capture_output=True)`/`communicate()` (voir [`subprocess`](#module-subprocess--lancer-des-programmes-externes)) font déjà cela de manière portable.
 
 #### Connexion **client** non bloquante avec `selectors`
 
@@ -17166,7 +17166,7 @@ Arrêt gracieux de services et conteneurs (Kubernetes envoie `SIGTERM` puis `SIG
 
 - **Signaux disponibles** : `SIGINT` (Ctrl+C), `SIGBREAK` (Ctrl+Pause), `SIGTERM`/`SIGABRT`/`SIGFPE`/`SIGILL`/`SIGSEGV` (déclarés mais `SIGTERM` n'est pas généré par le système) ; pas de `SIGHUP`, `SIGUSR*`, `SIGALRM`, `SIGCHLD`.
 - **Arrêt d'un autre processus** : `TerminateProcess` (brutal, pas de gestionnaire) via `Popen.terminate()`/`kill()` ; pour une demande « polie » : `CTRL_BREAK_EVENT` (processus créé avec `CREATE_NEW_PROCESS_GROUP`), ou un mécanisme applicatif (socket, fichier, événement nommé via `pywin32`).
-- **Services Windows** : le Gestionnaire de services envoie des **commandes de contrôle** (`SERVICE_CONTROL_STOP`), pas des signaux (volet « Administration Windows » (à venir)).
+- **Services Windows** : le Gestionnaire de services envoie des **commandes de contrôle** (`SERVICE_CONTROL_STOP`), pas des signaux (catégorie [Administration Windows avec Python](#administration-windows-avec-python)).
 - `asyncio` : pas de `add_signal_handler` ; utiliser `signal.signal` + `loop.call_soon_threadsafe` ou capturer `KeyboardInterrupt`.
 - **Ctrl+C et appels bloquants** : certains appels (`Lock.acquire()` sans délai, `queue.get()`, `Event.wait()`) ne sont pas interrompus immédiatement → **délais courts en boucle**.
 - Fermeture de console (`CTRL_CLOSE_EVENT`) : `SetConsoleCtrlHandler` via `ctypes`/`pywin32`.
@@ -17233,3 +17233,10764 @@ Arrêt gracieux de services et conteneurs (Kubernetes envoie `SIGTERM` puis `SIG
 ### Références officielles
 
 **Références** : https://docs.python.org/3/library/signal.html · https://man7.org/linux/man-pages/man7/signal.7.html · https://docs.python.org/3/library/faulthandler.html · PEP 475 (relance des appels système interrompus)
+
+---
+
+# Processus, commandes et concurrence
+
+Cette catégorie répond à trois besoins distincts, qu'il faut savoir choisir :
+
+| Besoin | Outil | Unité d'exécution |
+|---|---|---|
+| Lancer un **programme externe** (`ping`, `git`, `systemctl`, `powershell`…) et exploiter sa sortie | [`subprocess`](#module-subprocess--lancer-des-programmes-externes) | **processus** séparé, programme quelconque |
+| Exécuter du code Python **en parallèle dans le même processus** (E/S bloquantes) | [`threading`](#module-threading--threads-et-synchronisation) | **thread** |
+| Échanger des données entre threads | [`queue`](#module-queue--files-synchronisées) | threads |
+| Exécuter du code Python **sur plusieurs cœurs** | [`multiprocessing`](#module-multiprocessing--parallélisme-par-processus) | **processus** Python |
+| Interface unifiée de pools de threads ou de processus | [`concurrent.futures`](#module-concurrentfutures--pools-de-threads-et-de-processus) | threads ou processus |
+
+Pour l'asynchrone coopératif (une seule boucle d'événements), voir [`asyncio`](#module-asyncio--programmation-asynchrone) ; pour les signaux, [`signal`](#module-signal--signaux-unix-et-windows) ; pour le multiplexage d'E/S, [`selectors`](#module-selectors--multiplexage-des).
+
+
+## Module `subprocess` : lancer des programmes externes
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/subprocess.html) ; les exemples des rubriques « Explication individuelle » et « Exemples pratiques » ont été **exécutés sous Linux avec Python 3.12**. Le comportement sous **Windows** et macOS est décrit d'après la documentation et n'a **pas été exécuté** : testez-le. Convention des exemples : une erreur illustrée est écrite sur `sys.stderr`, un résultat sur la sortie standard. Les points liés à une version récente sont marqués *(à vérifier)*.
+
+### Présentation
+
+`subprocess` crée de **nouveaux processus**, se connecte à leurs **tubes** d'entrée, de sortie et d'erreur (*stdin*, *stdout*, *stderr*), et récupère leur **code de retour**. Il remplace les anciennes interfaces `os.system`, `os.popen`, `os.spawn*`, `popen2` et `commands`.
+
+Il existe deux niveaux d'interface :
+
+- **`subprocess.run()`** : interface de haut niveau, **bloquante**, qui lance la commande, attend sa fin et renvoie un objet `CompletedProcess`. C'est le choix par défaut.
+- **`subprocess.Popen`** : interface de bas niveau, **non bloquante**, qui rend la main dès le lancement et permet de dialoguer avec le processus pendant qu'il s'exécute (flux en continu, tubes entre commandes, arrêt à distance).
+
+```mermaid
+flowchart LR
+    A[Script Python] -->|run / Popen| B[Processus enfant]
+    A -->|stdin PIPE| B
+    B -->|stdout PIPE| A
+    B -->|stderr PIPE| A
+    B -->|code de retour| A
+```
+
+### Objectif
+
+Savoir **lancer une commande de façon sûre** (liste d'arguments, pas de `shell=True` inutile), **capturer** sa sortie, **borner** sa durée, **interpréter** son code de retour, construire des **tubes** entre processus, **diffuser** une sortie ligne à ligne, **arrêter** un processus et ses descendants, et connaître les différences **Windows / Linux**.
+
+### Installation
+
+Aucune (bibliothèque standard). Modules associés : `shlex` (découpage et échappement POSIX), `shutil.which` (recherche d'un exécutable dans le `PATH`), `os`, `signal`, `sys`, `psutil` (tiers : arbre de processus).
+
+### Importation
+
+```python
+import subprocess
+import sys
+import shlex
+import shutil
+```
+
+### Architecture et fonctionnement
+
+#### Lancement d'un processus
+
+Sous **POSIX**, `Popen` crée l'enfant par `fork`/`exec` (ou `vfork`, ou `posix_spawn` lorsque les options le permettent) : le programme est cherché dans le `PATH` de l'environnement de l'enfant, puis remplace l'image du processus. Sous **Windows**, `Popen` appelle `CreateProcess` avec une **ligne de commande unique** construite à partir de la liste d'arguments (`subprocess.list2cmdline`).
+
+| Mode | Syntaxe | Ce qui est exécuté |
+|---|---|---|
+| **Sans shell** (recommandé) | `run(["ls", "-l", chemin])` | Le programme directement ; chaque élément de la liste est **un argument**, sans réinterprétation |
+| **Avec shell** | `run("ls -l | wc -l", shell=True)` | `/bin/sh -c "..."` (POSIX) ou `%COMSPEC% /c "..."` (Windows) : le shell interprète `|`, `>`, `*`, `$VAR`, `&&`… |
+
+Avec `shell=False` (défaut), une **chaîne** passée comme `args` n'est acceptée sous POSIX que si elle désigne **le programme seul**, sans argument.
+
+#### Tubes et redirections
+
+| Valeur de `stdin`/`stdout`/`stderr` | Effet |
+|---|---|
+| `None` | L'enfant **hérite** du flux du parent |
+| `subprocess.PIPE` | Crée un **tube** lisible/écrivable depuis Python |
+| `subprocess.DEVNULL` | Redirige vers le périphérique nul (`/dev/null`, `NUL`) |
+| `subprocess.STDOUT` (pour `stderr` uniquement) | Fusionne `stderr` dans `stdout` |
+| objet fichier ou descripteur entier | Redirige vers ce fichier |
+
+#### Code de retour
+
+`returncode` vaut `0` en cas de succès par convention. Sous **POSIX**, une valeur **négative `-N`** signifie que l'enfant a été **tué par le signal N** (`-15` : `SIGTERM`, `-9` : `SIGKILL`, `-11` : `SIGSEGV`). Sous **Windows**, le code est celui retourné par le processus (`TerminateProcess` impose le code choisi par l'appelant ; Python utilise `1`).
+
+#### Texte ou octets
+
+Par défaut les flux sont des **octets** (`bytes`). Avec `text=True` (ou `encoding=`, `errors=`, `universal_newlines=True`), Python décode/encode avec l'**encodage des paramètres régionaux** (`locale.getpreferredencoding(False)`) ou celui indiqué ; les fins de ligne sont normalisées en `\n`.
+
+#### Exceptions
+
+| Exception | Parent | Cas |
+|---|---|---|
+| `subprocess.SubprocessError` | `Exception` | Classe de base du module |
+| `subprocess.CalledProcessError` | `SubprocessError` | Code de retour non nul avec `check=True`, `check_call`, `check_output`. Attributs : `returncode`, `cmd`, `output` (alias `stdout`), `stderr` |
+| `subprocess.TimeoutExpired` | `SubprocessError` | Délai dépassé. Attributs : `cmd`, `timeout`, `output` (alias `stdout`), `stderr` |
+| `FileNotFoundError` | `OSError` | Programme introuvable (ou `cwd` inexistant) |
+| `PermissionError` | `OSError` | Fichier non exécutable, accès refusé |
+| `NotADirectoryError` | `OSError` | `cwd` n'est pas un répertoire |
+| `ValueError` | `Exception` | Arguments invalides (`input` avec `stdin`, `capture_output` avec `stdout`…) |
+| `OSError` | `Exception` | Autres erreurs de création (ressources, `E2BIG`…) |
+
+### API complète et inventaire
+
+#### Fonctions et classes principales
+
+| API | Signature abrégée | Rôle | Version |
+|---|---|---|---|
+| `subprocess.run` | `run(args, *, stdin, input, stdout, stderr, capture_output, shell, cwd, timeout, check, encoding, errors, text, env, universal_newlines, **popen_kwargs)` → `CompletedProcess` | Exécuter et attendre | 3.5 ; `capture_output`, `text` : 3.7 |
+| `subprocess.CompletedProcess` | attributs `args`, `returncode`, `stdout`, `stderr` ; méthode `check_returncode()` | Résultat de `run` | 3.5 |
+| `subprocess.Popen` | `Popen(args, bufsize=-1, executable=None, stdin=None, stdout=None, stderr=None, preexec_fn=None, close_fds=True, shell=False, cwd=None, env=None, universal_newlines=None, startupinfo=None, creationflags=0, restore_signals=True, start_new_session=False, pass_fds=(), *, group=None, extra_groups=None, user=None, umask=-1, encoding=None, errors=None, text=None, pipesize=-1, process_group=None)` | Processus asynchrone | `group`, `extra_groups`, `user`, `umask` : 3.9 ; `pipesize` : 3.10 ; `process_group` : 3.11 |
+| `subprocess.call` | `call(args, *, ...)` → code | Ancienne API : exécuter, retourner le code | historique |
+| `subprocess.check_call` | `check_call(args, *, ...)` → `0` ou `CalledProcessError` | Ancienne API avec vérification | historique |
+| `subprocess.check_output` | `check_output(args, *, ...)` → sortie | Ancienne API : retourne `stdout` | historique |
+| `subprocess.getstatusoutput` | `getstatusoutput(cmd, *, encoding=None, errors=None)` → `(code, sortie)` | Commande **via shell**, `stderr` fusionné, saut de ligne final supprimé | 3.3 ; `encoding`/`errors` : 3.11 |
+| `subprocess.getoutput` | `getoutput(cmd, *, encoding=None, errors=None)` → `str` | Idem, sans le code | 3.3 |
+| `subprocess.list2cmdline` | `list2cmdline(seq)` → `str` | Conversion liste → ligne de commande **Windows** | historique |
+
+#### Constantes
+
+| Constante | Valeur / rôle |
+|---|---|
+| `subprocess.PIPE` | Demande un tube |
+| `subprocess.STDOUT` | Fusionne `stderr` dans `stdout` |
+| `subprocess.DEVNULL` | Redirection vers le périphérique nul |
+
+#### Méthodes et attributs de `Popen`
+
+| API | Rôle |
+|---|---|
+| `Popen.poll()` | Teste la fin sans bloquer ; retourne `returncode` ou `None` |
+| `Popen.wait(timeout=None)` | Attend la fin ; `TimeoutExpired` si délai dépassé (le processus **continue**) |
+| `Popen.communicate(input=None, timeout=None)` | Envoie `input`, lit `stdout` et `stderr` **jusqu'à la fin**, attend le processus ; retourne `(stdout, stderr)` |
+| `Popen.send_signal(sig)` | Envoie un signal (POSIX) ; sous Windows, seuls `CTRL_C_EVENT` et `CTRL_BREAK_EVENT` sont admis en plus de `SIGTERM` |
+| `Popen.terminate()` | Demande l'arrêt : `SIGTERM` (POSIX), `TerminateProcess` (Windows) |
+| `Popen.kill()` | `SIGKILL` (POSIX), alias de `terminate()` (Windows) |
+| `Popen.args` | Arguments passés |
+| `Popen.stdin`, `.stdout`, `.stderr` | Objets fichier si `PIPE`, sinon `None` |
+| `Popen.pid` | Identifiant du processus |
+| `Popen.returncode` | `None` tant que non terminé ; renseigné par `poll`, `wait`, `communicate` |
+| `Popen.__enter__` / `__exit__` | Gestionnaire de contexte : à la sortie, ferme les tubes et **attend** le processus |
+
+#### Spécifique Windows
+
+| API | Rôle |
+|---|---|
+| `subprocess.STARTUPINFO` | Paramètres de démarrage : attributs `dwFlags`, `hStdInput`, `hStdOutput`, `hStdError`, `wShowWindow`, `lpAttributeList` |
+| `STARTF_USESTDHANDLES`, `STARTF_USESHOWWINDOW` | Drapeaux de `dwFlags` |
+| `SW_HIDE` | Valeur de `wShowWindow` (fenêtre masquée) |
+| `STD_INPUT_HANDLE`, `STD_OUTPUT_HANDLE`, `STD_ERROR_HANDLE` | Poignées standard |
+| `CREATE_NEW_CONSOLE`, `CREATE_NEW_PROCESS_GROUP`, `CREATE_NO_WINDOW`, `DETACHED_PROCESS` | Drapeaux `creationflags` (console, groupe de processus, absence de fenêtre, détachement) |
+| `CREATE_DEFAULT_ERROR_MODE`, `CREATE_BREAKAWAY_FROM_JOB` | Autres drapeaux de création |
+| `NORMAL_PRIORITY_CLASS`, `IDLE_PRIORITY_CLASS`, `BELOW_NORMAL_PRIORITY_CLASS`, `ABOVE_NORMAL_PRIORITY_CLASS`, `HIGH_PRIORITY_CLASS`, `REALTIME_PRIORITY_CLASS` | Classes de **priorité** |
+
+### Explication individuelle de chaque API
+
+#### `subprocess.run`
+
+```python
+subprocess.run(args, *, stdin=None, input=None, stdout=None, stderr=None,
+               capture_output=False, shell=False, cwd=None, timeout=None,
+               check=False, encoding=None, errors=None, text=None, env=None,
+               universal_newlines=None, **autres_arguments_de_Popen)
+```
+
+Lance la commande, **attend sa fin** et retourne un `CompletedProcess`. Paramètres propres à `run` :
+
+- `input` : données envoyées sur `stdin` (octets, ou `str` en mode texte). Équivaut à `stdin=PIPE` ; **combiner `input` et `stdin`** lève `ValueError`.
+- `capture_output=True` : équivaut à `stdout=PIPE, stderr=PIPE` ; **incompatible** avec `stdout` et `stderr` (`ValueError`).
+- `timeout` : durée maximale en secondes. À l'expiration, `run` **tue** l'enfant (`kill()`), attend sa fin et lève `TimeoutExpired`. Les **petits-enfants** éventuels ne sont **pas** tués (voir « Arrêter un arbre de processus »).
+- `check=True` : lève `CalledProcessError` si le code de retour est non nul.
+- `text=True` : flux en `str` (alias historique : `universal_newlines=True`).
+
+```python
+import subprocess
+import sys
+
+res = subprocess.run(
+    [sys.executable, "-c", "print('bonjour')"],
+    capture_output=True, text=True, check=True,
+)
+print(res.stdout.strip())   # bonjour
+print(res.returncode)       # 0
+```
+
+#### `subprocess.CompletedProcess`
+
+| Attribut / méthode | Contenu |
+|---|---|
+| `args` | Arguments passés à `run` |
+| `returncode` | Code de retour (négatif : signal, POSIX) |
+| `stdout`, `stderr` | Sortie capturée (`bytes` ou `str`), `None` si non capturée |
+| `check_returncode()` | Lève `CalledProcessError` si `returncode != 0` |
+
+#### `subprocess.Popen` : paramètres
+
+| Paramètre | Rôle et précautions |
+|---|---|
+| `args` | **Liste** (recommandé) ou chaîne. Liste : le premier élément est le programme |
+| `bufsize` | `-1` (défaut, tampon par défaut de `io.DEFAULT_BUFFER_SIZE`), `0` (non tamponné), `1` (tamponné par ligne, **mode texte uniquement**), `>1` (taille du tampon) |
+| `executable` | Programme à exécuter à la place de `args[0]` (POSIX : `args[0]` devient alors le nom affiché) |
+| `stdin`, `stdout`, `stderr` | Voir « Tubes et redirections » |
+| `preexec_fn` | Fonction appelée dans l'enfant **avant** `exec` (POSIX). **Déconseillée** : dangereuse avec les threads, interdite dans les sous-interpréteurs. Préférer `start_new_session`, `process_group`, `user`, `group`, `umask` |
+| `close_fds` | `True` (défaut) : ferme tous les descripteurs hérités sauf 0, 1, 2 et `pass_fds` |
+| `shell` | Exécuter via un shell (voir « Sécurité ») |
+| `cwd` | Répertoire courant de l'enfant. Si le chemin du programme est **relatif**, il est cherché **relativement à `cwd`** |
+| `env` | Environnement de l'enfant : **remplace** l'environnement complet. Pour en modifier une partie : `{**os.environ, "CLE": "valeur"}` |
+| `universal_newlines`, `text`, `encoding`, `errors` | Mode texte |
+| `startupinfo`, `creationflags` | **Windows** uniquement |
+| `restore_signals` | POSIX : rétablit `SIGPIPE` et `SIGXFSZ` à leur comportement par défaut dans l'enfant (Python les ignore dans le parent) |
+| `start_new_session` | POSIX : appelle `setsid()` : nouvelle **session** et nouveau groupe de processus, sans terminal de contrôle |
+| `pass_fds` | Descripteurs à conserver ouverts (force `close_fds=True`) |
+| `user`, `group`, `extra_groups` | POSIX : change l'utilisateur/le groupe de l'enfant (nom ou identifiant numérique), 3.9 ; nécessite des privilèges |
+| `umask` | POSIX : masque de création de fichiers de l'enfant, 3.9 |
+| `pipesize` | Linux : taille des tubes créés, 3.10 |
+| `process_group` | POSIX : `setpgid(0, valeur)` dans l'enfant ; `0` crée un **nouveau groupe**, 3.11 |
+
+#### `Popen.poll`, `wait`, `communicate`
+
+- `poll()` n'attend pas : il retourne `None` tant que le processus tourne.
+- `wait(timeout)` bloque. **Interblocage** si `stdout=PIPE` ou `stderr=PIPE` et que l'enfant écrit plus que la capacité du tube (environ 64 Kio sous Linux) : l'enfant attend que vous lisiez, vous attendez sa fin. **Utiliser `communicate()`** (ou lire les tubes en continu) plutôt que `wait()` avec des tubes.
+- `communicate(input, timeout)` envoie `input`, ferme `stdin`, lit `stdout` et `stderr` simultanément jusqu'à la fin de fichier, puis attend. À l'expiration du délai, `TimeoutExpired` est levée et **l'enfant continue** : on peut rappeler `communicate()`, mais on doit **tuer** l'enfant puis rappeler `communicate()` pour récupérer la sortie restante. Les données sont **entièrement mises en mémoire** : à éviter pour de gros volumes.
+
+```python
+import subprocess
+import sys
+
+p = subprocess.Popen(
+    [sys.executable, "-c", "import time; time.sleep(30)"],
+    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+)
+try:
+    out, err = p.communicate(timeout=0.5)
+except subprocess.TimeoutExpired:
+    print("délai dépassé, arrêt du processus", file=sys.stderr)
+    p.kill()
+    out, err = p.communicate()      # récupère le reste et évite un processus zombie
+print(p.returncode)                 # -9 sous Linux, 1 sous Windows
+```
+
+#### `terminate`, `kill`, `send_signal`
+
+`terminate()` envoie `SIGTERM` (le processus peut nettoyer) ; `kill()` envoie `SIGKILL` (non capturable). Sous **Windows**, les deux appellent `TerminateProcess` : arrêt **brutal**, sans nettoyage. Ces méthodes n'agissent que sur **le processus lancé**, pas sur ses descendants. Après `kill()`, appeler `wait()` ou `communicate()` pour **récolter** le processus (sinon zombie sous POSIX).
+
+#### Gestionnaire de contexte
+
+```python
+import subprocess
+import sys
+
+with subprocess.Popen([sys.executable, "-c", "print('x')"], stdout=subprocess.PIPE, text=True) as p:
+    print(p.stdout.read().strip())
+# à la sortie : tubes fermés, processus attendu (p.returncode est renseigné)
+print(p.returncode)
+```
+
+Un `Popen` non attendu et détruit émet un `ResourceWarning` (« subprocess ... is still running »).
+
+#### `check_output`, `check_call`, `call` (interfaces historiques)
+
+| Fonction | Équivalent moderne |
+|---|---|
+| `call(args)` | `run(args).returncode` |
+| `check_call(args)` | `run(args, check=True).returncode` (retourne `0`) |
+| `check_output(args)` | `run(args, check=True, stdout=PIPE).stdout` |
+
+`check_output` ne capture **pas** `stderr` par défaut (il s'affiche sur le terminal du parent) ; `stderr=subprocess.STDOUT` le fusionne. Pour du nouveau code, utiliser `run`.
+
+#### `getstatusoutput`, `getoutput`
+
+Exécutent **via le shell** (`shell=True` implicite), fusionnent `stderr` dans la sortie et suppriment le saut de ligne final. Pratiques en interactif, à **éviter** avec des données non fiables.
+
+```python
+import subprocess
+
+code, sortie = subprocess.getstatusoutput("echo bonjour")
+print(code, sortie)         # 0 bonjour
+```
+
+#### `subprocess.list2cmdline`
+
+Convertit une liste en **ligne de commande Windows** (règles de `CommandLineToArgvW` : guillemets autour des arguments contenant des espaces, rétro-obliques avant guillemets). C'est ce que fait `Popen` sous Windows ; utile pour **afficher** ou journaliser la commande exacte.
+
+#### Compléments indispensables : `shlex`, `shutil.which`
+
+| API | Usage |
+|---|---|
+| `shlex.split(ligne)` | Découpe une ligne **POSIX** en liste d'arguments (`posix=False` pour un style Windows approximatif) |
+| `shlex.quote(texte)` | Échappe un texte pour un shell **POSIX** (`sh`) ; **inutile et inadapté** à `cmd.exe` |
+| `shlex.join(liste)` | Inverse de `split` (3.8) |
+| `shutil.which("git")` | Chemin complet de l'exécutable ou `None` ; tient compte de `PATHEXT` sous Windows |
+
+```python
+import shlex
+import shutil
+
+print(shlex.split('ls -l "mon dossier"'))   # ['ls', '-l', 'mon dossier']
+print(shlex.quote("a; rm -rf /"))           # 'a; rm -rf /'
+print(shutil.which("python3") is not None)  # True si trouvé dans le PATH
+```
+
+#### Fenêtres, console et priorité sous Windows
+
+```python
+import subprocess
+import sys
+
+if sys.platform == "win32":
+    si = subprocess.STARTUPINFO()
+    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = subprocess.SW_HIDE              # masque la fenêtre
+    res = subprocess.run(
+        ["cmd", "/c", "echo bonjour"],
+        startupinfo=si,
+        creationflags=subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW,
+        capture_output=True, text=True,
+    )
+    print(res.stdout.strip())
+else:
+    print("Exemple propre à Windows : rien à exécuter ici.")
+```
+
+`CREATE_NO_WINDOW` évite d'ouvrir une fenêtre console pour un programme console lancé depuis une application graphique ; `CREATE_NEW_PROCESS_GROUP` est nécessaire pour envoyer `CTRL_BREAK_EVENT` à l'enfant ; `DETACHED_PROCESS` détache l'enfant de la console du parent.
+
+### Exemples pratiques
+
+#### 1. Exécuter une commande avec gestion complète des erreurs
+
+```python
+import subprocess
+import sys
+
+
+def executer(commande, delai=10):
+    """Retourne la sortie standard, ou None après avoir signalé l'erreur sur stderr."""
+    try:
+        res = subprocess.run(commande, capture_output=True, text=True, timeout=delai, check=True)
+    except FileNotFoundError:
+        print(f"programme introuvable : {commande[0]}", file=sys.stderr)
+        return None
+    except subprocess.CalledProcessError as e:
+        print(f"échec (code {e.returncode}) : {e.stderr.strip()}", file=sys.stderr)
+        return None
+    except subprocess.TimeoutExpired:
+        print(f"délai de {delai} s dépassé : {commande}", file=sys.stderr)
+        return None
+    return res.stdout
+
+
+print(executer([sys.executable, "--version"]).strip())
+executer(["programme_inexistant"])
+executer([sys.executable, "-c", "import sys; print('boum', file=sys.stderr); sys.exit(3)"])
+executer([sys.executable, "-c", "import time; time.sleep(5)"], delai=0.5)
+```
+
+Résultat : la version s'affiche sur la sortie standard ; les trois erreurs (programme absent, code 3, délai) s'affichent sur `stderr`.
+
+#### 2. Envoyer des données sur l'entrée standard
+
+```python
+import subprocess
+import sys
+
+res = subprocess.run(
+    [sys.executable, "-c", "import sys; print(sys.stdin.read().upper(), end='')"],
+    input="premier\ndeuxième\n", capture_output=True, text=True, check=True,
+)
+print(res.stdout)
+```
+
+#### 3. Tube entre deux processus (équivalent de `cmd1 | cmd2`, sans shell)
+
+```python
+import subprocess
+import sys
+
+producteur = subprocess.Popen(
+    [sys.executable, "-c", "for i in range(5): print(i)"],
+    stdout=subprocess.PIPE, text=True,
+)
+consommateur = subprocess.Popen(
+    [sys.executable, "-c", "import sys; print(sum(int(l) for l in sys.stdin))"],
+    stdin=producteur.stdout, stdout=subprocess.PIPE, text=True,
+)
+producteur.stdout.close()        # permet à producteur de recevoir SIGPIPE si consommateur se termine
+sortie, _ = consommateur.communicate()
+producteur.wait()
+print(sortie.strip())            # 10
+```
+
+La fermeture de `producteur.stdout` dans le parent est **essentielle** : sans elle, le parent garde une copie du tube ouvert et le producteur ne détecte jamais la fermeture côté lecteur.
+
+#### 4. Lire la sortie ligne par ligne, en continu
+
+```python
+import subprocess
+import sys
+
+programme = (
+    "import sys, time\n"
+    "for i in range(3):\n"
+    "    print('étape', i, flush=True)\n"
+    "    time.sleep(0.2)\n"
+    "print('erreur simulée', file=sys.stderr, flush=True)\n"
+)
+with subprocess.Popen(
+    [sys.executable, "-u", "-c", programme],
+    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,      # stderr fusionné : un seul flux à lire
+    text=True, encoding="utf-8", bufsize=1,
+) as p:
+    for ligne in p.stdout:
+        print("reçu :", ligne.rstrip())
+print("code de retour :", p.returncode)
+```
+
+L'enfant doit **vider ses tampons** (`flush=True`, option `-u` de Python) ; sinon la sortie n'arrive qu'à la fin, par blocs. Pour lire **séparément** `stdout` et `stderr` en continu, utiliser deux threads ou [`asyncio.create_subprocess_exec`](#module-asyncio--programmation-asynchrone) : lire les deux tubes à la suite dans une boucle simple peut provoquer un interblocage.
+
+#### 5. Environnement et répertoire de travail
+
+```python
+import os
+import subprocess
+import sys
+import tempfile
+
+env = {**os.environ, "MA_VARIABLE": "42"}          # copie de l'environnement + une variable
+with tempfile.TemporaryDirectory() as dossier:
+    res = subprocess.run(
+        [sys.executable, "-c", "import os; print(os.environ['MA_VARIABLE'], os.path.basename(os.getcwd()))"],
+        env=env, cwd=dossier, capture_output=True, text=True, check=True,
+    )
+    print(res.stdout.strip())
+    print(os.path.basename(dossier) in res.stdout)  # True
+```
+
+#### 6. Plusieurs commandes en parallèle
+
+```python
+import subprocess
+import sys
+import time
+
+debut = time.perf_counter()
+procs = [
+    subprocess.Popen(
+        [sys.executable, "-c", f"import time; time.sleep(0.5); print({i})"],
+        stdout=subprocess.PIPE, text=True,
+    )
+    for i in range(4)
+]
+for p in procs:
+    sortie, _ = p.communicate()
+    print("résultat", sortie.strip())
+print(f"durée totale : {time.perf_counter() - debut:.1f} s")   # proche de 0,5 s, pas de 2 s
+```
+
+Pour un grand nombre de commandes, borner la concurrence avec un pool de threads (`concurrent.futures.ThreadPoolExecutor`, volet suivant) plutôt que lancer tous les processus à la fois.
+
+#### 7. Arrêter un processus **et ses descendants** (portable)
+
+```python
+import os
+import signal
+import subprocess
+import sys
+import time
+
+
+def lancer_groupe(commande, **kw):
+    """Lance la commande dans un nouveau groupe de processus (POSIX) / groupe Windows."""
+    if os.name == "nt":
+        kw["creationflags"] = kw.get("creationflags", 0) | subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        kw["start_new_session"] = True
+    return subprocess.Popen(commande, **kw)
+
+
+def tuer_arbre(p, delai=3.0):
+    """Termine p et tous ses descendants ; retourne le code de retour de p."""
+    if p.poll() is None:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+        else:
+            try:
+                os.killpg(p.pid, signal.SIGTERM)           # p.pid == identifiant du groupe
+                p.wait(delai)
+            except ProcessLookupError:
+                pass
+            except subprocess.TimeoutExpired:
+                os.killpg(p.pid, signal.SIGKILL)
+    return p.wait()
+
+
+parent = (
+    "import subprocess, sys, time\n"
+    "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+    "time.sleep(60)\n"
+)
+p = lancer_groupe([sys.executable, "-c", parent])
+time.sleep(0.5)
+print("arrêt, code :", tuer_arbre(p))        # -15 sous Linux
+```
+
+Sans groupe de processus, `p.kill()` tuerait uniquement `parent` et laisserait **orphelin** le petit-enfant qui dort 60 secondes.
+
+#### 8. Exécuteur « sûr » : liste blanche, délai, sortie plafonnée
+
+```python
+import os
+import shutil
+import subprocess
+import sys
+import threading
+
+
+def executer_sur(commande, *, autorises, delai=10.0, max_octets=65536):
+    """Exécute une commande autorisée ; retourne (code, texte, tronque).
+
+    - liste d'arguments uniquement (jamais de shell) ;
+    - programme choisi dans une liste blanche, résolu en chemin complet ;
+    - durée bornée par une minuterie, taille de sortie plafonnée.
+    """
+    if not isinstance(commande, (list, tuple)) or not commande:
+        raise ValueError("commande : liste non vide attendue")
+    programme = shutil.which(commande[0])
+    if programme is None or os.path.basename(programme) not in autorises:
+        raise PermissionError(f"programme non autorisé : {commande[0]}")
+    p = subprocess.Popen(
+        [programme, *commande[1:]],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+    )
+    minuterie = threading.Timer(delai, p.kill)
+    minuterie.start()
+    try:
+        donnees = p.stdout.read(max_octets + 1)
+        tronque = len(donnees) > max_octets
+        if tronque:
+            p.kill()
+    finally:
+        minuterie.cancel()
+        p.stdout.close()
+        code = p.wait()
+    return code, donnees[:max_octets].decode("utf-8", errors="replace"), tronque
+
+
+autorises = {os.path.basename(sys.executable)}
+code, texte, tronque = executer_sur([sys.executable, "-c", "print('a' * 5000)"], autorises=autorises, max_octets=1000)
+print(code, len(texte), tronque)                   # -9 (processus tué), 1000, True
+try:
+    executer_sur(["rm", "-rf", "/tmp/x"], autorises=autorises)
+except PermissionError as e:
+    print(e, file=sys.stderr)
+```
+
+Ce schéma sert de base à l'exécution de commandes dans le projet final *Python System & Network Toolkit*.
+
+### Cas d'utilisation réels
+
+- **Administration** : appeler `systemctl`, `journalctl`, `ip`, `ss`, `apt`, `dnf` (Linux) ; `sc`, `netsh`, `ipconfig`, `powershell`, `wmic`/`Get-CimInstance` (Windows) et analyser le résultat.
+- **Diagnostic réseau** : `ping`, `traceroute`/`tracert`, `nslookup`, `dig`, avec délais et analyse de la sortie.
+- **Automatisation** : pilotage de `git`, `docker`, `ffmpeg`, `pandoc`, compilateurs, outils de sauvegarde (`rsync`, `robocopy`).
+- **Intégration continue** : lancer des suites de tests, des *linters*, des constructions, avec journalisation.
+- **Lanceurs et superviseurs** : démarrer, surveiller et redémarrer des services enfants.
+- **Tests** : exécuter une application en ligne de commande comme le ferait un utilisateur (*tests de bout en bout*).
+
+### Spécificités Windows
+
+- `args` en liste → ligne de commande unique par `list2cmdline` ; le programme **analyse lui-même** cette ligne (convention `CommandLineToArgvW` pour la plupart des programmes), ce qui explique des différences entre programmes.
+- Les **commandes internes de `cmd.exe`** (`dir`, `copy`, `echo`, `type`, `del`…) **ne sont pas des exécutables** : il faut `["cmd", "/c", "dir"]` ou `shell=True`. Les applets **PowerShell** s'exécutent par `["powershell", "-NoProfile", "-NonInteractive", "-Command", "..."]` ou `pwsh` (PowerShell 7).
+- **Fichiers `.bat` et `.cmd`** : lancés par l'intermédiaire de `cmd.exe`, qui **réinterprète** les arguments (`&`, `|`, `%`, `^`…). L'échappement de Python **ne protège pas** : ne jamais leur passer de données non fiables.
+- **Encodage** : la console Windows écrit souvent en **page de code OEM** (cp850, cp437) alors que Python décode en **ANSI** (cp1252). Pour les sorties de programmes console, utiliser `encoding="oem"` (codec propre à Windows) ou, pour les programmes qui le supportent, forcer l'UTF-8. Un décodage erroné donne des caractères accentués corrompus ; `errors="replace"` évite l'exception.
+- **Recherche du programme** : `CreateProcess` cherche notamment dans le répertoire de l'application et dans le répertoire courant ; pour éviter un **détournement de chemin**, résoudre le programme avec `shutil.which` ou un chemin absolu.
+- **Arrêt** : `terminate()` et `kill()` sont équivalents et **brutaux** ; pour un arrêt poli, `CREATE_NEW_PROCESS_GROUP` puis `send_signal(signal.CTRL_BREAK_EVENT)` (le programme doit le gérer). `taskkill /T` tue l'arbre.
+- `env` vide : certains programmes échouent sans `SYSTEMROOT` ; partir de `os.environ`.
+- **Fenêtres** : `CREATE_NO_WINDOW` / `STARTUPINFO` + `SW_HIDE` pour les applications graphiques qui lancent des outils console.
+
+### Spécificités Linux
+
+- Résolution par le `PATH` de l'enfant ; les **tubes** ont une capacité d'environ 64 Kio (réglable par `pipesize`, `F_SETPIPE_SZ`).
+- **Sessions et groupes** : `start_new_session=True` (`setsid`) ou `process_group=0` (3.11) isolent l'enfant ; `os.killpg` cible tout le groupe.
+- **Zombies** : un enfant terminé et non attendu reste *zombie* jusqu'à `wait`/`poll`/`communicate`.
+- **`user`, `group`, `extra_groups`, `umask`** : abaisser les privilèges d'un enfant (nécessite `root` pour changer d'utilisateur).
+- **`pass_fds`** : transmettre des descripteurs (sockets, tubes) à l'enfant, par exemple pour l'activation par socket.
+- `preexec_fn` : à éviter ; préférer les paramètres dédiés.
+- **Scripts avec *shebang*** : exécutables directement avec `shell=False` s'ils portent le bit d'exécution.
+- Commandes utiles : `systemctl`, `journalctl`, `ip`, `ss`, `lsblk`, `findmnt`, `dmesg` (voir la catégorie [Administration Linux avec Python](#administration-linux-avec-python)).
+
+### Sécurité
+
+1. **Injection de commandes** : avec `shell=True` et une donnée non fiable dans la chaîne, un attaquant exécute ce qu'il veut (`"ping " + hote` avec `hote = "x; rm -rf ~"`). **Règle** : `shell=False` et **liste** d'arguments. Si le shell est indispensable, `shlex.quote` (POSIX uniquement) sur **chaque** donnée variable.
+2. **Injection d'options** : une donnée commençant par `-` est prise pour une option (`git log -- --force`). Utiliser le séparateur `--` quand le programme le supporte, et **valider** (liste blanche, expression régulière stricte).
+3. **Chemins** : résoudre le programme (`shutil.which`) ou fournir un chemin absolu ; ne jamais lancer un programme du répertoire courant ou d'un répertoire inscriptible par d'autres. `PATH` de l'enfant : le fixer explicitement dans `env` pour un service.
+4. **Environnement** : ne pas transmettre tout `os.environ` à un programme peu fiable (jetons, mots de passe) ; construire un `env` minimal.
+5. **Secrets** : jamais dans la ligne de commande (visible par tous via `ps` / le Gestionnaire des tâches) ; préférer l'entrée standard, un fichier à droits restreints ou une variable d'environnement de l'enfant seul.
+6. **Délais et volumes** : toujours un `timeout` ; plafonner la taille lue (voir l'exécuteur sûr) pour éviter l'épuisement mémoire.
+7. **Journalisation** : consigner la commande (liste), le code de retour et la durée, **sans** les secrets.
+8. **Privilèges** : abaisser (`user=`, `group=`) pour les tâches non administratives ; ne pas exécuter en administrateur ce qui n'en a pas besoin.
+9. **Événement d'audit** : `subprocess.Popen` déclenche l'événement `subprocess.Popen` (`sys.addaudithook`), utile pour la supervision.
+10. **Sorties non fiables** : traiter la sortie d'un programme comme une **donnée externe** (analyse défensive, pas de `eval`).
+
+### Performance
+
+- Créer un processus coûte de quelques millisecondes à plusieurs dizaines de millisecondes (Windows : plus élevé). Éviter de relancer une commande dans une boucle serrée ; regrouper (un seul appel avec plusieurs arguments) ou utiliser une bibliothèque Python.
+- Sous Linux, Python utilise `vfork` (3.10 et suivants) et, selon les options, `posix_spawn`, ce qui réduit le coût de création pour un parent volumineux ; l'élargissement de l'usage de `posix_spawn` en 3.13 est à confirmer *(à vérifier)*.
+- `close_fds=True` (défaut) a un coût proportionnel au nombre de descripteurs possibles ; Python l'optimise (`/proc/self/fd`, `close_range`).
+- `communicate()` charge toute la sortie en mémoire ; pour les gros flux, lire par blocs depuis `p.stdout`.
+- Plusieurs processus en parallèle : `Popen` multiples, `ThreadPoolExecutor` ou `asyncio` ; la limite est le nombre de cœurs et de descripteurs.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Appels de commandes asynchrones | `asyncio.create_subprocess_exec` / `create_subprocess_shell` |
+| Informations sur les processus, arbre, CPU/mémoire | `psutil` (`psutil.Process`, `children(recursive=True)`, `wait_procs`) |
+| Fichiers, copie, archives | `pathlib`, `shutil`, `zipfile` plutôt que `cp`, `copy`, `zip` |
+| Session interactive (invites, mots de passe) | `pexpect` (POSIX), `wexpect` (Windows) |
+| Exécution à distance | `paramiko`, `asyncssh`, `fabric` (SSH) ; `pywinrm` (WinRM) |
+| Scripts d'enchaînement lisibles | `plumbum`, `sh` (POSIX) |
+| Éviter un processus Python supplémentaire | `runpy`, `importlib`, `multiprocessing` |
+| Appels système natifs | `ctypes`, `cffi`, `pywin32` |
+
+### Comparaisons
+
+| Besoin | `os.system` | `subprocess.run` | `Popen` | `asyncio` |
+|---|---|---|---|---|
+| Capturer la sortie | Non | Oui | Oui | Oui |
+| Délai | Non | **Oui** | Via `wait`/`communicate` | `wait_for` |
+| Flux en continu | Non | Non | **Oui** | **Oui** |
+| Plusieurs processus simultanés | Non | Non (bloquant) | Oui | **Oui** |
+| Sans shell | Non (shell) | **Oui** | **Oui** | Oui (`exec`) |
+| Recommandé aujourd'hui | Non | **Oui (défaut)** | Cas avancés | Programmes asynchrones |
+
+| `shell=False` (liste) | `shell=True` (chaîne) |
+|---|---|
+| Pas d'injection par concaténation | **Risque d'injection** |
+| Pas de `|`, `>`, `*`, `$VAR` | Redirections, tubes, jokers, variables du shell |
+| Portable (hors commandes internes de `cmd.exe`) | Dépend de `/bin/sh` ou `cmd.exe` |
+| Un processus de moins | Un processus de shell supplémentaire |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/subprocess.html · https://docs.python.org/3/library/shlex.html · https://docs.python.org/3/library/shutil.html#shutil.which · https://docs.python.org/3/library/asyncio-subprocess.html · https://docs.python.org/3/library/sys.html#sys.addaudithook · documentation Microsoft : *Parsing C++ command-line arguments* (`CommandLineToArgvW`) et *Process Creation Flags*
+
+## Module `threading` : threads et synchronisation
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/threading.html) ; les exemples des rubriques « Explication individuelle » et « Exemples pratiques » ont été **exécutés sous Linux avec Python 3.12**. Le comportement sous **Windows** et macOS est décrit d'après la documentation et n'a **pas été exécuté** : testez-le. Le comportement des versions Python **sans GIL** (3.13 expérimental, 3.14) est marqué *(à vérifier)*.
+
+### Présentation
+
+Un **thread** (fil d'exécution) est une suite d'instructions exécutée **dans le même processus** que les autres threads : ils **partagent la mémoire** (objets, variables globales, descripteurs de fichiers). Le module `threading` crée et synchronise des threads du système d'exploitation.
+
+En Python « classique » (avec **GIL**, *Global Interpreter Lock*), **un seul thread exécute du bytecode Python à la fois** : les threads **n'accélèrent pas** les calculs purs en Python, mais ils sont efficaces pour les **opérations d'entrée/sortie bloquantes** (réseau, disque, `subprocess`, `time.sleep`), car le GIL est **libéré** pendant l'attente. Pour paralléliser du calcul, utiliser [`multiprocessing`](#module-multiprocessing--parallélisme-par-processus) ou des extensions qui libèrent le GIL (NumPy, etc.). Les versions **free-threaded** (sans GIL, PEP 703, expérimentales en 3.13, prises en charge officiellement à partir de 3.14) changent ce constat *(à vérifier selon la version et la compilation)*.
+
+```mermaid
+flowchart LR
+    P[Processus Python] --> T0[Thread principal]
+    P --> T1[Thread 1]
+    P --> T2[Thread 2]
+    T1 <-->|mémoire partagée| T2
+    T0 -. GIL .- T1
+    T1 -. GIL .- T2
+```
+
+### Objectif
+
+Lancer des tâches d'E/S **simultanées** ; protéger les **données partagées** (verrous) ; coordonner les threads (événements, conditions, barrières, sémaphores) ; arrêter proprement des threads ; éviter **courses critiques** (*race conditions*) et **interblocages** (*deadlocks*).
+
+### Installation
+
+Aucune (stdlib). Complémentaires : [`queue`](#module-queue--files-synchronisées), [`concurrent.futures`](#module-concurrentfutures--pools-de-threads-et-de-processus), `contextvars`.
+
+### Importation
+
+```python
+import threading
+from threading import Thread, Lock, RLock, Event, Condition, Semaphore, Barrier, Timer, local
+```
+
+### Architecture et fonctionnement
+
+#### Cycle de vie d'un thread
+
+| État | Transition |
+|---|---|
+| Créé | `t = Thread(target=f, args=(...))` : rien ne s'exécute |
+| Actif | `t.start()` (**une seule fois**) : `run()` s'exécute dans le nouveau thread |
+| Terminé | `run()` retourne ou lève une exception |
+| Attendu | `t.join()` : l'appelant se bloque jusqu'à la fin |
+
+#### Threads normaux et threads démons
+
+Le programme se termine quand tous les threads **non démons** sont finis. Un thread **démon** (`daemon=True`) est **arrêté brutalement** à la fin du programme : aucun nettoyage (`finally`, fermeture de fichiers) n'est garanti. À réserver aux tâches de fond sans conséquence. `daemon` doit être fixé **avant** `start()` ; le thread principal n'est pas un démon.
+
+#### Verrous et risques
+
+| Problème | Cause | Remède |
+|---|---|---|
+| **Course critique** | Deux threads lisent-modifient-écrivent une donnée sans exclusion mutuelle (`x += 1` n'est **pas atomique**) | `Lock` autour de la section critique, ou `queue.Queue` |
+| **Interblocage** | A détient le verrou 1 et attend le 2 ; B détient le 2 et attend le 1 | **Ordre global** d'acquisition des verrous, `timeout`, un seul verrou |
+| **Famine** | Un thread n'obtient jamais le verrou | Verrous à portée courte, files |
+| **Inversion de priorité / attente active** | Sondage en boucle | `Event`/`Condition` plutôt que `while not fini: sleep()` |
+
+#### Exceptions
+
+- Une exception **non interceptée** dans un thread **n'arrête pas** le programme : elle est transmise à `threading.excepthook` (affichage par défaut sur `stderr`) et le thread se termine.
+- `RuntimeError` : `start()` appelé deux fois ; `join()` sur le thread courant ou non démarré ; `release()` d'un verrou non détenu.
+- `threading.BrokenBarrierError` : barrière brisée ou réinitialisée.
+- Les signaux ne sont reçus que par le **thread principal** (voir [`signal`](#module-signal--signaux-unix-et-windows)).
+
+### API complète et inventaire
+
+#### Fonctions du module
+
+| API | Rôle | Version |
+|---|---|---|
+| `threading.active_count()` | Nombre de threads vivants | |
+| `threading.current_thread()` | Objet `Thread` courant | |
+| `threading.main_thread()` | Thread principal | 3.4 |
+| `threading.enumerate()` | Liste des threads vivants | |
+| `threading.get_ident()` | Identifiant (entier) du thread courant | |
+| `threading.get_native_id()` | Identifiant natif (TID du noyau) | 3.8 |
+| `threading.stack_size([taille])` | Taille de pile des **nouveaux** threads (octets, ≥ 32 Kio) | |
+| `threading.excepthook(args)` | Gestionnaire des exceptions de threads (`ExceptHookArgs` : `exc_type`, `exc_value`, `exc_traceback`, `thread`) | 3.8 |
+| `threading.settrace(f)` / `setprofile(f)` | Fonction de trace/profilage des nouveaux threads | |
+| `threading.gettrace()` / `getprofile()` | Lecture de ces fonctions | 3.10 |
+| `threading.settrace_all_threads(f)` / `setprofile_all_threads(f)` | Idem pour **tous** les threads | 3.12 |
+| `threading.TIMEOUT_MAX` | Délai maximal accepté (secondes) | |
+
+#### Classe `Thread`
+
+`Thread(group=None, target=None, name=None, args=(), kwargs=None, *, daemon=None)`
+
+| Membre | Rôle |
+|---|---|
+| `start()` | Démarre le thread (appelle `run()` dans le nouveau thread) |
+| `run()` | Corps du thread ; **à surcharger** dans une sous-classe |
+| `join(timeout=None)` | Attend la fin ; ne dit pas si le délai est écoulé : tester `is_alive()` |
+| `is_alive()` | `True` entre `start()` et la fin de `run()` |
+| `name` | Nom (diagnostic, journaux) |
+| `ident` / `native_id` | Identifiants (`None` avant `start()`) |
+| `daemon` | Statut démon |
+
+#### Primitives de synchronisation
+
+| Classe | Rôle | Méthodes principales |
+|---|---|---|
+| `Lock` | Verrou **non réentrant** (exclusion mutuelle) | `acquire(blocking=True, timeout=-1)`, `release()`, `locked()`, `with` |
+| `RLock` | Verrou **réentrant** (le même thread peut le reprendre ; autant de `release`) | idem |
+| `Condition(lock=None)` | Attente d'une **condition** sur des données partagées | `wait(timeout)`, `wait_for(predicat, timeout)`, `notify(n=1)`, `notify_all()` |
+| `Semaphore(valeur=1)` | **Compteur** de permis (limite la concurrence) | `acquire`, `release(n=1)` (n : 3.9) |
+| `BoundedSemaphore(valeur)` | Idem, `release` en excès lève `ValueError` | |
+| `Event` | **Drapeau** booléen partagé | `set()`, `clear()`, `is_set()`, `wait(timeout)` |
+| `Timer(intervalle, fonction, args, kwargs)` | Thread exécutant `fonction` après un délai | `start()`, `cancel()` |
+| `Barrier(parties, action=None, timeout=None)` | Point de **rendez-vous** de N threads | `wait(timeout)`, `reset()`, `abort()`, `parties`, `n_waiting`, `broken` |
+| `local()` | **Données locales au thread** | attributs propres à chaque thread |
+
+### Explication individuelle de chaque API
+
+#### `Thread`, `start`, `join`
+
+```python
+import threading
+import time
+
+
+def tache(nom, duree):
+    print(f"{nom} démarre dans {threading.current_thread().name}")
+    time.sleep(duree)
+    print(f"{nom} terminé")
+
+
+t = threading.Thread(target=tache, args=("A", 0.2), name="travailleur-A")
+t.start()
+t.join()
+print("vivant :", t.is_alive())     # False
+```
+
+`target` et `args`/`kwargs` suffisent la plupart du temps ; sous-classer `Thread` (surcharger `run`) sert à encapsuler un état. **Ne pas** appeler `t.run()` directement : cela s'exécute dans le thread **courant**.
+
+#### Récupérer un résultat ou une exception d'un thread
+
+`Thread` ne retourne rien. Solutions : une `queue.Queue`, une structure partagée protégée, ou **`concurrent.futures`** (`Future.result()` relève l'exception). Pour journaliser les exceptions :
+
+```python
+import sys
+import threading
+
+
+def crochet(args):
+    print(f"exception dans {args.thread.name} : {args.exc_type.__name__}: {args.exc_value}", file=sys.stderr)
+
+
+threading.excepthook = crochet
+
+
+def casse():
+    raise ValueError("valeur invalide")
+
+
+t = threading.Thread(target=casse, name="fautif")
+t.start()
+t.join()
+print("le programme continue")
+```
+
+#### `Lock`
+
+```python
+import threading
+
+verrou = threading.Lock()
+compteur = 0
+
+
+def incrementer(n):
+    global compteur
+    for _ in range(n):
+        with verrou:                 # acquire() puis release() même en cas d'exception
+            compteur += 1
+
+
+threads = [threading.Thread(target=incrementer, args=(10000,)) for _ in range(4)]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+print(compteur)                      # 40000
+```
+
+Toujours utiliser **`with verrou:`**. `acquire(timeout=2)` retourne `False` si le délai est dépassé (utile pour détecter un interblocage). `acquire(blocking=False)` ne bloque pas. Libérer un verrou **détenu par un autre thread** est permis pour `Lock` (non pour `RLock`), mais presque toujours une erreur de conception.
+
+#### `RLock`
+
+```python
+import threading
+
+rv = threading.RLock()
+
+
+def externe():
+    with rv:
+        interne()
+
+
+def interne():
+    with rv:                         # même thread : accepté (avec Lock : interblocage)
+        print("section critique imbriquée")
+
+
+externe()
+```
+
+#### `Condition`
+
+Une `Condition` associe un verrou et une **file d'attente de threads**. Le schéma est toujours : **verrou, test du prédicat dans une boucle, `wait`**.
+
+```python
+import threading
+
+cond = threading.Condition()
+elements = []
+
+
+def consommateur():
+    with cond:
+        cond.wait_for(lambda: len(elements) > 0, timeout=5)   # boucle de prédicat intégrée
+        print("consommé :", elements.pop(0))
+
+
+def producteur():
+    with cond:
+        elements.append("donnée")
+        cond.notify()
+
+
+t = threading.Thread(target=consommateur)
+t.start()
+producteur()
+t.join()
+```
+
+`wait()` peut se réveiller **sans** notification (réveil parasite) : ne jamais l'appeler hors d'une boucle `while not predicat: cond.wait()` ou de `wait_for`.
+
+#### `Event`
+
+```python
+import threading
+import time
+
+arret = threading.Event()
+
+
+def travailleur():
+    n = 0
+    while not arret.is_set():
+        n += 1
+        arret.wait(0.05)             # pause interruptible (contrairement à time.sleep)
+    print("arrêt demandé après", n, "cycles")
+
+
+t = threading.Thread(target=travailleur)
+t.start()
+time.sleep(0.3)
+arret.set()
+t.join()
+```
+
+C'est la méthode **recommandée pour arrêter proprement** un thread : un drapeau consulté régulièrement. Python ne fournit **aucun** moyen sûr de tuer un thread de l'extérieur.
+
+#### `Semaphore` et `BoundedSemaphore`
+
+```python
+import threading
+import time
+
+limite = threading.Semaphore(2)      # au plus 2 threads simultanés dans la section
+
+
+def acces(i):
+    with limite:
+        print(f"{i} entre")
+        time.sleep(0.1)
+
+
+ts = [threading.Thread(target=acces, args=(i,)) for i in range(5)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+```
+
+#### `Timer`
+
+```python
+import threading
+
+t = threading.Timer(0.2, lambda: print("exécuté après 0,2 s"))
+t.start()
+t.join()
+# t.cancel() avant l'échéance annule l'exécution
+```
+
+#### `Barrier`
+
+```python
+import threading
+
+b = threading.Barrier(3)
+
+
+def etape(i):
+    print(f"{i} prêt")
+    b.wait()                          # personne ne passe avant que les 3 soient arrivés
+    print(f"{i} poursuit")
+
+
+ts = [threading.Thread(target=etape, args=(i,)) for i in range(3)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+```
+
+#### `threading.local`
+
+```python
+import threading
+
+donnees = threading.local()
+
+
+def f(valeur):
+    donnees.x = valeur                # propre à chaque thread
+    print(threading.current_thread().name, donnees.x)
+
+
+ts = [threading.Thread(target=f, args=(i,), name=f"T{i}") for i in range(3)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+```
+
+Pour les contextes asynchrones, préférer `contextvars`.
+
+### Exemples pratiques
+
+#### 1. Démonstration d'une course critique et de sa correction
+
+```python
+import threading
+import time
+
+compteur = 0
+
+
+def sans_verrou(n):
+    global compteur
+    for _ in range(n):
+        lu = compteur
+        time.sleep(0)                 # cède la main : rend la course visible
+        compteur = lu + 1
+
+
+def avec_verrou(n, verrou):
+    global compteur
+    for _ in range(n):
+        with verrou:
+            lu = compteur
+            time.sleep(0)
+            compteur = lu + 1
+
+
+def essai(cible, *args):
+    global compteur
+    compteur = 0
+    ts = [threading.Thread(target=cible, args=args) for _ in range(4)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    return compteur
+
+
+print("sans verrou :", essai(sans_verrou, 1000), "(attendu 4000)")
+print("avec verrou :", essai(avec_verrou, 1000, threading.Lock()))
+```
+
+Résultat : sans verrou, une valeur **inférieure** à 4000 (mises à jour perdues) ; avec verrou, exactement 4000.
+
+#### 2. Entrées/sorties simulées : séquentiel contre threads
+
+```python
+import threading
+import time
+
+
+def telecharger(i):
+    time.sleep(0.5)                   # simule une attente réseau (le GIL est libéré)
+
+
+debut = time.perf_counter()
+for i in range(6):
+    telecharger(i)
+print(f"séquentiel : {time.perf_counter() - debut:.1f} s")        # environ 3,0 s
+
+debut = time.perf_counter()
+ts = [threading.Thread(target=telecharger, args=(i,)) for i in range(6)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+print(f"avec threads : {time.perf_counter() - debut:.1f} s")      # environ 0,5 s
+```
+
+#### 3. Éviter l'interblocage : ordre global et délai
+
+```python
+import sys
+import threading
+
+a, b = threading.Lock(), threading.Lock()
+
+
+def deux_verrous(l1, l2, nom):
+    # ordre global : on trie les verrous par identité, quel que soit l'ordre demandé par l'appelant
+    premier, second = sorted((l1, l2), key=id)
+    with premier:
+        with second:
+            print(nom, "a obtenu les deux verrous")
+
+
+def avec_delai(l1, l2, nom):
+    if l1.acquire(timeout=0.5):
+        try:
+            if l2.acquire(timeout=0.5):
+                try:
+                    print(nom, "OK")
+                finally:
+                    l2.release()
+            else:
+                print(f"{nom} : second verrou indisponible, abandon", file=sys.stderr)
+        finally:
+            l1.release()
+
+
+t1 = threading.Thread(target=deux_verrous, args=(a, b, "T1"))
+t2 = threading.Thread(target=deux_verrous, args=(b, a, "T2"))
+t1.start(); t2.start(); t1.join(); t2.join()
+
+with a:                               # a est détenu : la tentative avec délai échoue proprement
+    t3 = threading.Thread(target=avec_delai, args=(b, a, "T3"))
+    t3.start(); t3.join()
+```
+
+#### 4. Groupe de travailleurs avec arrêt propre
+
+```python
+import queue
+import threading
+
+taches = queue.Queue()
+resultats = []
+verrou = threading.Lock()
+
+
+def travailleur():
+    while True:
+        n = taches.get()
+        if n is None:                 # sentinelle : fin
+            taches.task_done()
+            return
+        with verrou:
+            resultats.append(n * n)
+        taches.task_done()
+
+
+nb = 3
+ts = [threading.Thread(target=travailleur) for _ in range(nb)]
+for t in ts:
+    t.start()
+for n in range(10):
+    taches.put(n)
+for _ in ts:
+    taches.put(None)
+taches.join()
+for t in ts:
+    t.join()
+print(sorted(resultats))              # [0, 1, 4, 9, 16, 25, 36, 49, 64, 81]
+```
+
+### Cas d'utilisation réels
+
+Téléchargements et requêtes réseau simultanés, balayage de plusieurs hôtes, lecture de plusieurs flux (sorties de [`subprocess`](#module-subprocess--lancer-des-programmes-externes)), serveurs simples (un thread par connexion), tâches de fond (sauvegarde périodique avec `Timer` ou `Event.wait`), interfaces graphiques (calcul hors du thread de l'interface), surveillance de fichiers.
+
+### Spécificités Windows
+
+- Les threads sont des threads Win32 ; `Thread.join()` sans délai peut **retarder la prise en compte de Ctrl+C** : utiliser `join(timeout)` dans une boucle.
+- Taille de pile par défaut de 1 Mio (Linux : généralement 8 Mio) : `threading.stack_size()` pour les récursions profondes ou des milliers de threads.
+- Pas de `fork` : `multiprocessing` utilise `spawn`.
+
+### Spécificités Linux
+
+- `get_native_id()` correspond au **TID** visible dans `/proc/<pid>/task/` et `ps -L`.
+- **`fork` avec des threads actifs** est dangereux (seul le thread appelant survit dans l'enfant ; les verrous détenus par les autres restent bloqués). Python 3.12 émet un `DeprecationWarning` lorsque `os.fork()` est appelé dans un processus multi-threads.
+- La limite du nombre de threads dépend de `ulimit -u`, de la mémoire et de `/proc/sys/kernel/threads-max`.
+
+### Sécurité
+
+1. **Données partagées** : protéger toute donnée modifiée par plusieurs threads (course critique = corruption, y compris de décisions de sécurité : vérification puis action non atomiques, *TOCTOU*).
+2. **Épuisement de ressources** : un thread par requête non bornée = déni de service ; **borner** (pool, sémaphore).
+3. **Threads démons** et fichiers : risque de données tronquées ; privilégier l'arrêt coopératif.
+4. **Secrets** : les données locales (`threading.local`) ne sont pas « effacées » à la fin du thread si une référence subsiste.
+5. **Interblocages** : un thread bloqué sous verrou peut figer un service ; utiliser des délais et un chien de garde (*watchdog*).
+6. **Exécution de code non fiable** : les threads **ne l'isolent pas** ; utiliser des processus.
+
+### Performance
+
+- Le **GIL** empêche l'accélération des calculs en Python pur : 4 threads de calcul sont aussi lents (voire plus) qu'un seul. Mesurer.
+- Changer de thread coûte (verrous, commutation de contexte) : éviter des milliers de petits threads ; utiliser un pool.
+- Réduire la taille et la durée des **sections critiques**.
+- Pour de très nombreuses connexions simultanées, `asyncio` est plus léger que les threads.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Pool de threads, résultats, exceptions | `concurrent.futures.ThreadPoolExecutor` |
+| Échanges entre threads | `queue.Queue` |
+| E/S massives sans threads | `asyncio` |
+| Calcul sur plusieurs cœurs | `multiprocessing`, `ProcessPoolExecutor`, extensions natives |
+| Concurrence structurée | `asyncio.TaskGroup` (3.11) |
+| Bibliothèques avec threads gérés | `gevent`, `eventlet` (greenlets) |
+
+### Comparaisons
+
+| Critère | `threading` | `multiprocessing` | `asyncio` |
+|---|---|---|---|
+| Mémoire | Partagée | Séparée (copie / partage explicite) | Partagée (un seul thread) |
+| Calcul Python (avec GIL) | Pas d'accélération | **Oui** | Non |
+| E/S bloquantes | **Oui** | Oui (coûteux) | **Oui** (code asynchrone requis) |
+| Coût de création | Faible | Élevé | Très faible |
+| Risque de course critique | **Élevé** | Faible | Faible (commutation explicite) |
+| Isolation des pannes | Non | **Oui** | Non |
+
+| Verrou | Réentrant | Usage |
+|---|---|---|
+| `Lock` | Non | Exclusion mutuelle simple |
+| `RLock` | **Oui** | Méthodes qui s'appellent entre elles |
+| `Semaphore` | Non | Limiter une ressource à N accès |
+| `Condition` | Selon le verrou | Attendre un état |
+| `Event` | Sans objet | Signaler un fait (arrêt, disponibilité) |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/threading.html · https://docs.python.org/3/glossary.html#term-global-interpreter-lock · PEP 703 (Python sans GIL) · https://docs.python.org/3/library/contextvars.html
+
+## Module `queue` : files synchronisées
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/queue.html) ; les exemples des rubriques « Explication individuelle » et « Exemples pratiques » ont été **exécutés sous Linux avec Python 3.12**. Le comportement sous **Windows** et macOS est décrit d'après la documentation et n'a **pas été exécuté** : testez-le. `Queue.shutdown()` (3.13) n'a pas pu être exécuté ici (Python 3.12) : l'exemple est protégé par `hasattr`.
+
+### Présentation
+
+`queue` fournit des **files d'attente sûres entre threads** : toute la synchronisation (verrous, conditions) est **intégrée**. C'est le moyen **recommandé** de faire communiquer des threads : un ou plusieurs **producteurs** déposent des éléments (`put`), un ou plusieurs **consommateurs** les retirent (`get`). Les files de `multiprocessing` ([`multiprocessing.Queue`](#module-multiprocessing--parallélisme-par-processus)) jouent le même rôle entre **processus**, et `asyncio.Queue` entre **tâches** asynchrones (les trois ne sont **pas** interchangeables).
+
+```mermaid
+flowchart LR
+    P1[Producteur 1] -->|put| Q[(Queue)]
+    P2[Producteur 2] -->|put| Q
+    Q -->|get| C1[Consommateur 1]
+    Q -->|get| C2[Consommateur 2]
+```
+
+### Objectif
+
+Répartir du travail entre threads (**groupe de travailleurs**), transmettre des résultats, **borner** la mémoire (file de taille maximale = contre-pression), prioriser des tâches, arrêter proprement des consommateurs.
+
+### Installation
+
+Aucune (stdlib).
+
+### Importation
+
+```python
+import queue
+from queue import Queue, LifoQueue, PriorityQueue, SimpleQueue, Empty, Full
+```
+
+### Architecture et fonctionnement
+
+| Classe | Ordre de sortie | Taille maximale |
+|---|---|---|
+| `Queue(maxsize=0)` | **FIFO** (premier entré, premier sorti) | `maxsize <= 0` : illimitée |
+| `LifoQueue(maxsize=0)` | **LIFO** (pile) | idem |
+| `PriorityQueue(maxsize=0)` | Plus **petite** valeur d'abord (éléments comparables ; usage : `(priorité, donnée)`) | idem |
+| `SimpleQueue()` | FIFO, sans suivi de tâches ; `put` ne bloque jamais ; **réentrante** (utilisable dans un gestionnaire de signal ou `__del__`) | illimitée |
+
+**Suivi des tâches** (`Queue`, `LifoQueue`, `PriorityQueue`) : chaque `put` incrémente un compteur de tâches non terminées ; chaque `task_done()` le décrémente ; `join()` attend qu'il atteigne zéro. Appeler `task_done()` plus de fois que d'éléments lève `ValueError`.
+
+#### Exceptions
+
+| Exception | Cas |
+|---|---|
+| `queue.Empty` | `get_nowait()` ou `get(timeout=...)` sur une file vide |
+| `queue.Full` | `put_nowait()` ou `put(timeout=...)` sur une file pleine |
+| `queue.ShutDown` | Opération sur une file **arrêtée** (`shutdown`, 3.13) |
+| `ValueError` | `task_done()` en trop |
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `Queue.put(item, block=True, timeout=None)` | Ajoute ; bloque si la file est pleine |
+| `Queue.put_nowait(item)` | Équivaut à `put(item, block=False)` ; `Full` si pleine |
+| `Queue.get(block=True, timeout=None)` | Retire ; bloque si vide |
+| `Queue.get_nowait()` | `Empty` si vide |
+| `Queue.qsize()` | Taille **approximative** (non fiable pour décider) |
+| `Queue.empty()` / `Queue.full()` | Indications **non fiables** (un autre thread peut agir juste après) |
+| `Queue.task_done()` | Signale qu'un élément retiré est **entièrement traité** |
+| `Queue.join()` | Attend que tous les éléments aient été traités |
+| `Queue.maxsize` | Taille maximale |
+| `Queue.shutdown(immediate=False)` | Interdit les nouveaux `put` ; `immediate=True` vide la file et réveille les attentes (3.13) |
+| `SimpleQueue.put`, `get`, `put_nowait`, `get_nowait`, `empty`, `qsize` | Sous-ensemble sans `task_done`/`join` |
+
+### Explication individuelle de chaque API
+
+#### `put` et `get`
+
+```python
+import queue
+
+q = queue.Queue(maxsize=2)
+q.put("a")
+q.put("b")
+try:
+    q.put("c", timeout=0.2)           # file pleine : attend 0,2 s puis échoue
+except queue.Full:
+    print("file pleine")
+print(q.get(), q.get())               # a b (FIFO)
+try:
+    q.get_nowait()
+except queue.Empty:
+    print("file vide")
+```
+
+#### `empty()`, `qsize()` : à ne pas utiliser pour décider
+
+```python
+# MAUVAIS : une autre thread peut vider la file entre le test et get()
+# if not q.empty():
+#     element = q.get()
+
+# BON : tenter, puis traiter l'exception
+# try:
+#     element = q.get_nowait()
+# except queue.Empty:
+#     ...
+```
+
+#### `task_done` et `join`
+
+Le consommateur appelle `task_done()` **après** avoir traité l'élément (y compris en cas d'erreur, dans un `finally`) ; le producteur appelle `q.join()` pour attendre la fin de **tout** le travail déposé.
+
+#### `PriorityQueue`
+
+```python
+import queue
+
+pq = queue.PriorityQueue()
+pq.put((2, "normale"))
+pq.put((1, "urgente"))
+pq.put((3, "basse"))
+while not pq.empty():
+    print(pq.get())                    # (1, 'urgente') (2, 'normale') (3, 'basse')
+```
+
+Si deux priorités sont égales, Python compare les données : elles doivent être **comparables**, sinon `TypeError`. Ajouter un compteur croissant comme deuxième clé : `(priorité, numéro, donnée)`.
+
+#### `LifoQueue` et `SimpleQueue`
+
+```python
+import queue
+
+pile = queue.LifoQueue()
+for x in (1, 2, 3):
+    pile.put(x)
+print([pile.get() for _ in range(3)])  # [3, 2, 1]
+
+s = queue.SimpleQueue()
+s.put("x")
+print(s.get())
+```
+
+#### `shutdown` (3.13)
+
+```python
+import queue
+
+q = queue.Queue()
+if hasattr(q, "shutdown"):             # Python 3.13 et suivants
+    q.put(1)
+    q.shutdown()                       # plus de put ; les get vident puis lèvent ShutDown
+    print(q.get())
+    try:
+        q.get()
+    except queue.ShutDown:
+        print("file terminée")
+else:
+    print("shutdown() indisponible avant Python 3.13 : utiliser une sentinelle (None)")
+```
+
+### Exemples pratiques
+
+#### 1. Producteur / consommateurs avec file bornée et sentinelles
+
+```python
+import queue
+import threading
+import time
+
+q = queue.Queue(maxsize=3)             # borne : le producteur est ralenti si les consommateurs sont lents
+FIN = object()                          # sentinelle unique, impossible à confondre avec une donnée
+
+
+def producteur(n, nb_consommateurs):
+    for i in range(n):
+        q.put(i)
+    for _ in range(nb_consommateurs):
+        q.put(FIN)
+
+
+def consommateur(nom, sortie):
+    while True:
+        x = q.get()
+        try:
+            if x is FIN:
+                return
+            time.sleep(0.01)
+            sortie.append((nom, x * 10))
+        finally:
+            q.task_done()
+
+
+sortie = []
+cs = [threading.Thread(target=consommateur, args=(f"C{i}", sortie)) for i in range(2)]
+p = threading.Thread(target=producteur, args=(8, len(cs)))
+for t in (*cs, p):
+    t.start()
+q.join()
+for t in (*cs, p):
+    t.join()
+print(sorted(v for _, v in sortie))    # [0, 10, 20, 30, 40, 50, 60, 70]
+```
+
+#### 2. Collecter les résultats et les erreurs de threads
+
+```python
+import queue
+import sys
+import threading
+
+resultats = queue.Queue()
+
+
+def tache(n):
+    try:
+        if n == 3:
+            raise ValueError(f"tâche {n} invalide")
+        resultats.put(("ok", n, n * n))
+    except Exception as e:
+        resultats.put(("erreur", n, e))
+
+
+ts = [threading.Thread(target=tache, args=(i,)) for i in range(5)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+while not resultats.empty():           # acceptable ici : tous les producteurs sont terminés
+    etat, n, valeur = resultats.get()
+    if etat == "ok":
+        print(n, valeur)
+    else:
+        print(f"{n} : {valeur}", file=sys.stderr)
+```
+
+#### 3. Planificateur à priorités
+
+```python
+import itertools
+import queue
+
+compteur = itertools.count()
+pq = queue.PriorityQueue()
+for priorite, nom in [(2, "sauvegarde"), (1, "alerte"), (2, "rapport"), (3, "nettoyage")]:
+    pq.put((priorite, next(compteur), nom))      # le compteur départage les égalités
+while not pq.empty():
+    priorite, _, nom = pq.get()
+    print(priorite, nom)
+```
+
+### Cas d'utilisation réels
+
+Groupes de travailleurs (téléchargement, analyse de journaux), tampon entre un thread de lecture (capteur, socket, sortie de processus) et un thread de traitement ou d'interface, files de tâches prioritaires, journalisation asynchrone (`logging.handlers.QueueHandler` / `QueueListener`).
+
+### Spécificités Windows
+
+Comportement identique. Un `get()` sans délai bloque le thread **et peut retarder Ctrl+C** (voir `threading`) : utiliser `get(timeout=...)` dans une boucle si le programme doit réagir à l'interruption.
+
+### Spécificités Linux
+
+Comportement identique ; aucune différence propre à la plateforme. Pour des échanges entre processus : `multiprocessing.Queue`, tubes (`os.pipe`), sockets Unix.
+
+### Sécurité
+
+1. **Borner** la file (`maxsize`) pour éviter l'épuisement mémoire par un producteur trop rapide ou malveillant.
+2. Les éléments ne sont **pas copiés** : deux threads partageant un objet **mutable** retiré de la file restent en situation de course critique.
+3. Ne pas déposer de données non fiables **évaluables** (`eval`, `pickle`) à destination d'autres processus : `multiprocessing.Queue` utilise `pickle`.
+4. Prévoir l'**arrêt** (sentinelle, `shutdown`) : des consommateurs bloqués dans `get()` empêchent la fin du programme.
+
+### Performance
+
+- Chaque opération prend un verrou : traiter par **lots** (une liste par élément) si les éléments sont minuscules.
+- `SimpleQueue` est plus rapide et plus légère si le suivi des tâches est inutile.
+- `qsize()` est peu coûteux mais approximatif ; la sérialisation (`pickle`) n'intervient **pas** dans `queue` (elle intervient entre processus).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Entre processus | `multiprocessing.Queue`, `Pipe`, `Manager().Queue()` |
+| Entre tâches asynchrones | `asyncio.Queue` |
+| File double, simple structure partagée | `collections.deque` (`append`/`popleft` sont atomiques, sans blocage ni attente) |
+| Gestion complète de tâches avec résultats | `concurrent.futures` |
+| Messages entre machines | `socket`, ZeroMQ, RabbitMQ, Redis |
+
+### Comparaisons
+
+| Critère | `queue.Queue` | `collections.deque` | `multiprocessing.Queue` | `asyncio.Queue` |
+|---|---|---|---|---|
+| Entre threads | **Oui** | Oui (sans attente) | Non adapté | Non |
+| Entre processus | Non | Non | **Oui** | Non |
+| Blocage avec délai | **Oui** | Non | Oui | `await` |
+| Suivi des tâches (`join`) | **Oui** | Non | `JoinableQueue` | **Oui** |
+| Sérialisation | Aucune | Aucune | `pickle` | Aucune |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/queue.html · https://docs.python.org/3/library/collections.html#collections.deque · https://docs.python.org/3/library/logging.handlers.html#queuehandler
+
+## Module `multiprocessing` : parallélisme par processus
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/multiprocessing.html) ; les exemples des rubriques « Explication individuelle » et « Exemples pratiques » ont été **exécutés sous Linux avec Python 3.12**. Le comportement sous **Windows** et macOS est décrit d'après la documentation et n'a **pas été exécuté** : testez-le. Les exemples ont aussi été vérifiés avec la méthode de démarrage `spawn`. Le changement de méthode par défaut en 3.14 est marqué *(à vérifier)*.
+
+### Présentation
+
+`multiprocessing` crée des **processus Python** qui s'exécutent réellement **en parallèle sur plusieurs cœurs**, sans être limités par le GIL (chaque processus a son propre interpréteur et sa **propre mémoire**). Son interface ressemble à celle de `threading` (`Process`, `Lock`, `Event`, `Queue`…), mais les données ne sont **pas partagées** par défaut : elles sont **copiées** (sérialisées par `pickle`) ou placées dans des objets de partage explicites (`Value`, `Array`, `Manager`, `shared_memory`).
+
+```mermaid
+flowchart LR
+    P[Processus parent] -->|start| C1[Processus enfant 1]
+    P -->|start| C2[Processus enfant 2]
+    P <-->|Queue / Pipe : pickle| C1
+    P <-->|Queue / Pipe : pickle| C2
+    C1 <-.->|shared_memory| C2
+```
+
+### Objectif
+
+Paralléliser des **calculs** sur plusieurs cœurs, isoler du code instable ou non fiable dans un processus séparé, échanger des données entre processus, gérer des **pools** de travailleurs, comprendre les **méthodes de démarrage** (`fork`, `spawn`, `forkserver`) et leurs pièges.
+
+### Installation
+
+Aucune (stdlib). Complémentaires : [`concurrent.futures`](#module-concurrentfutures--pools-de-threads-et-de-processus) (interface de plus haut niveau), `multiprocessing.shared_memory`, `psutil`.
+
+### Importation
+
+```python
+import multiprocessing as mp
+from multiprocessing import Process, Pool, Queue, Pipe, Value, Array, Manager, Lock, Event
+from multiprocessing import shared_memory
+```
+
+### Architecture et fonctionnement
+
+#### Méthodes de démarrage
+
+| Méthode | Principe | Disponibilité | Défaut |
+|---|---|---|---|
+| `spawn` | Lance un **nouvel interpréteur** qui réimporte le module principal ; seules les données nécessaires sont transmises (`pickle`) | Windows, macOS, Linux | **Windows**, **macOS** (depuis 3.8) |
+| `fork` | **Copie** le processus parent (mémoire, descripteurs) ; rapide mais dangereux avec des threads | POSIX | Linux jusqu'à 3.13 |
+| `forkserver` | Un serveur dédié, sans threads, crée les enfants par `fork` à la demande | Unix avec passage de descripteurs | Linux à partir de **3.14** *(à vérifier)* |
+
+Une application portable **doit fonctionner avec `spawn`** : fonctions définies au niveau d'un module, arguments **picklables**, et **garde `if __name__ == "__main__":`** autour du code de lancement (sans elle, chaque enfant réexécute le script).
+
+```python
+import multiprocessing as mp
+
+if __name__ == "__main__":
+    mp.set_start_method("spawn")        # une seule fois, dans le bloc principal
+    # ou : ctx = mp.get_context("spawn")  puis ctx.Process, ctx.Pool, ctx.Queue
+```
+
+Préférer **`get_context()`** (contexte local, sans effet global) à `set_start_method()` dans les bibliothèques.
+
+#### Échange de données
+
+| Mécanisme | Principe | Remarques |
+|---|---|---|
+| `Queue` | File multi-producteurs/consommateurs, par `pickle`, via un tube et un thread d'alimentation | `put`, `get`, `empty` non fiable |
+| `Pipe()` | Deux extrémités `Connection` (`send`, `recv`, `poll`) ; `duplex=True` par défaut | Une seule paire d'utilisateurs par extrémité |
+| `Value`, `Array` | Mémoire partagée de types C (`'i'`, `'d'`…), protégée par un verrou | Types simples |
+| `shared_memory.SharedMemory`, `ShareableList` | Blocs de mémoire partagée nommés (3.8) | À **fermer** (`close`) et **détruire** (`unlink`) |
+| `Manager()` | Processus serveur exposant `list`, `dict`, `Namespace`, `Queue`, `Lock`… par mandataires (*proxies*) | Pratique mais **plus lent** ; utilisable via le réseau |
+
+#### Exceptions
+
+| Exception | Cas |
+|---|---|
+| `multiprocessing.TimeoutError` | Délai de `AsyncResult.get(timeout)` dépassé |
+| `multiprocessing.ProcessError` | Classe de base |
+| `multiprocessing.AuthenticationError`, `BufferTooShort` | Authentification d'une connexion, tampon trop petit |
+| `RuntimeError` | Lancement hors de la garde `__main__` avec `spawn` (« An attempt has been made to start a new process before the current process has finished its bootstrapping phase ») |
+| `pickle.PicklingError`, `AttributeError` | Objet ou fonction non picklable (lambda, fonction locale, verrou) |
+
+### API complète et inventaire
+
+#### Fonctions du module
+
+| API | Rôle |
+|---|---|
+| `cpu_count()` | Nombre de CPU logiques (peut différer du nombre utilisable : `len(os.sched_getaffinity(0))` sous Linux) |
+| `current_process()` / `parent_process()` | Objet `Process` courant / du parent (3.8) |
+| `active_children()` | Enfants vivants |
+| `get_context(méthode=None)` / `get_start_method()` / `set_start_method(m, force=False)` / `get_all_start_methods()` | Méthodes de démarrage |
+| `freeze_support()` | Nécessaire sous Windows dans un exécutable figé |
+| `set_executable(chemin)` | Interpréteur utilisé par `spawn` |
+| `log_to_stderr(niveau)` / `get_logger()` | Journalisation du module |
+
+#### Classe `Process`
+
+`Process(group=None, target=None, name=None, args=(), kwargs={}, *, daemon=None)`
+
+| Membre | Rôle |
+|---|---|
+| `start()` / `run()` | Démarre ; `run` = corps (à surcharger) |
+| `join(timeout=None)` | Attend la fin |
+| `is_alive()` | Vivant ? |
+| `terminate()` | `SIGTERM` (POSIX) / `TerminateProcess` (Windows) |
+| `kill()` | `SIGKILL` (3.7) |
+| `close()` | Libère les ressources (processus terminé) (3.7) |
+| `pid`, `name`, `exitcode`, `daemon`, `authkey`, `sentinel` | Attributs ; `exitcode` : `None` en cours, `0` succès, `N` code de sortie, `-N` tué par le signal N |
+
+Un processus **démon** est terminé à la fin du parent et ne peut **pas créer d'enfants**.
+
+#### `Pool`
+
+`Pool(processes=None, initializer=None, initargs=(), maxtasksperchild=None, context=None)`
+
+| Méthode | Rôle |
+|---|---|
+| `apply(f, args, kwds)` / `apply_async(f, args, kwds, callback, error_callback)` | Un appel (bloquant / asynchrone → `AsyncResult`) |
+| `map(f, iterable, chunksize)` / `map_async` | Applique `f` à chaque élément, résultats **ordonnés** |
+| `imap(f, iterable, chunksize)` / `imap_unordered` | Itérateurs paresseux (ordonné / dans l'ordre de fin) |
+| `starmap(f, iterable_de_tuples)` / `starmap_async` | `f(*t)` pour chaque tuple |
+| `close()` | Plus de nouvelles tâches ; les tâches en cours finissent |
+| `terminate()` | Arrêt immédiat |
+| `join()` | Attend les travailleurs (après `close`/`terminate`) |
+| `with Pool() as p:` | Appelle **`terminate()`** à la sortie (pas `close`) : récupérer les résultats **avant** de sortir du bloc |
+
+`AsyncResult` : `get(timeout)`, `wait(timeout)`, `ready()`, `successful()`. `multiprocessing.pool.ThreadPool` : même interface avec des threads.
+
+#### Primitives de synchronisation et d'échange
+
+`Lock`, `RLock`, `Semaphore`, `BoundedSemaphore`, `Event`, `Condition`, `Barrier` (mêmes rôles que dans `threading`, mais **inter-processus**) ; `Queue`, `JoinableQueue` (`task_done`, `join`), `SimpleQueue`, `Pipe`, `Value`, `Array`, `Manager`, `multiprocessing.connection` (`Listener`, `Client`, `wait`).
+
+### Explication individuelle de chaque API
+
+#### `Process`
+
+```python
+import multiprocessing as mp
+import os
+
+
+def tache(nom):
+    print(f"{nom} : pid {os.getpid()}, parent {os.getppid()}")
+
+
+if __name__ == "__main__":
+    p = mp.Process(target=tache, args=("enfant",))
+    p.start()
+    p.join()
+    print("code de sortie :", p.exitcode)      # 0
+    print("parent :", os.getpid())
+```
+
+`args` doit être **picklable** (avec `spawn`). Un `Process` démarré doit être **attendu** (`join`) ; sinon zombie (POSIX) et ressources conservées.
+
+#### `Queue`
+
+```python
+import multiprocessing as mp
+
+
+def producteur(q):
+    for i in range(3):
+        q.put(i * i)
+    q.put(None)                                 # sentinelle
+
+
+if __name__ == "__main__":
+    q = mp.Queue()
+    p = mp.Process(target=producteur, args=(q,))
+    p.start()
+    while (x := q.get()) is not None:           # lire AVANT join
+        print("reçu", x)
+    p.join()
+```
+
+**Interblocage classique** : appeler `p.join()` **avant** d'avoir vidé la file : l'enfant ne peut pas se terminer tant que son tampon n'est pas écoulé. Toujours consommer d'abord.
+
+#### `Pipe`
+
+```python
+import multiprocessing as mp
+
+
+def echo(conn):
+    msg = conn.recv()
+    conn.send(msg.upper())
+    conn.close()
+
+
+if __name__ == "__main__":
+    parent, enfant = mp.Pipe()
+    p = mp.Process(target=echo, args=(enfant,))
+    p.start()
+    parent.send("bonjour")
+    print(parent.recv())                        # BONJOUR
+    p.join()
+```
+
+#### `Value` et `Array`
+
+```python
+import multiprocessing as mp
+
+
+def incrementer(v, n):
+    for _ in range(n):
+        with v.get_lock():                      # l'incrément n'est PAS atomique
+            v.value += 1
+
+
+if __name__ == "__main__":
+    v = mp.Value("i", 0)                        # entier C partagé
+    ps = [mp.Process(target=incrementer, args=(v, 5000)) for _ in range(4)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join()
+    print(v.value)                              # 20000
+```
+
+Codes de type courants : `'i'` (int), `'d'` (double), `'c'` (octet de caractère) ; `Array('d', [1.0, 2.0])`. `RawValue`/`RawArray` n'ont pas de verrou.
+
+#### `Pool`
+
+```python
+import multiprocessing as mp
+
+
+def carre(x):
+    return x * x
+
+
+if __name__ == "__main__":
+    with mp.Pool(processes=2) as pool:
+        print(pool.map(carre, range(6)))                   # [0, 1, 4, 9, 16, 25]
+        print(list(pool.imap_unordered(carre, range(4))))  # ordre de fin
+        r = pool.apply_async(carre, (7,))
+        print(r.get(timeout=5))                            # 49
+        print(pool.starmap(pow, [(2, 3), (3, 2)]))         # [8, 9]
+```
+
+Les **exceptions** d'une tâche sont relevées dans le parent au `get()`/`map()` (avec `error_callback` pour `apply_async`). `maxtasksperchild` recycle les travailleurs (fuites mémoire).
+
+#### `Manager`
+
+```python
+import multiprocessing as mp
+
+
+def ajouter(d, cle):
+    d[cle] = cle * 2
+
+
+if __name__ == "__main__":
+    with mp.Manager() as m:
+        d = m.dict()
+        ps = [mp.Process(target=ajouter, args=(d, i)) for i in range(3)]
+        for p in ps:
+            p.start()
+        for p in ps:
+            p.join()
+        print(dict(d))                          # {0: 0, 1: 2, 2: 4} (ordre variable)
+```
+
+Un mandataire ne détecte pas les modifications **internes** d'un objet mutable qu'il contient (`d['liste'].append(1)` n'a **pas d'effet** partagé) : réaffecter la valeur.
+
+#### `shared_memory`
+
+```python
+import multiprocessing as mp
+from multiprocessing import shared_memory
+
+
+def lire(nom, taille):
+    shm = shared_memory.SharedMemory(name=nom)
+    print(bytes(shm.buf[:taille]).decode())
+    shm.close()
+
+
+if __name__ == "__main__":
+    shm = shared_memory.SharedMemory(create=True, size=16)
+    shm.buf[:5] = b"salut"
+    p = mp.Process(target=lire, args=(shm.name, 5))
+    p.start()
+    p.join()
+    shm.close()
+    shm.unlink()                                # libère le bloc (une seule fois)
+```
+
+#### Arrêt et supervision
+
+`terminate()`/`kill()` ne laissent **aucun nettoyage** (`finally`, `atexit`) ; préférer un `Event` d'arrêt coopératif et ne tuer qu'après un délai. Un enfant mort par signal a un `exitcode` négatif.
+
+### Exemples pratiques
+
+#### 1. Calcul parallèle avec `Pool` et comparaison au séquentiel
+
+```python
+import multiprocessing as mp
+import time
+
+
+def lourd(n):
+    return sum(i * i for i in range(n))
+
+
+if __name__ == "__main__":
+    donnees = [2_000_000] * 4
+    t = time.perf_counter()
+    r1 = [lourd(n) for n in donnees]
+    seq = time.perf_counter() - t
+    t = time.perf_counter()
+    with mp.Pool(processes=min(4, mp.cpu_count())) as p:
+        r2 = p.map(lourd, donnees)
+    par = time.perf_counter() - t
+    print(r1 == r2, f"séquentiel {seq:.2f} s, pool {par:.2f} s")
+```
+
+#### 2. Groupe de travailleurs avec files d'entrée et de sortie
+
+```python
+import multiprocessing as mp
+
+
+def travailleur(entree, sortie):
+    for n in iter(entree.get, None):            # s'arrête sur la sentinelle None
+        sortie.put((n, n ** 2))
+
+
+if __name__ == "__main__":
+    entree, sortie = mp.Queue(), mp.Queue()
+    ps = [mp.Process(target=travailleur, args=(entree, sortie)) for _ in range(2)]
+    for p in ps:
+        p.start()
+    for n in range(8):
+        entree.put(n)
+    for _ in ps:
+        entree.put(None)
+    resultats = sorted(sortie.get() for _ in range(8))      # consommer AVANT join
+    for p in ps:
+        p.join()
+    print(resultats)
+```
+
+#### 3. Arrêt coopératif puis forcé avec délai
+
+```python
+import multiprocessing as mp
+import time
+
+
+def boucle(arret):
+    while not arret.is_set():
+        time.sleep(0.05)
+
+
+def bloque():
+    time.sleep(60)
+
+
+if __name__ == "__main__":
+    arret = mp.Event()
+    p = mp.Process(target=boucle, args=(arret,))
+    p.start()
+    time.sleep(0.2)
+    arret.set()
+    p.join(timeout=2)
+    print("arrêt coopératif, exitcode :", p.exitcode)     # 0
+
+    q = mp.Process(target=bloque)
+    q.start()
+    q.join(timeout=0.3)
+    if q.is_alive():                                       # ne répond pas : arrêt forcé
+        q.terminate()
+        q.join()
+    print("arrêt forcé, exitcode :", q.exitcode)           # -15 (Linux)
+```
+
+#### 4. Contexte explicite et rapport d'erreur d'un enfant
+
+```python
+import multiprocessing as mp
+import sys
+
+
+def risque(n):
+    if n == 2:
+        raise ValueError(f"valeur interdite : {n}")
+    return n * 10
+
+
+if __name__ == "__main__":
+    ctx = mp.get_context("spawn")                # même comportement sous Windows, Linux, macOS
+    with ctx.Pool(2) as pool:
+        for n in range(4):
+            r = pool.apply_async(risque, (n,))
+            try:
+                print(n, r.get(timeout=10))
+            except ValueError as e:
+                print(f"tâche {n} : {e}", file=sys.stderr)
+```
+
+### Cas d'utilisation réels
+
+Calcul scientifique et traitement d'images par lots, hachage ou compression de nombreux fichiers, analyse de journaux volumineux, serveurs à plusieurs processus (travailleurs), isolation de code non fiable ou instable, contournement du GIL, exécution de tâches d'administration en parallèle sur de nombreux fichiers.
+
+### Spécificités Windows
+
+- **`spawn` seul** : tout code d'exécution doit se trouver sous `if __name__ == "__main__":` ; fonctions et arguments **picklables** ; les variables globales modifiées dans le parent **ne sont pas** vues par les enfants.
+- Lancement plus **lent** (nouvel interpréteur par processus) ; limiter la taille des arguments.
+- Dans un exécutable figé : `multiprocessing.freeze_support()` en premier dans le bloc principal.
+- `Pool` : au plus 61 travailleurs sous Windows (limite de l'attente d'objets) ; `terminate()` est un arrêt brutal.
+- Les **sockets** et verrous ne sont pas transmissibles comme sous POSIX ; utiliser les mécanismes du module.
+
+### Spécificités Linux
+
+- `fork` : copie paresseuse de la mémoire (*copy-on-write*) → démarrage rapide, données du parent disponibles ; **dangereux** si le parent a des threads actifs, des connexions réseau ou des verrous (états copiés, parfois incohérents). Python 3.12 avertit (`DeprecationWarning`) lors d'un `fork` dans un processus multi-threads.
+- Le défaut passe à `forkserver` en 3.14 *(à vérifier)* : tester avec `get_context("forkserver")`/`"spawn"`.
+- Un enfant terminé non attendu reste **zombie** jusqu'à `join()`/`active_children()`.
+- `shared_memory` s'appuie sur `/dev/shm` ; des blocs non `unlink`és persistent (nettoyer).
+- Priorité, affinité : `os.nice`, `os.sched_setaffinity`.
+
+### Sécurité
+
+1. **`pickle`** : les `Queue`, `Pipe`, `Pool` et `Manager` dé-sérialisent des objets reçus ; **jamais** de données d'une source non fiable (exécution de code arbitraire). Authentifier les `Listener`/`Client` (`authkey`) et ne les exposer que sur des interfaces locales ou protégées.
+2. **Isolation** : un processus séparé protège des plantages mais **pas** des actions malveillantes (mêmes droits que le parent). Pour du code non fiable : conteneurs, utilisateurs dédiés, limites de ressources (`resource.setrlimit`).
+3. **Épuisement de ressources** : borner le nombre de processus et la taille des files.
+4. **Secrets** : copiés dans chaque enfant (`fork`/arguments) ; ne pas les transmettre par `Manager` exposé au réseau.
+5. **`shared_memory`** : nommée et accessible aux autres processus du même utilisateur ; ne pas y placer de secrets, la détruire (`unlink`).
+6. **Zombies et orphelins** : toujours `join`, utiliser des démons ou un gestionnaire de contexte pour les `Pool`.
+
+### Performance
+
+- Le coût principal est la **sérialisation** (`pickle`) et le **démarrage** : confier des tâches **grosses** (ou utiliser `chunksize`), passer des chemins plutôt que de gros objets, utiliser `shared_memory` pour les tableaux volumineux (NumPy).
+- Nombre de processus ≈ **nombre de cœurs** pour du calcul pur.
+- `imap_unordered` améliore le débit et la latence quand l'ordre est sans importance.
+- `Manager` ralentit fortement (aller-retour par opération) : réserver aux petites données partagées.
+- Sous `fork`, charger les données volumineuses **avant** de créer le pool (partage *copy-on-write*) ; sous `spawn`, les recharger dans chaque travailleur (`initializer`).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Interface simple de pools | `concurrent.futures.ProcessPoolExecutor` |
+| E/S concurrentes | `threading`, `asyncio` |
+| Calcul numérique parallèle | NumPy/SciPy (extensions natives), Numba, `joblib`, Dask, Ray |
+| Lancer un programme externe | `subprocess` |
+| Distribution sur plusieurs machines | Celery, Dask, Ray, MPI (`mpi4py`) |
+| Sous-interpréteurs (3.12+, API publique 3.14) | `interpreters`, `InterpreterPoolExecutor` *(à vérifier)* |
+
+### Comparaisons
+
+| Critère | `multiprocessing.Process` | `subprocess.Popen` | `threading.Thread` |
+|---|---|---|---|
+| Exécute | du code **Python** | un programme **quelconque** | du code Python |
+| Mémoire | Séparée | Séparée | Partagée |
+| Communication | `Queue`, `Pipe`, `shared_memory` | Tubes (octets/texte) | Variables, `queue` |
+| Coût | Élevé | Élevé | Faible |
+
+| Échange | Vitesse | Données | Remarque |
+|---|---|---|---|
+| `shared_memory` | **Très rapide** | Octets / tableaux | Synchronisation manuelle |
+| `Value`/`Array` | Rapide | Types C | Verrou intégré |
+| `Queue`/`Pipe` | Moyenne | Objets picklables | Copie |
+| `Manager` | **Lente** | Objets Python partagés | Souple, réseau possible |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/multiprocessing.html · https://docs.python.org/3/library/multiprocessing.shared_memory.html · https://docs.python.org/3/library/multiprocessing.html#multiprocessing-programming (lignes directrices) · https://docs.python.org/3/library/pickle.html
+
+## Module `concurrent.futures` : pools de threads et de processus
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/concurrent.futures.html) ; les exemples des rubriques « Explication individuelle » et « Exemples pratiques » ont été **exécutés sous Linux avec Python 3.12**. Le comportement sous **Windows** et macOS est décrit d'après la documentation et n'a **pas été exécuté** : testez-le. Le gain de parallélisme des processus dépend du nombre de cœurs (la machine d'essai n'en avait qu'un). Les nouveautés 3.14 sont marquées *(à vérifier)*.
+
+### Présentation
+
+`concurrent.futures` offre une interface **unique et de haut niveau** pour exécuter des appels **en parallèle** dans un **pool de threads** (`ThreadPoolExecutor`) ou de **processus** (`ProcessPoolExecutor`). On **soumet** des fonctions ; on récupère des objets **`Future`** (promesses de résultat) dont on lit le résultat ou l'exception. Le pool gère la création, la réutilisation et l'arrêt des travailleurs, la file de tâches et le transport des exceptions : c'est le plus souvent le **bon choix par défaut** à la place de `Thread`/`Process` manuels.
+
+```mermaid
+flowchart LR
+    A[Code appelant] -->|submit / map| E[Executor]
+    E --> Q[(File de tâches)]
+    Q --> W1[Travailleur 1]
+    Q --> W2[Travailleur 2]
+    W1 -->|résultat / exception| F[Future]
+    W2 -->|résultat / exception| F
+    F -->|result| A
+```
+
+### Objectif
+
+Paralléliser des appels **indépendants** (E/S avec threads, calcul avec processus), **borner** la concurrence, récupérer les résultats **dans l'ordre** (`map`) ou **dès qu'ils sont prêts** (`as_completed`), gérer délais, annulations et exceptions.
+
+### Installation
+
+Aucune (stdlib).
+
+### Importation
+
+```python
+import concurrent.futures
+from concurrent.futures import (
+    ThreadPoolExecutor, ProcessPoolExecutor,
+    Future, wait, as_completed,
+    FIRST_COMPLETED, FIRST_EXCEPTION, ALL_COMPLETED,
+)
+```
+
+### Architecture et fonctionnement
+
+| Élément | Rôle |
+|---|---|
+| `Executor` | Classe de base abstraite : `submit`, `map`, `shutdown`, gestionnaire de contexte |
+| `ThreadPoolExecutor` | Travailleurs = threads ; mémoire partagée ; adapté aux E/S ; soumis au GIL pour le calcul |
+| `ProcessPoolExecutor` | Travailleurs = processus ; **fonctions et données picklables** ; contourne le GIL ; adapté au calcul |
+| `Future` | État d'un appel : en attente, en cours, annulé, terminé (résultat ou exception) |
+
+Par défaut `ThreadPoolExecutor` crée au plus `min(32, os.cpu_count() + 4)` travailleurs (3.8) ; `ProcessPoolExecutor` : `os.cpu_count()` (sous Windows au plus 61).
+
+#### Exceptions
+
+| Exception | Cas |
+|---|---|
+| `concurrent.futures.CancelledError` | `result()` d'un `Future` annulé |
+| `TimeoutError` (alias de l'exception native depuis 3.11) | Délai dépassé (`result`, `exception`, `as_completed`, `map`) |
+| `concurrent.futures.BrokenExecutor` | Pool inutilisable (initialiseur en échec…) |
+| `concurrent.futures.process.BrokenProcessPool` | Un processus travailleur est mort brutalement (sous-classe de `BrokenExecutor`) |
+| `concurrent.futures.InvalidStateError` | Opération invalide sur l'état du `Future` |
+| Exception de la fonction | **Relevée par `result()`** (ou retournée par `exception()`) |
+
+### API complète et inventaire
+
+#### `Executor`
+
+| API | Rôle |
+|---|---|
+| `submit(fn, /, *args, **kwargs)` | Planifie `fn(*args, **kwargs)` ; retourne un `Future` |
+| `map(fn, *iterables, timeout=None, chunksize=1)` | Comme `map` natif ; retourne les résultats **dans l'ordre d'entrée** ; `chunksize` utile uniquement pour les **processus** |
+| `shutdown(wait=True, *, cancel_futures=False)` | Arrête le pool ; `cancel_futures=True` annule les tâches non commencées (3.9) |
+| `with Executor(...) as ex:` | Appelle `shutdown(wait=True)` à la sortie |
+
+#### Constructeurs
+
+| API | Paramètres |
+|---|---|
+| `ThreadPoolExecutor` | `max_workers=None, thread_name_prefix='', initializer=None, initargs=()` |
+| `ProcessPoolExecutor` | `max_workers=None, mp_context=None, initializer=None, initargs=(), max_tasks_per_child=None` (`max_tasks_per_child` : 3.11) |
+
+#### `Future`
+
+| API | Rôle |
+|---|---|
+| `result(timeout=None)` | Résultat ou **relève l'exception** de la tâche |
+| `exception(timeout=None)` | L'exception, ou `None` |
+| `done()` / `running()` / `cancelled()` | État |
+| `cancel()` | Annule si la tâche n'a **pas commencé** ; retourne `True/False` |
+| `add_done_callback(fn)` | Appelle `fn(future)` à la fin (dans le thread qui termine, ou immédiatement si déjà fini) |
+| `set_result`, `set_exception`, `set_running_or_notify_cancel` | **Réservés** aux implémentations d'`Executor` et aux tests |
+
+#### Fonctions du module
+
+| API | Rôle |
+|---|---|
+| `wait(fs, timeout=None, return_when=ALL_COMPLETED)` | Retourne `(done, not_done)` ; `return_when` : `FIRST_COMPLETED`, `FIRST_EXCEPTION`, `ALL_COMPLETED` |
+| `as_completed(fs, timeout=None)` | Itère les `Future` **dans l'ordre de fin** |
+
+Python 3.14 ajoute `InterpreterPoolExecutor` (sous-interpréteurs) et un paramètre `buffersize` à `Executor.map` *(à vérifier)*.
+
+### Explication individuelle de chaque API
+
+#### `submit` et `result`
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+
+def carre(n):
+    return n * n
+
+
+with ThreadPoolExecutor(max_workers=3) as ex:
+    futures = [ex.submit(carre, n) for n in range(5)]
+    print([f.result() for f in futures])      # [0, 1, 4, 9, 16] (ordre de soumission)
+```
+
+#### `map`
+
+```python
+from concurrent.futures import ThreadPoolExecutor
+
+with ThreadPoolExecutor(max_workers=3) as ex:
+    print(list(ex.map(lambda x: x * 2, [1, 2, 3, 4])))     # [2, 4, 6, 8]
+```
+
+`map` relève l'exception de la **première** tâche en échec **au moment de l'itération** sur son résultat ; les résultats sont rendus dans l'**ordre d'entrée** même si les tâches finissent dans un autre ordre. Avec `ProcessPoolExecutor`, `chunksize` (> 1) réduit le coût de communication pour de nombreux petits éléments.
+
+#### `as_completed`
+
+```python
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+
+def tache(n):
+    time.sleep(n / 10)
+    return n
+
+
+with ThreadPoolExecutor() as ex:
+    futs = {ex.submit(tache, n): n for n in (3, 1, 2)}
+    for f in as_completed(futs):
+        print("terminé :", futs[f], "->", f.result())      # 1, 2, 3 (ordre de fin)
+```
+
+Le dictionnaire `Future -> contexte` permet de retrouver l'entrée associée à un résultat.
+
+#### Exceptions dans les tâches
+
+```python
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+
+def diviser(a, b):
+    return a / b
+
+
+with ThreadPoolExecutor() as ex:
+    f = ex.submit(diviser, 1, 0)
+    try:
+        f.result()
+    except ZeroDivisionError as e:
+        print("erreur :", e, file=sys.stderr)
+    print(type(f.exception()).__name__)                    # ZeroDivisionError
+```
+
+Une exception n'est **jamais perdue** : elle est stockée dans le `Future`. Si l'on ne lit ni `result()` ni `exception()`, **elle passe inaperçue**.
+
+#### `wait`
+
+```python
+import time
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
+
+with ThreadPoolExecutor() as ex:
+    fs = [ex.submit(time.sleep, d) for d in (0.3, 0.1, 0.5)]
+    done, pas_fini = wait(fs, return_when=FIRST_COMPLETED)
+    print(len(done), len(pas_fini))                       # 1 2
+```
+
+#### `cancel`, `shutdown(cancel_futures=True)`
+
+```python
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+ex = ThreadPoolExecutor(max_workers=1)
+f1 = ex.submit(time.sleep, 0.3)
+f2 = ex.submit(time.sleep, 0.3)        # en attente : le seul travailleur est occupé
+print(f2.cancel(), f1.cancel())        # True False : f1 a déjà commencé, impossible à annuler
+ex.shutdown(wait=True)
+```
+
+#### `initializer` (préparer chaque travailleur)
+
+```python
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+local = threading.local()
+
+
+def init(prefixe):
+    local.prefixe = prefixe            # exécuté une fois par thread travailleur
+
+
+def tache(n):
+    return f"{local.prefixe}-{n}"
+
+
+with ThreadPoolExecutor(max_workers=2, initializer=init, initargs=("job",)) as ex:
+    print(sorted(ex.map(tache, range(3))))
+```
+
+Si l'initialiseur échoue, le pool est « cassé » (`BrokenExecutor`).
+
+#### `ProcessPoolExecutor`
+
+```python
+from concurrent.futures import ProcessPoolExecutor
+
+
+def compter(n):
+    return sum(i * i for i in range(n))
+
+
+if __name__ == "__main__":             # INDISPENSABLE avec le démarrage « spawn » (Windows, macOS)
+    with ProcessPoolExecutor(max_workers=2) as ex:
+        print(list(ex.map(compter, [10**5, 2 * 10**5, 3 * 10**5])))
+```
+
+Règles : fonction définie au **niveau du module** (pas de `lambda` ni fonction locale), arguments et résultats **picklables**, garde `if __name__ == "__main__":`. Un travailleur tué (mémoire, signal) provoque `BrokenProcessPool`.
+
+### Exemples pratiques
+
+#### 1. Interroger plusieurs hôtes en parallèle (E/S, avec délai et erreurs)
+
+```python
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+
+def tester_port(hote, port, delai=0.5):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(delai)
+        return s.connect_ex((hote, port)) == 0
+
+
+# serveur local d'essai : un port ouvert, un port fermé
+serveur = socket.socket()
+serveur.bind(("127.0.0.1", 0))
+serveur.listen()
+ouvert = serveur.getsockname()[1]
+ferme = ouvert + 1 if ouvert < 65535 else ouvert - 1
+
+cibles = [("127.0.0.1", ouvert), ("127.0.0.1", ferme)]
+with ThreadPoolExecutor(max_workers=8) as ex:
+    futs = {ex.submit(tester_port, h, p): (h, p) for h, p in cibles}
+    for f in as_completed(futs):
+        h, p = futs[f]
+        try:
+            etat = "ouvert" if f.result() else "fermé"
+            print(f"{h}:{p} {etat}")
+        except Exception as e:
+            print(f"{h}:{p} erreur : {e}", file=sys.stderr)
+serveur.close()
+```
+
+Réservé à des hôtes dont vous avez **l'autorisation** de tester les ports (ici, la machine locale).
+
+#### 2. Calcul parallèle avec des processus
+
+```python
+import time
+from concurrent.futures import ProcessPoolExecutor
+
+
+def lourd(n):
+    return sum(i * i for i in range(n))
+
+
+if __name__ == "__main__":
+    donnees = [3_000_000] * 4
+    debut = time.perf_counter()
+    r1 = [lourd(n) for n in donnees]
+    t_seq = time.perf_counter() - debut
+
+    debut = time.perf_counter()
+    with ProcessPoolExecutor(max_workers=4) as ex:
+        r2 = list(ex.map(lourd, donnees))
+    t_par = time.perf_counter() - debut
+    print(r1 == r2, f"séquentiel {t_seq:.2f} s, processus {t_par:.2f} s")
+```
+
+Le gain dépend du nombre de **cœurs** disponibles ; sur une machine à un seul cœur, le parallélisme n'apporte rien.
+
+#### 3. Exécuter des commandes externes en parallèle, bornées
+
+```python
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+
+def commande(i):
+    res = subprocess.run(
+        [sys.executable, "-c", f"print({i} * 2)"],
+        capture_output=True, text=True, timeout=10, check=True,
+    )
+    return res.stdout.strip()
+
+
+with ThreadPoolExecutor(max_workers=3) as ex:       # au plus 3 processus simultanés
+    print(list(ex.map(commande, range(6))))
+```
+
+Les threads suffisent ici : ils **attendent** les processus enfants (voir [`subprocess`](#module-subprocess--lancer-des-programmes-externes)).
+
+#### 4. Arrêter un lot à la première erreur
+
+```python
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, wait, FIRST_EXCEPTION
+
+
+def tache(n):
+    time.sleep(0.05 * n)
+    if n == 2:
+        raise RuntimeError(f"échec de la tâche {n}")
+    return n
+
+
+ex = ThreadPoolExecutor(max_workers=2)
+fs = [ex.submit(tache, n) for n in range(6)]
+done, pas_fini = wait(fs, return_when=FIRST_EXCEPTION)
+for f in done:
+    if f.exception():
+        print(f.exception(), file=sys.stderr)
+ex.shutdown(wait=True, cancel_futures=True)         # annule ce qui n'a pas commencé
+print("annulées :", sum(f.cancelled() for f in fs))
+```
+
+### Cas d'utilisation réels
+
+Téléchargement ou sondage de nombreuses ressources, balayage d'hôtes, traitement par lot de fichiers (hachage, compression, conversion), exécution parallèle de commandes d'administration, calcul scientifique par morceaux, tests d'intégration en parallèle.
+
+### Spécificités Windows
+
+- `ProcessPoolExecutor` utilise `spawn` : le module est **réimporté** dans chaque travailleur ; **garde `if __name__ == "__main__":` obligatoire**, sans quoi le programme se relance en boucle ou échoue.
+- Au plus **61** processus travailleurs.
+- Les travailleurs ne partagent pas l'état du parent : passer les données en arguments ou via `initializer`.
+- Dans un exécutable figé (PyInstaller), appeler `multiprocessing.freeze_support()`.
+
+### Spécificités Linux
+
+- Le démarrage par défaut des processus a été `fork` jusqu'à Python 3.13 ; il devient **`forkserver`** en **3.14** *(à vérifier)*. `fork` copie la mémoire du parent mais est **dangereux avec des threads** : choisir explicitement un contexte (`mp_context=multiprocessing.get_context("spawn")` ou `"forkserver"`) pour un comportement identique sur toutes les plateformes.
+- `max_tasks_per_child` (3.11) recycle les travailleurs (fuites mémoire) ; **incompatible avec `fork`** : si le paramètre est donné sans `mp_context`, `spawn` est utilisé.
+
+### Sécurité
+
+1. **Borner** `max_workers` : limiter la charge sur les cibles distantes et sur la machine (déni de service involontaire).
+2. **Données non fiables** : `ProcessPoolExecutor` transmet les arguments et résultats par `pickle` ; ne jamais faire dé-sérialiser des données d'origine non fiable.
+3. **Exceptions silencieuses** : toujours lire `result()`/`exception()` ; journaliser les échecs.
+4. **Secrets** : un pool de processus copie ou retransmet ses arguments ; éviter de passer des secrets en clair dans de gros lots journalisés.
+5. **Délais** : `timeout` sur `result()` et dans les fonctions (réseau, `subprocess`) ; un `Future` en cours ne peut **pas** être interrompu de l'extérieur.
+6. **Cibles** : ne scanner ou n'interroger que les systèmes autorisés.
+
+### Performance
+
+- Threads : adaptés aux **E/S** ; processus : adaptés au **calcul** (coût de démarrage et de sérialisation : confier des tâches assez grosses, ou utiliser `chunksize`).
+- Sur-dimensionner le nombre de threads d'E/S est souvent peu coûteux ; sur-dimensionner les processus (au-delà des cœurs) dégrade les performances.
+- Éviter de transmettre de gros objets aux processus : passer des **chemins de fichiers** ou utiliser la mémoire partagée (`multiprocessing.shared_memory`).
+- `map` conserve l'ordre mais attend le résultat le plus lent avant d'en rendre certains : `as_completed` rend les résultats dès qu'ils sont prêts.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Contrôle fin des threads | `threading` (+ `queue`) |
+| Contrôle fin des processus | `multiprocessing` (`Pool`, `Process`) |
+| Concurrence d'E/S avec milliers de tâches | `asyncio` (`TaskGroup`, `gather`) |
+| Exécuter un appel bloquant depuis `asyncio` | `asyncio.to_thread`, `loop.run_in_executor` |
+| Planification distribuée | Celery, RQ, Dask, Ray |
+| Boucle parallèle de calcul numérique | NumPy, Numba, `joblib` |
+
+### Comparaisons
+
+| Critère | `ThreadPoolExecutor` | `ProcessPoolExecutor` | `asyncio` |
+|---|---|---|---|
+| Idéal pour | E/S bloquantes | Calcul | E/S massives |
+| Contourne le GIL | Non | **Oui** | Non |
+| Données | Partagées | **Copiées** (picklables) | Partagées |
+| Démarrage | Rapide | Lent (spawn) | Très rapide |
+| Interruption d'une tâche en cours | Non | Non (sauf arrêt du processus) | **Oui** (annulation) |
+
+| Récupération | Ordre | Usage |
+|---|---|---|
+| `[f.result() for f in futs]` | Ordre de soumission | Résultats nécessaires dans l'ordre |
+| `executor.map` | Ordre d'entrée | Même fonction sur une séquence |
+| `as_completed` | **Ordre de fin** | Traitement au fil de l'eau |
+| `wait(..., FIRST_COMPLETED)` | Premier fini | Course, recherche du premier succès |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/concurrent.futures.html · https://docs.python.org/3/library/asyncio-eventloop.html#asyncio.loop.run_in_executor · https://docs.python.org/3/library/multiprocessing.html#contexts-and-start-methods
+
+
+---
+
+# Administration Linux avec Python
+
+Cette catégorie réunit les outils Python pour **observer et administrer un système Linux** : lire l'état du noyau, gérer comptes et groupes, fixer des limites de ressources, verrouiller des fichiers, piloter les services et les journaux, superviser processus et ressources. Elle s'appuie sur [`os`](#module-os--interagir-avec-le-système-dexploitation), [`pathlib`](#module-pathlib--manipuler-les-chemins-comme-des-objets), [`subprocess`](#module-subprocess--lancer-des-programmes-externes) et [`signal`](#module-signal--signaux-unix-et-windows). Les commandes citées (`systemctl`, `journalctl`, `ip`, `ss`) sont celles des distributions courantes (Debian, Ubuntu, Fedora, RHEL et dérivés) ; le réseau Linux est détaillé dans les catégories réseau du document.
+
+| Besoin | Module ou section |
+|---|---|
+| État du noyau, mémoire, charge, processus, interfaces | [`/proc` et `/sys`](#lire-proc-et-sys--létat-du-noyau-linux) |
+| Comptes, groupes, propriétaires de fichiers | [`pwd` et `grp`](#modules-pwd-et-grp--comptes-et-groupes-unix) |
+| Limites mémoire/CPU/descripteurs, consommation | [`resource`](#module-resource--limites-et-consommation-de-ressources) |
+| Verrous de fichiers, instance unique, descripteurs | [`fcntl`](#module-fcntl--verrous-de-fichiers-et-contrôle-des-descripteurs) |
+| Services, journaux, tâches planifiées | [systemd, journald, `syslog`, `cron`](#services-journaux-et-planification--systemd-journald-syslog-et-cron) |
+| Processus et ressources (portable) | [`psutil`](#module-psutil--processus-et-ressources-système) |
+
+**Principe directeur** : lire avant d'écrire, agir avec le **moindre privilège**, sauvegarder avant de modifier, journaliser, et **tester** sur une machine de test.
+
+
+## Lire `/proc` et `/sys` : l'état du noyau Linux
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://man7.org/linux/man-pages/man5/proc.5.html). **Exemples** exécutés sous **Linux avec Python 3.12** (conteneur de test : certaines informations, comme les capteurs ou systemd, y sont absentes).
+
+### Présentation
+
+Sous Linux, le noyau expose son état sous forme de **fichiers virtuels** : **`/proc`** (processus, mémoire, réseau, paramètres noyau) et **`/sys`** (périphériques, pilotes, interfaces réseau, alimentation, température). Ces fichiers n'existent pas sur le disque : leur contenu est **produit à la lecture**. Lire `/proc` et `/sys` avec `pathlib` ou `open()` est la méthode la plus directe, sans dépendance, pour obtenir des informations système ; c'est ce que font `ps`, `free`, `uptime` ou `psutil` en interne.
+
+```mermaid
+flowchart LR
+    S[Script Python] -->|open / Path.read_text| P["/proc : processus, mémoire, réseau, sysctl"]
+    S -->|open / Path.read_text| Y["/sys : périphériques, interfaces, capteurs"]
+    P --> K[Noyau Linux]
+    Y --> K
+```
+
+### Objectif
+
+Lire la **mémoire**, la **charge**, la **durée de fonctionnement**, les **processus** (ligne de commande, état, descripteurs, limites), les **connexions réseau** et les **compteurs d'interfaces** ; modifier un paramètre noyau (`sysctl`) ; connaître les **pièges** de ces fichiers (taille nulle, lectures non atomiques, vues différentes en conteneur).
+
+### Installation
+
+Aucune (stdlib : `pathlib`, `os`). Pour une API portable et plus riche : [`psutil`](#module-psutil--processus-et-ressources-système).
+
+### Importation
+
+```python
+from pathlib import Path
+import os
+```
+
+### Architecture et fonctionnement
+
+#### Principaux fichiers de `/proc`
+
+| Fichier | Contenu |
+|---|---|
+| `/proc/cpuinfo` | Processeurs logiques : `model name`, `cpu MHz`, `flags`… |
+| `/proc/meminfo` | Mémoire (`MemTotal`, `MemAvailable`, `SwapTotal`…) en **kB** |
+| `/proc/loadavg` | Charge sur 1, 5, 15 min ; processus exécutables/total ; dernier PID |
+| `/proc/uptime` | Secondes depuis le démarrage ; secondes d'inactivité cumulées |
+| `/proc/version`, `/proc/cmdline` | Version du noyau ; paramètres de démarrage |
+| `/proc/mounts` | Systèmes de fichiers montés |
+| `/proc/diskstats`, `/proc/partitions` | Compteurs et partitions des disques |
+| `/proc/net/dev`, `/proc/net/tcp`, `/proc/net/tcp6`, `/proc/net/udp`, `/proc/net/route`, `/proc/net/arp` | Réseau |
+| `/proc/sys/...` | Paramètres noyau (`sysctl`) : `kernel.hostname` = `/proc/sys/kernel/hostname` |
+| `/proc/<pid>/cmdline` | Arguments **séparés par des octets nuls** |
+| `/proc/<pid>/status` | État lisible : `Name`, `State`, `Uid`, `Gid`, `VmRSS`, `Threads`… |
+| `/proc/<pid>/stat`, `/proc/<pid>/statm` | État compact (temps CPU, pages mémoire) |
+| `/proc/<pid>/fd/`, `/proc/<pid>/cwd`, `/proc/<pid>/exe` | Descripteurs ouverts, répertoire courant, exécutable (liens symboliques) |
+| `/proc/<pid>/environ`, `/proc/<pid>/limits`, `/proc/<pid>/io`, `/proc/<pid>/maps` | Environnement, limites, E/S, cartographie mémoire |
+| `/proc/self/` | Le processus courant |
+
+#### Principaux fichiers de `/sys`
+
+| Chemin | Contenu |
+|---|---|
+| `/sys/class/net/<interface>/` | `address` (MAC), `operstate`, `mtu`, `speed`, `statistics/rx_bytes`, `tx_bytes`, `rx_errors`… |
+| `/sys/block/<disque>/size` | Taille en **secteurs de 512 octets** |
+| `/sys/devices/system/cpu/` | `online`, `cpu0/cpufreq/scaling_cur_freq` (kHz) |
+| `/sys/class/thermal/thermal_zone*/temp` | Température en **millidegrés Celsius** |
+| `/sys/class/power_supply/*/` | `capacity`, `status` (batterie) |
+| `/sys/class/dmi/id/` | Informations matérielles (`product_name`, `sys_vendor`) |
+
+#### Règles de lecture
+
+1. **Taille nulle** : `stat().st_size` vaut 0 : lire le fichier **en entier** (`read_text()`), ne pas se fier à la taille.
+2. **Instantané non atomique** : plusieurs fichiers lus à la suite peuvent être incohérents entre eux ; un processus peut **disparaître** entre le listage de `/proc` et la lecture (`FileNotFoundError`, `ProcessLookupError`).
+3. **Unités** : `kB` (1024 octets) dans `meminfo`, pages dans `statm` (`os.sysconf("SC_PAGE_SIZE")`), ticks d'horloge dans `stat` (`os.sysconf("SC_CLK_TCK")`), secteurs de 512 octets dans `/sys/block`.
+4. **Droits** : `/proc/<pid>/environ`, `fd`, `io`, `exe` d'un processus d'un autre utilisateur exigent des privilèges ; un montage avec `hidepid` masque les processus des autres utilisateurs.
+5. **Conteneurs** : `/proc` et `/sys` reflètent le noyau **hôte** avec des vues partielles (espaces de noms PID, cgroups) ; `/proc/meminfo`, `/proc/cpuinfo` ne montrent pas toujours les limites du conteneur (cgroups : `/sys/fs/cgroup/`).
+6. **Dépendance au noyau** : formats et noms de champs évoluent ; toujours analyser **par nom de champ**, jamais par position fixe quand l'alternative existe.
+
+### API complète et inventaire
+
+Il n'existe **pas d'API dédiée** : on emploie les outils génériques.
+
+| API | Usage |
+|---|---|
+| `Path("/proc/meminfo").read_text()` | Lire un fichier virtuel |
+| `Path("/proc").iterdir()` + `name.isdigit()` | Lister les PID |
+| `os.readlink("/proc/<pid>/exe")` / `Path.readlink()` | Résoudre un lien (exécutable, cwd, descripteurs) |
+| `os.sysconf("SC_PAGE_SIZE")`, `os.sysconf("SC_CLK_TCK")`, `os.sysconf_names` | Unités système |
+| `os.getloadavg()` | Charge moyenne **sans lire** `/proc/loadavg` |
+| `os.cpu_count()`, `os.sched_getaffinity(0)` | CPU logiques / CPU utilisables par ce processus |
+| `os.statvfs(chemin)`, `shutil.disk_usage(chemin)` | Espace disque |
+| `os.uname()`, `platform.freedesktop_os_release()` (3.10) | Noyau, distribution (`/etc/os-release`) |
+
+### Explication individuelle de chaque API
+
+#### Lire `/proc/meminfo`
+
+```python
+from pathlib import Path
+
+
+def meminfo():
+    """Retourne un dictionnaire {champ: valeur en octets (ou entier brut)}."""
+    infos = {}
+    for ligne in Path("/proc/meminfo").read_text().splitlines():
+        cle, _, reste = ligne.partition(":")
+        morceaux = reste.split()
+        valeur = int(morceaux[0])
+        if len(morceaux) > 1 and morceaux[1] == "kB":
+            valeur *= 1024
+        infos[cle] = valeur
+    return infos
+
+
+m = meminfo()
+print(f"mémoire totale : {m['MemTotal'] / 2**30:.2f} Gio")
+print(f"disponible     : {m['MemAvailable'] / 2**30:.2f} Gio")
+```
+
+**`MemAvailable`** (et non `MemFree`) estime la mémoire utilisable sans swap : c'est la valeur à surveiller.
+
+#### Charge, durée de fonctionnement
+
+```python
+import os
+from pathlib import Path
+
+print(os.getloadavg())                                      # (0.5, 0.4, 0.3)
+secondes = float(Path("/proc/uptime").read_text().split()[0])
+jours, reste = divmod(int(secondes), 86400)
+heures, reste = divmod(reste, 3600)
+print(f"en fonctionnement depuis {jours} j {heures} h {reste // 60} min")
+```
+
+Une charge **supérieure au nombre de CPU** (`os.cpu_count()`) indique une saturation.
+
+#### Processus : `/proc/<pid>/...`
+
+```python
+from pathlib import Path
+
+
+def lire_processus(pid):
+    base = Path(f"/proc/{pid}")
+    statut = {}
+    for ligne in (base / "status").read_text().splitlines():
+        cle, _, valeur = ligne.partition(":")
+        statut[cle] = valeur.strip()
+    cmd = (base / "cmdline").read_bytes().split(b"\0")
+    return {
+        "pid": pid,
+        "nom": statut["Name"],
+        "etat": statut["State"],
+        "uid": int(statut["Uid"].split()[0]),               # UID réel
+        "rss_kio": int(statut.get("VmRSS", "0 kB").split()[0]),
+        "commande": [a.decode(errors="replace") for a in cmd if a],
+    }
+
+
+print(lire_processus(1))
+```
+
+`cmdline` est vide pour les threads du noyau ; `VmRSS` est absent pour eux. Pour `stat`, le **nom du processus est entre parenthèses et peut contenir des espaces et des parenthèses** : découper avec `contenu.rsplit(")", 1)`.
+
+#### Lister les processus sans planter
+
+```python
+from pathlib import Path
+
+for dossier in Path("/proc").iterdir():
+    if not dossier.name.isdigit():
+        continue
+    try:
+        nom = (dossier / "comm").read_text().strip()
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        continue                                            # processus terminé ou inaccessible
+    print(dossier.name, nom)
+```
+
+#### Compteurs réseau : `/sys/class/net`
+
+```python
+from pathlib import Path
+
+for iface in sorted(Path("/sys/class/net").iterdir()):
+    stats = iface / "statistics"
+    rx = int((stats / "rx_bytes").read_text())
+    tx = int((stats / "tx_bytes").read_text())
+    etat = (iface / "operstate").read_text().strip()
+    print(f"{iface.name:10} {etat:8} rx={rx} tx={tx}")
+```
+
+Pour un **débit**, lire deux fois à intervalle fixe et diviser la différence par la durée.
+
+#### Connexions TCP : `/proc/net/tcp`
+
+Format : `sl local_address rem_address st ...` avec adresses **hexadécimales** (IPv4 en ordre d'octets de la machine) et état hexadécimal (`0A` = `LISTEN`, `01` = `ESTABLISHED`).
+
+```python
+import ipaddress
+import socket
+import struct
+from pathlib import Path
+
+
+def decoder(adresse_hex):
+    ip_hex, port_hex = adresse_hex.split(":")
+    ip = ipaddress.IPv4Address(socket.inet_ntoa(struct.pack("<I", int(ip_hex, 16))))
+    return str(ip), int(port_hex, 16)
+
+
+for ligne in Path("/proc/net/tcp").read_text().splitlines()[1:]:
+    champs = ligne.split()
+    if champs[3] == "0A":                                   # LISTEN
+        print("écoute sur", decoder(champs[1]))
+```
+
+(L'ordre d'octets `"<I"` convient aux machines little-endian, cas général x86/ARM.)
+
+#### Paramètres noyau (`sysctl`)
+
+```python
+from pathlib import Path
+import sys
+
+p = Path("/proc/sys/net/ipv4/ip_forward")
+print("routage IPv4 :", p.read_text().strip())
+try:
+    p.write_text("1\n")                                     # nécessite root ; non persistant
+except PermissionError:
+    print("écriture refusée : privilèges insuffisants", file=sys.stderr)
+```
+
+Une écriture dans `/proc/sys` **disparaît au redémarrage** ; la rendre persistante via `/etc/sysctl.d/*.conf` et `sysctl --system`.
+
+### Exemples pratiques
+
+#### 1. Rapport système sans dépendance
+
+```python
+import os
+import platform
+from pathlib import Path
+
+
+def mem():
+    d = {}
+    for ligne in Path("/proc/meminfo").read_text().splitlines():
+        k, _, v = ligne.partition(":")
+        d[k] = int(v.split()[0]) * 1024
+    return d
+
+
+m = mem()
+uptime = float(Path("/proc/uptime").read_text().split()[0])
+un = os.uname()
+print(f"noyau    : {un.sysname} {un.release} ({un.machine})")
+print(f"CPU      : {os.cpu_count()} logiques, charge {os.getloadavg()[0]:.2f}")
+print(f"mémoire  : {(m['MemTotal'] - m['MemAvailable']) / 2**20:.0f} / {m['MemTotal'] / 2**20:.0f} Mio utilisés")
+print(f"uptime   : {uptime / 3600:.1f} h")
+print(f"Python   : {platform.python_version()}")
+```
+
+#### 2. Les dix processus les plus gourmands en mémoire
+
+```python
+from pathlib import Path
+
+
+def rss_kio(pid_dir):
+    for ligne in (pid_dir / "status").read_text().splitlines():
+        if ligne.startswith("VmRSS:"):
+            return int(ligne.split()[1])
+    return 0
+
+
+lignes = []
+for d in Path("/proc").iterdir():
+    if d.name.isdigit():
+        try:
+            lignes.append((rss_kio(d), d.name, (d / "comm").read_text().strip()))
+        except (OSError, ValueError):
+            continue
+for rss, pid, nom in sorted(lignes, reverse=True)[:10]:
+    print(f"{rss / 1024:8.1f} Mio  pid {pid:>6}  {nom}")
+```
+
+#### 3. Surveillance du débit d'une interface
+
+```python
+import time
+from pathlib import Path
+
+
+def octets(iface):
+    base = Path("/sys/class/net") / iface / "statistics"
+    return int((base / "rx_bytes").read_text()), int((base / "tx_bytes").read_text())
+
+
+iface = "lo"
+rx1, tx1 = octets(iface)
+time.sleep(1.0)
+rx2, tx2 = octets(iface)
+print(f"{iface} : réception {(rx2 - rx1) / 1024:.1f} Kio/s, émission {(tx2 - tx1) / 1024:.1f} Kio/s")
+```
+
+#### 4. Nombre de descripteurs ouverts et limite associée
+
+```python
+import os
+from pathlib import Path
+
+pid = os.getpid()
+ouverts = len(list(Path(f"/proc/{pid}/fd").iterdir()))
+for ligne in Path(f"/proc/{pid}/limits").read_text().splitlines():
+    if ligne.startswith("Max open files"):
+        print(ouverts, "ouverts ;", ligne)
+```
+
+### Cas d'utilisation réels
+
+Agents de supervision légers, scripts de diagnostic (mémoire, charge, disques), détection de fuites de descripteurs, inventaire matériel, lecture de capteurs (température, batterie), vérification de paramètres de durcissement (`sysctl`), analyse de ports en écoute sans outil externe.
+
+### Spécificités Windows
+
+Absents : `/proc` et `/sys` n'existent pas. Équivalents : `psutil` (portable), `wmi`/CIM, compteurs de performance ; voir la catégorie [Administration Windows avec Python](#administration-windows-avec-python). Sous **WSL2**, ils existent (noyau Linux). macOS n'a pas non plus `/proc`.
+
+### Spécificités Linux
+
+- **cgroups v2** : `/sys/fs/cgroup/` expose les limites et la consommation des conteneurs et services (`memory.max`, `memory.current`, `cpu.stat`).
+- Disponibilité et format dépendent de la **version du noyau** et de la configuration (`CONFIG_*`) ; ne pas supposer l'existence d'un fichier (`Path.exists()`).
+- `hidepid` (option de montage de `/proc`) cache les processus des autres utilisateurs ; en conteneur, seuls les processus de l'espace de noms PID sont visibles.
+- `/proc/<pid>/mem`, `/proc/kcore` : accès **sensible** (lecture mémoire d'un processus) ; non traités ici.
+
+### Sécurité
+
+1. **Fuite d'informations** : `cmdline`, `environ` et `maps` peuvent contenir des **secrets** (mots de passe passés en argument, variables d'environnement) ; ne pas les journaliser ni les exposer par une API.
+2. **Chemins construits à partir d'une entrée** : valider un PID (`isdigit`) et un nom d'interface (`Path.name`, pas de `/` ni `..`) avant de construire un chemin.
+3. **Écriture** : n'écrire dans `/proc/sys` ou `/sys` que des valeurs **validées** et connues ; une valeur erronée peut déstabiliser le système (`panic`, réseau coupé). Nécessite des privilèges : appliquer le **principe du moindre privilège**.
+4. **Conditions de concurrence** : un PID peut être réutilisé entre deux lectures (*PID reuse*) ; ne pas tuer un processus identifié uniquement par un PID ancien (comparer `starttime`, ou utiliser `pidfd`).
+5. **Lecture non fiable** : traiter ces contenus comme des données externes (analyse défensive, exceptions).
+
+### Performance
+
+- Lire `/proc` est peu coûteux, mais **parcourir tous les processus** à haute fréquence l'est ; mettre en cache et limiter la fréquence.
+- Éviter `subprocess.run(["ps", ...])` dans une boucle : lire directement `/proc`.
+- `read_text()` d'un fichier virtuel est rapide ; ouvrir/fermer 1 000 fichiers par seconde reste raisonnable.
+- Pour de gros volumes de processus, `psutil.process_iter` et `Process.oneshot()` minimisent les lectures redondantes.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| API portable processus/CPU/mémoire/disques/réseau | `psutil` |
+| Charge, CPU, disque sans `/proc` | `os.getloadavg`, `os.cpu_count`, `shutil.disk_usage` |
+| Informations de distribution | `platform.freedesktop_os_release()`, `distro` |
+| Tableau de bord | `htop`, `glances`, `btop` |
+| Métriques exportées | `prometheus_client` + `node_exporter` |
+| Événements du noyau | `pyudev` (udev), `inotify` (`inotify_simple`, `watchdog`) |
+
+### Comparaisons
+
+| Critère | Lecture directe `/proc` | `psutil` | `subprocess` + `ps`/`free` |
+|---|---|---|---|
+| Dépendance | Aucune | Paquet tiers | Outils système |
+| Portabilité | Linux seul | **Linux, Windows, macOS, BSD** | Variable (options différentes) |
+| Fiabilité du format | À gérer soi-même | **Abstraite** | Texte fragile |
+| Performance | **Très bonne** | Très bonne | Mauvaise (processus lancé) |
+
+### Références officielles
+
+**Références** : https://man7.org/linux/man-pages/man5/proc.5.html · https://docs.kernel.org/filesystems/proc.html · https://docs.kernel.org/admin-guide/sysfs-rules.html · https://docs.kernel.org/admin-guide/cgroup-v2.html · https://docs.python.org/3/library/pathlib.html
+
+## Modules `pwd` et `grp` : comptes et groupes Unix
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/pwd.html). **Exemples** exécutés sous **Linux avec Python 3.12** (conteneur de test : certaines informations, comme les capteurs ou systemd, y sont absentes).
+
+### Présentation
+
+`pwd` donne accès à la **base des comptes utilisateurs** (`/etc/passwd` et, via NSS, LDAP, SSSD, NIS…) et `grp` à la **base des groupes** (`/etc/group`…). Ils permettent de convertir **nom ↔ identifiant** (UID, GID), de retrouver le répertoire personnel et l'interpréteur de commandes d'un compte et de lister les membres d'un groupe. Ces modules sont **propres à Unix** (Linux, macOS, BSD) ; ils n'existent pas sous Windows.
+
+### Objectif
+
+Résoudre noms et identifiants, auditer les comptes (UID 0, comptes sans interpréteur de connexion, groupes privilégiés), calculer les groupes d'un utilisateur, vérifier la propriété de fichiers (`os.stat().st_uid`), préparer l'abaissement de privilèges d'un service.
+
+### Installation
+
+Aucune (stdlib, Unix). **Retirés en Python 3.13** : `spwd` (base `shadow`) et `crypt` (hachage de mots de passe Unix) ; pour les mots de passe, voir `hashlib.scrypt`, `hashlib.pbkdf2_hmac`, `bcrypt`, `argon2-cffi`.
+
+### Importation
+
+```python
+import pwd
+import grp
+import os
+```
+
+### Architecture et fonctionnement
+
+Les deux modules interrogent la **bibliothèque C** (`getpwnam`, `getpwuid`, `getgrnam`…), donc le service de noms (*Name Service Switch*, `/etc/nsswitch.conf`) : les comptes **locaux** et **distants** (annuaire d'entreprise) sont vus de la même façon. Conséquence : `getpwall()`/`getgrall()` peuvent retourner **une liste incomplète** (un annuaire n'énumère pas toujours ses comptes) ; interroger par **nom** ou **UID** est fiable.
+
+#### Entrée de `pwd` (`struct_passwd`, tuple nommé)
+
+| Index | Attribut | Contenu |
+|---|---|---|
+| 0 | `pw_name` | Nom de connexion |
+| 1 | `pw_passwd` | Mot de passe (en pratique `x` ou `*` : haché dans `shadow`) |
+| 2 | `pw_uid` | Identifiant numérique |
+| 3 | `pw_gid` | Groupe principal (numérique) |
+| 4 | `pw_gecos` | Nom complet / commentaire |
+| 5 | `pw_dir` | Répertoire personnel |
+| 6 | `pw_shell` | Interpréteur de connexion |
+
+#### Entrée de `grp` (`struct_group`)
+
+| Index | Attribut | Contenu |
+|---|---|---|
+| 0 | `gr_name` | Nom du groupe |
+| 1 | `gr_passwd` | Mot de passe de groupe (obsolète) |
+| 2 | `gr_gid` | Identifiant numérique |
+| 3 | `gr_mem` | Liste des **membres secondaires** (ne contient **pas** les utilisateurs dont c'est le groupe principal) |
+
+#### Exceptions
+
+`KeyError` : nom ou identifiant inconnu (le message le précise) ; `TypeError` : mauvais type d'argument ; `OverflowError` : UID/GID hors plage.
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `pwd.getpwnam(nom)` | Entrée par **nom** |
+| `pwd.getpwuid(uid)` | Entrée par **UID** |
+| `pwd.getpwall()` | Toutes les entrées visibles (liste) |
+| `grp.getgrnam(nom)` | Groupe par **nom** |
+| `grp.getgrgid(gid)` | Groupe par **GID** |
+| `grp.getgrall()` | Tous les groupes visibles |
+| `os.getuid()`, `os.geteuid()`, `os.getgid()`, `os.getegid()`, `os.getgroups()` | Identités du **processus courant** |
+| `os.getgrouplist(nom, gid)` | **Tous** les GID d'un utilisateur (principal + secondaires) |
+| `os.initgroups(nom, gid)`, `os.setgroups(liste)`, `os.setgid()`, `os.setuid()` | Abaisser les privilèges (root) |
+| `getpass.getuser()` | Nom de l'utilisateur courant (variables d'environnement puis `pwd`) |
+
+### Explication individuelle de chaque API
+
+```python
+import pwd
+import grp
+import os
+
+racine = pwd.getpwnam("root")
+print(racine.pw_uid, racine.pw_dir, racine.pw_shell)      # 0 /root /bin/bash
+courant = pwd.getpwuid(os.getuid())
+print("utilisateur courant :", courant.pw_name)
+print("groupe principal   :", grp.getgrgid(courant.pw_gid).gr_name)
+```
+
+#### Gérer l'inconnu
+
+```python
+import pwd
+import sys
+
+def nom_utilisateur(uid):
+    try:
+        return pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return str(uid)               # fichier appartenant à un compte supprimé : afficher le numéro
+
+print(nom_utilisateur(0), nom_utilisateur(54321))
+try:
+    pwd.getpwnam("utilisateur-inexistant")
+except KeyError as e:
+    print(e, file=sys.stderr)
+```
+
+#### Tous les groupes d'un utilisateur
+
+`gr_mem` ne liste pas le groupe **principal** : utiliser `os.getgrouplist`.
+
+```python
+import grp
+import os
+import pwd
+
+def groupes_de(nom):
+    u = pwd.getpwnam(nom)
+    return sorted(grp.getgrgid(g).gr_name for g in os.getgrouplist(nom, u.pw_gid))
+
+print(groupes_de("root"))
+```
+
+### Exemples pratiques
+
+#### 1. Utilisateurs « humains » (comptes interactifs)
+
+```python
+import pwd
+
+SANS_CONNEXION = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"}
+for u in sorted(pwd.getpwall(), key=lambda e: e.pw_uid):
+    if (u.pw_uid >= 1000 or u.pw_uid == 0) and u.pw_shell not in SANS_CONNEXION:
+        print(f"{u.pw_uid:>6}  {u.pw_name:<16} {u.pw_shell}")
+```
+
+Le seuil `1000` est la convention de nombreuses distributions ; il est défini dans `/etc/login.defs` (`UID_MIN`).
+
+#### 2. Audit de comptes : plusieurs comptes UID 0, comptes système avec interpréteur
+
+```python
+import pwd
+import sys
+
+admins = [u.pw_name for u in pwd.getpwall() if u.pw_uid == 0]
+if admins != ["root"]:
+    print("ALERTE : comptes avec UID 0 :", admins, file=sys.stderr)
+else:
+    print("un seul compte UID 0 : root")
+
+SANS = {"/usr/sbin/nologin", "/sbin/nologin", "/bin/false", "/usr/bin/false"}
+for u in pwd.getpwall():
+    if 0 < u.pw_uid < 1000 and u.pw_shell not in SANS:
+        print(f"compte système avec interpréteur : {u.pw_name} ({u.pw_shell})", file=sys.stderr)
+print("audit terminé")
+```
+
+#### 3. Propriétaire d'un répertoire et droits d'écriture du groupe
+
+```python
+import grp
+import os
+import pwd
+import stat
+
+chemin = "/tmp"
+st = os.stat(chemin)
+print("propriétaire :", pwd.getpwuid(st.st_uid).pw_name)
+print("groupe       :", grp.getgrgid(st.st_gid).gr_name)
+print("droits       :", stat.filemode(st.st_mode))
+print("écriture par le groupe :", bool(st.st_mode & stat.S_IWGRP))
+```
+
+#### 4. Abaisser les privilèges (démon lancé en root)
+
+```python
+import os
+import pwd
+
+
+def abaisser_privileges(nom):
+    """À appeler en root, après les opérations privilégiées (ouverture de port < 1024, fichiers)."""
+    if os.getuid() != 0:
+        return False
+    u = pwd.getpwnam(nom)
+    os.initgroups(nom, u.pw_gid)    # 1) groupes secondaires
+    os.setgid(u.pw_gid)             # 2) GID AVANT l'UID (sinon plus le droit de le changer)
+    os.setuid(u.pw_uid)             # 3) UID en dernier : irréversible
+    return True
+
+
+print("fonction définie ; appel non effectué dans cet exemple")
+```
+
+L'ordre **groupes, GID, UID** est impératif ; après `setuid`, vérifier qu'on **ne peut plus** redevenir root (`os.setuid(0)` doit lever `PermissionError`).
+
+### Cas d'utilisation réels
+
+Audit de comptes et de permissions, rapports de propriété de fichiers (quotas, nettoyage), outils d'administration (création/désactivation de comptes via `useradd`, `usermod` par `subprocess`), démons qui abandonnent leurs privilèges, scripts d'installation qui adaptent les droits.
+
+### Spécificités Windows
+
+**Indisponibles** (`ModuleNotFoundError`). Équivalents : `getpass.getuser()`, `os.getlogin()`, `win32net.NetUserEnum`, `win32security.LookupAccountName`, PowerShell `Get-LocalUser` / `Get-LocalGroup` ; voir [Administration Windows avec Python](#administration-windows-avec-python).
+
+### Spécificités Linux
+
+- Résolution via **NSS** (`/etc/nsswitch.conf`) : fichiers locaux, SSSD, LDAP, systemd-userdbd.
+- **Mots de passe hachés** dans `/etc/shadow` (lecture réservée à root). `spwd` ayant été retiré en 3.13, lire le fichier directement (champ 2 : `!` ou `*` = verrouillé, vide = **aucun mot de passe**) ou passer par `getent shadow`.
+- **Création et modification de comptes** : `useradd`, `usermod`, `userdel`, `chpasswd`, `adduser` via `subprocess` (liste d'arguments, jamais de mot de passe en ligne de commande visible par `ps`).
+- `getent passwd`, `getent group` : équivalent ligne de commande, utile pour tester NSS.
+- **UID/GID de conteneurs** : l'espace de noms utilisateur peut décaler les identifiants.
+
+### Sécurité
+
+1. **Seul root** peut changer d'identité (`setuid`, `setgid`) ; un démon doit **abandonner** ses privilèges dès que possible et en **vérifier** l'irréversibilité.
+2. Ne **jamais** exécuter en root un script modifiable par un utilisateur ordinaire.
+3. **Validation** des noms de comptes avant de les passer à `useradd` : expression régulière stricte (`^[a-z_][a-z0-9_-]{0,31}$`), pas d'entrée libre.
+4. Ne **pas stocker ni journaliser** de mots de passe ; ne pas les passer en argument de commande.
+5. Contrôler les comptes **sans mot de passe**, **UID 0 multiples**, groupes `sudo`/`wheel` : indicateurs classiques d'une compromission ou d'une mauvaise configuration.
+6. `pw_gecos` et noms de comptes sont des **données externes** (annuaire) : les échapper avant affichage dans une page Web ou une commande.
+
+### Performance
+
+- `getpwnam`/`getpwuid` sont rapides (cache `nscd`/`sssd`) ; `getpwall()` sur un **annuaire d'entreprise** peut être lent ou énorme : éviter de l'appeler en boucle.
+- Mettre en cache les résolutions UID → nom dans un rapport portant sur des milliers de fichiers (`functools.lru_cache`).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Lecture directe de `/etc/passwd` | `Path("/etc/passwd")` (comptes locaux uniquement) |
+| Résolution via NSS en ligne de commande | `getent passwd`, `getent group` |
+| Informations de session | `psutil.users()`, `who`, `loginctl` |
+| Gestion de comptes | `useradd`/`usermod` (`subprocess`), Ansible `user` |
+| Authentification | PAM (`python-pam`), LDAP (`ldap3`) |
+| Hachage de mots de passe | `hashlib.scrypt`, `argon2-cffi`, `bcrypt` |
+
+### Comparaisons
+
+| Besoin | `pwd`/`grp` | Lecture de `/etc/passwd` | `getent` |
+|---|---|---|---|
+| Comptes locaux | Oui | Oui | Oui |
+| Comptes d'annuaire (LDAP/SSSD) | **Oui** | Non | **Oui** |
+| Dépendance | Aucune | Aucune | Processus externe |
+| Fiabilité | **Haute** | Moyenne | Haute |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/pwd.html · https://docs.python.org/3/library/grp.html · https://docs.python.org/3/library/os.html#os.getgrouplist · https://man7.org/linux/man-pages/man5/nsswitch.conf.5.html · https://docs.python.org/3/whatsnew/3.13.html (retrait de `spwd` et `crypt`)
+
+## Module `resource` : limites et consommation de ressources
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/resource.html). **Exemples** exécutés sous **Linux avec Python 3.12** (conteneur de test : certaines informations, comme les capteurs ou systemd, y sont absentes).
+
+### Présentation
+
+`resource` (Unix) permet de **lire et fixer les limites de ressources** d'un processus (nombre de descripteurs, taille mémoire, temps CPU, taille de fichiers créés, nombre de processus…) et de mesurer la **consommation** (temps CPU, pic de mémoire, défauts de pages, changements de contexte). Ce sont les limites que le shell règle avec `ulimit`.
+
+Chaque limite a deux valeurs : une limite **souple** (*soft*, appliquée par le noyau) et une limite **dure** (*hard*, plafond que la limite souple ne peut dépasser). Un processus ordinaire peut **abaisser** la limite dure (irréversible) et ajuster la souple jusqu'à la dure ; seul **root** (`CAP_SYS_RESOURCE`) peut **relever** la limite dure.
+
+### Objectif
+
+Relever la limite de descripteurs d'un serveur, **plafonner** la mémoire ou le temps CPU d'un traitement, mesurer le **pic de mémoire** d'une fonction, confiner un processus enfant, diagnostiquer `Too many open files` ou `MemoryError`.
+
+### Installation
+
+Aucune (stdlib, **Unix uniquement**).
+
+### Importation
+
+```python
+import resource
+```
+
+### Architecture et fonctionnement
+
+#### Limites principales
+
+| Constante | `ulimit` | Signification | Effet du dépassement |
+|---|---|---|---|
+| `RLIMIT_NOFILE` | `-n` | Descripteurs ouverts | `OSError: [Errno 24] Too many open files` |
+| `RLIMIT_AS` | `-v` | Espace d'adressage virtuel (octets) | `MemoryError` / échec d'allocation |
+| `RLIMIT_DATA` | `-d` | Segment de données | échec d'allocation |
+| `RLIMIT_STACK` | `-s` | Pile | `SIGSEGV` |
+| `RLIMIT_CPU` | `-t` | Temps CPU (secondes) | `SIGXCPU` puis `SIGKILL` à la limite dure |
+| `RLIMIT_FSIZE` | `-f` | Taille maximale d'un fichier créé | `SIGXFSZ` (Python l'ignore : `OSError`) |
+| `RLIMIT_NPROC` | `-u` | Processus/threads de l'utilisateur | `OSError` (`EAGAIN`) à `fork`/`Thread` |
+| `RLIMIT_CORE` | `-c` | Taille des fichiers *core* | `0` = pas de core dump |
+| `RLIMIT_MEMLOCK` | `-l` | Mémoire verrouillée | échec de `mlock` |
+| `RLIMIT_RSS` | `-m` | Mémoire résidente | souvent **ignorée** par Linux |
+| `RLIMIT_MSGQUEUE`, `RLIMIT_NICE`, `RLIMIT_RTPRIO`, `RLIMIT_SIGPENDING` | | Linux : files de messages, priorité, temps réel, signaux en attente | |
+| `RLIM_INFINITY` | `unlimited` | Valeur « sans limite » (`-1`) | |
+
+#### Mesures (`getrusage`)
+
+`resource.getrusage(qui)` avec `RUSAGE_SELF`, `RUSAGE_CHILDREN` (enfants **terminés et attendus**), `RUSAGE_THREAD` (Linux) retourne `ru_utime` (CPU utilisateur, s), `ru_stime` (CPU noyau, s), `ru_maxrss` (pic de mémoire résidente : **kio sous Linux, octets sous macOS**), `ru_minflt`/`ru_majflt` (défauts de pages), `ru_inblock`/`ru_oublock` (blocs lus/écrits), `ru_nvcsw`/`ru_nivcsw` (changements de contexte volontaires/involontaires).
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `getrlimit(ressource)` | `(souple, dure)` |
+| `setrlimit(ressource, (souple, dure))` | Fixe les limites ; `ValueError` si valeurs invalides ; `PermissionError` si on tente de relever la dure sans privilège |
+| `prlimit(pid, ressource, limites=None)` | Lit/fixe les limites d'**un autre processus** (Linux ≥ 2.6.36, Python 3.4) |
+| `getrusage(qui)` | Consommation (`struct_rusage`) |
+| `getpagesize()` | Taille de page mémoire (octets) |
+| `error` | Alias de `OSError` |
+
+### Explication individuelle de chaque API
+
+#### `getrlimit` / `setrlimit`
+
+```python
+import resource
+
+souple, dure = resource.getrlimit(resource.RLIMIT_NOFILE)
+print("descripteurs : souple", souple, "dure", dure)
+
+resource.setrlimit(resource.RLIMIT_NOFILE, (min(dure, 4096) if dure != resource.RLIM_INFINITY else 4096, dure))
+print("nouvelle souple :", resource.getrlimit(resource.RLIMIT_NOFILE)[0])
+```
+
+La limite souple **ne peut pas dépasser** la dure ; fixer une valeur supérieure lève `ValueError`.
+
+#### `getrusage`
+
+```python
+import resource
+
+def pic_memoire_mio():
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024      # Linux : kio -> Mio
+
+avant = pic_memoire_mio()
+donnees = [bytearray(1024) for _ in range(20000)]                           # environ 20 Mio
+apres = pic_memoire_mio()
+print(f"pic de mémoire : {avant:.0f} -> {apres:.0f} Mio")
+```
+
+#### `prlimit` (Linux)
+
+```python
+import os
+import resource
+
+if hasattr(resource, "prlimit"):
+    print(resource.prlimit(os.getpid(), resource.RLIMIT_CORE))          # lecture
+    # resource.prlimit(pid_autre, resource.RLIMIT_AS, (2**30, 2**30))   # fixe pour un autre processus (privilèges)
+```
+
+### Exemples pratiques
+
+#### 1. Relever au maximum la limite de descripteurs au démarrage d'un serveur
+
+```python
+import resource
+import sys
+
+
+def relever_nofile(cible=65536):
+    souple, dure = resource.getrlimit(resource.RLIMIT_NOFILE)
+    plafond = dure if dure != resource.RLIM_INFINITY else cible
+    nouvelle = min(cible, plafond)
+    if souple < nouvelle:
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (nouvelle, dure))
+        except (ValueError, OSError) as e:
+            print(f"impossible de relever la limite : {e}", file=sys.stderr)
+    return resource.getrlimit(resource.RLIMIT_NOFILE)
+
+
+print(relever_nofile())
+```
+
+#### 2. Confiner un processus enfant (mémoire et temps CPU)
+
+```python
+import resource
+import subprocess
+import sys
+
+CODE_ENFANT = """
+import resource, sys
+resource.setrlimit(resource.RLIMIT_AS, (200 * 1024 * 1024, 200 * 1024 * 1024))
+try:
+    x = bytearray(500 * 1024 * 1024)
+except MemoryError:
+    print("MemoryError : limite de 200 Mio respectée", file=sys.stderr)
+    sys.exit(3)
+"""
+
+res = subprocess.run([sys.executable, "-c", CODE_ENFANT], capture_output=True, text=True)
+print("code de retour :", res.returncode)
+print(res.stderr.strip(), file=sys.stderr)
+```
+
+Placer l'appel à `setrlimit` **dans l'enfant** (ici, en tête du code lancé) évite `preexec_fn`, déconseillé avec des threads. Pour confiner **n'importe quel programme**, utiliser la commande `prlimit --as=… --cpu=… programme` ou les unités systemd (`MemoryMax=`, `CPUQuota=`, `LimitNOFILE=`).
+
+#### 3. Limite de temps CPU avec signal
+
+```python
+import resource
+import signal
+import sys
+
+
+def trop_long(signum, frame):
+    print("limite de temps CPU atteinte", file=sys.stderr)
+    raise SystemExit(4)
+
+
+signal.signal(signal.SIGXCPU, trop_long)
+souple, dure = resource.getrlimit(resource.RLIMIT_CPU)
+resource.setrlimit(resource.RLIMIT_CPU, (1, dure))          # 1 s de CPU (souple)
+try:
+    while True:                                              # boucle de calcul pur
+        pass
+except SystemExit as e:
+    print("sortie avec le code", e.code)
+```
+
+La limite **souple** envoie `SIGXCPU` (récupérable) ; la dure envoie `SIGKILL`. Le décompte porte sur le **temps CPU**, pas sur l'heure réelle.
+
+#### 4. Mesurer le coût d'une fonction
+
+```python
+import resource
+import time
+
+
+def mesurer(f, *args):
+    r0 = resource.getrusage(resource.RUSAGE_SELF)
+    t0 = time.perf_counter()
+    f(*args)
+    r1 = resource.getrusage(resource.RUSAGE_SELF)
+    return {
+        "mur_s": round(time.perf_counter() - t0, 3),
+        "cpu_utilisateur_s": round(r1.ru_utime - r0.ru_utime, 3),
+        "cpu_noyau_s": round(r1.ru_stime - r0.ru_stime, 3),
+        "pic_mem_Mio": round(r1.ru_maxrss / 1024),
+    }
+
+
+print(mesurer(sum, range(5_000_000)))
+```
+
+### Cas d'utilisation réels
+
+Serveurs (relèvement de `NOFILE`), exécution de tâches non fiables (plafonds mémoire/CPU), tests de robustesse (simuler « disque plein » avec `RLIMIT_FSIZE`), désactivation des *core dumps* contenant des secrets (`RLIMIT_CORE` à 0), profilage léger (CPU, pic mémoire).
+
+### Spécificités Windows
+
+**Indisponible** (`ModuleNotFoundError`). Équivalents : objets *Job* Windows (limites de mémoire/CPU, via `pywin32` : `win32job`), `psutil.Process.nice()`, compteurs de performance ; voir [Administration Windows avec Python](#administration-windows-avec-python).
+
+### Spécificités Linux
+
+- **`ru_maxrss` en kio** (macOS : octets) ; `RLIMIT_RSS` est **sans effet** sur Linux moderne (utiliser `RLIMIT_AS` ou les **cgroups** `memory.max`).
+- `RLIMIT_AS` limite l'espace **virtuel** : de nombreux programmes (JVM, extensions, bibliothèques mappant de grands fichiers) réservent beaucoup plus que leur mémoire réelle et échouent.
+- Limites héritées par les **enfants** ; limites d'un service : `LimitNOFILE=` dans l'unité systemd, `/etc/security/limits.conf` (sessions PAM), `/proc/<pid>/limits` pour les consulter.
+- `prlimit` agit sur un autre processus (droits requis).
+- Les **cgroups v2** (`/sys/fs/cgroup`, `systemd-run --scope -p MemoryMax=…`) sont préférables pour limiter un **groupe** de processus.
+
+### Sécurité
+
+1. **Déni de service** : plafonner mémoire, CPU, processus et taille de fichiers des tâches exécutant des **entrées non fiables**.
+2. `RLIMIT_CORE = 0` pour qu'un plantage ne **dépose pas de secrets** (clés, mots de passe) dans un fichier *core*.
+3. Les limites **ne sont pas une isolation** : un processus confiné garde les droits de son utilisateur ; combiner avec comptes dédiés, `seccomp`, espaces de noms, conteneurs.
+4. **Abaisser** les limites avant d'abandonner les privilèges ; une limite dure abaissée est **irréversible** pour un processus non privilégié.
+5. Surveiller `RLIMIT_NPROC` : une *fork bomb* est stoppée par une limite basse.
+
+### Performance
+
+- `getrlimit`/`setrlimit` sont des appels système bon marché.
+- Une limite `NOFILE` trop basse limite le débit des serveurs à nombreuses connexions ; trop haute : consommation mémoire noyau.
+- `getrusage` mesure sans surcoût notable (préférer à `psutil` pour son propre processus).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Limiter un groupe de processus | cgroups v2, `systemd-run`, unités systemd |
+| Limiter une commande externe | `prlimit`, `ulimit` (shell), `timeout` |
+| Délai en temps réel | `subprocess.run(timeout=)`, `signal.alarm`, `asyncio.timeout` |
+| Mesure détaillée | `psutil`, `tracemalloc`, `cProfile`, `memray` |
+| Isolation forte | conteneurs, `bubblewrap`, `firejail`, `seccomp` |
+
+### Comparaisons
+
+| Besoin | `resource` | cgroups / systemd | `psutil` |
+|---|---|---|---|
+| Portée | Un processus (et ses enfants) | Un groupe de processus | Lecture/ajustements d'un processus |
+| Mémoire réelle | Non (virtuelle) | **Oui** | Lecture |
+| Privilèges | Aucun pour abaisser | Souvent root/systemd | Variables |
+| Portabilité | Unix | Linux | **Multi-plateformes** |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/resource.html · https://man7.org/linux/man-pages/man2/getrlimit.2.html · https://man7.org/linux/man-pages/man1/prlimit.1.html · https://www.freedesktop.org/software/systemd/man/systemd.exec.html
+
+## Module `fcntl` : verrous de fichiers et contrôle des descripteurs
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/fcntl.html). **Exemples** exécutés sous **Linux avec Python 3.12** (conteneur de test : certaines informations, comme les capteurs ou systemd, y sont absentes).
+
+### Présentation
+
+`fcntl` (Unix) expose les appels système **`fcntl()`**, **`ioctl()`**, **`flock()`** et **`lockf()`** : verrouiller un fichier entre processus, modifier les **attributs d'un descripteur** (non bloquant, fermeture à l'exécution), ajuster la taille d'un tube. Son usage d'administration le plus courant est le **verrou de fichier** : empêcher deux exécutions simultanées d'un script (cron, sauvegarde) ou protéger l'écriture d'un fichier partagé.
+
+### Objectif
+
+Garantir l'**exécution unique** d'un programme, sérialiser l'accès à un fichier entre processus, passer un descripteur en mode **non bloquant**, empêcher l'héritage d'un descripteur par les enfants (`FD_CLOEXEC`), régler la taille d'un tube.
+
+### Installation
+
+Aucune (stdlib, **Unix uniquement**).
+
+### Importation
+
+```python
+import fcntl
+import os
+```
+
+### Architecture et fonctionnement
+
+#### Deux familles de verrous
+
+| | `flock(fd, op)` | `lockf(fd, cmd, len, start, whence)` (verrous POSIX) |
+|---|---|---|
+| Portée | **Fichier entier** | **Région** d'un fichier |
+| Propriétaire du verrou | La **description de fichier ouverte** (partagée après `fork`/`dup`) | Le **processus** |
+| Libération | Fermeture de **toutes** les copies du descripteur, ou `LOCK_UN` | Fermeture de **n'importe quel** descripteur du fichier par le processus (piège classique) |
+| Threads | Un verrou par description : deux `open()` distincts se bloquent, même dans un seul processus | **Aucune exclusion entre threads** d'un même processus |
+| Système de fichiers réseau | Dépend du serveur (NFS : émulé par des verrous POSIX) | Pris en charge par NFS (`lockd`) |
+
+Les verrous sont **consultatifs** (*advisory*) : ils n'ont d'effet que si **tous** les programmes concernés les demandent ; rien n'empêche un autre processus d'écrire sans verrou.
+
+#### Constantes de `flock` et `lockf`
+
+| Constante | Sens |
+|---|---|
+| `LOCK_SH` | Verrou **partagé** (lecteurs) |
+| `LOCK_EX` | Verrou **exclusif** (écrivain) |
+| `LOCK_UN` | Libération |
+| `LOCK_NB` | Non bloquant : lève `BlockingIOError` (`OSError`, `EAGAIN`/`EACCES`) si le verrou est pris |
+| `LOCK_MAND`, `LOCK_READ`, `LOCK_WRITE`, `LOCK_RW` | Verrous obligatoires Linux (**obsolètes**, ignorés par les noyaux récents) |
+
+#### Commandes de `fcntl`
+
+| Constante | Rôle |
+|---|---|
+| `F_GETFD` / `F_SETFD` avec `FD_CLOEXEC` | Fermer le descripteur à l'`exec` |
+| `F_GETFL` / `F_SETFL` avec `os.O_NONBLOCK`, `os.O_APPEND` | Drapeaux d'état du fichier |
+| `F_DUPFD`, `F_DUPFD_CLOEXEC` | Dupliquer vers un descripteur ≥ n |
+| `F_GETLK`, `F_SETLK`, `F_SETLKW` | Verrous POSIX (utilisés par `lockf`) |
+| `F_GETPIPE_SZ` / `F_SETPIPE_SZ` | Taille d'un tube (Linux) |
+| `F_GETLEASE`, `F_SETLEASE`, `F_NOTIFY`, `F_ADD_SEALS`… | Baux, notifications, scellés (Linux) |
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `fcntl.flock(fd, op)` | Verrou sur fichier entier |
+| `fcntl.lockf(fd, cmd, len=0, start=0, whence=0)` | Verrou POSIX sur une région ; `cmd` : `LOCK_SH`, `LOCK_EX`, `LOCK_UN` (+ `LOCK_NB`) ; `len=0` : jusqu'à la fin |
+| `fcntl.fcntl(fd, cmd, arg=0)` | Commande sur un descripteur |
+| `fcntl.ioctl(fd, requête, arg=0, mutate_flag=True)` | Contrôle d'un périphérique |
+| `fd` | Entier **ou** objet avec `fileno()` |
+
+### Explication individuelle de chaque API
+
+#### `flock`
+
+```python
+import fcntl
+
+with open("/tmp/demo.lock", "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)           # bloque tant qu'un autre processus détient le verrou
+    print("verrou exclusif obtenu")
+    fcntl.flock(f, fcntl.LOCK_UN)           # facultatif : la fermeture libère aussi
+```
+
+#### Verrou non bloquant
+
+```python
+import fcntl
+import sys
+
+f1 = open("/tmp/demo2.lock", "w")
+f2 = open("/tmp/demo2.lock", "w")           # autre description de fichier : se bloque, même dans ce processus
+fcntl.flock(f1, fcntl.LOCK_EX | fcntl.LOCK_NB)
+try:
+    fcntl.flock(f2, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    print("déjà verrouillé", file=sys.stderr)
+f1.close()
+f2.close()
+```
+
+#### `lockf` : région d'un fichier
+
+```python
+import fcntl
+import os
+
+fd = os.open("/tmp/demo3.dat", os.O_RDWR | os.O_CREAT)
+fcntl.lockf(fd, fcntl.LOCK_EX, 10, 0, os.SEEK_SET)      # octets 0 à 9
+fcntl.lockf(fd, fcntl.LOCK_UN, 10, 0, os.SEEK_SET)
+os.close(fd)
+```
+
+#### Mode non bloquant et fermeture à l'exécution
+
+```python
+import fcntl
+import os
+
+r, w = os.pipe()
+flags = fcntl.fcntl(r, fcntl.F_GETFL)
+fcntl.fcntl(r, fcntl.F_SETFL, flags | os.O_NONBLOCK)    # lecture non bloquante
+try:
+    os.read(r, 10)
+except BlockingIOError:
+    print("rien à lire pour l'instant")
+
+fcntl.fcntl(w, fcntl.F_SETFD, fcntl.fcntl(w, fcntl.F_GETFD) | fcntl.FD_CLOEXEC)
+print("FD_CLOEXEC :", bool(fcntl.fcntl(w, fcntl.F_GETFD) & fcntl.FD_CLOEXEC))
+```
+
+Les descripteurs créés par Python (`open`, `os.open`, sockets) sont **non héritables par défaut** (PEP 446) ; `os.set_inheritable()` est l'interface portable.
+
+#### Taille d'un tube (Linux)
+
+```python
+import fcntl
+import os
+
+r, w = os.pipe()
+if hasattr(fcntl, "F_GETPIPE_SZ"):
+    print("taille actuelle :", fcntl.fcntl(w, fcntl.F_GETPIPE_SZ))      # 65536 par défaut
+    fcntl.fcntl(w, fcntl.F_SETPIPE_SZ, 1 << 20)                         # jusqu'à /proc/sys/fs/pipe-max-size
+    print("après réglage   :", fcntl.fcntl(w, fcntl.F_GETPIPE_SZ))
+```
+
+### Exemples pratiques
+
+#### 1. Exécution unique d'un script (verrou sur fichier)
+
+```python
+import fcntl
+import os
+import sys
+
+
+class InstanceUnique:
+    """Empêche l'exécution simultanée de deux instances ; le verrou disparaît avec le processus."""
+
+    def __init__(self, chemin):
+        self.chemin = chemin
+        self.fichier = None
+
+    def __enter__(self):
+        self.fichier = open(self.chemin, "a+")
+        try:
+            fcntl.flock(self.fichier, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            self.fichier.close()
+            raise SystemExit("une autre instance est déjà en cours d'exécution")
+        self.fichier.seek(0)
+        self.fichier.truncate()
+        self.fichier.write(f"{os.getpid()}\n")
+        self.fichier.flush()
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.fichier, fcntl.LOCK_UN)
+        self.fichier.close()
+
+
+if __name__ == "__main__":
+    import subprocess
+
+    CHEMIN = "/tmp/mon-script.lock"
+    with InstanceUnique(CHEMIN):
+        print("instance 1 en cours")
+        res = subprocess.run(
+            [sys.executable, "-c",
+             "import fcntl; f = open('/tmp/mon-script.lock', 'a+'); "
+             "fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)"],
+            capture_output=True, text=True,
+        )
+        print("tentative d'une 2e instance, code :", res.returncode)     # 1 : BlockingIOError
+```
+
+Le noyau libère le verrou **même si le processus est tué** : contrairement à un simple fichier PID, il n'y a pas de fichier périmé à nettoyer.
+
+#### 2. Écriture partagée sans corruption
+
+```python
+import fcntl
+import multiprocessing as mp
+import os
+
+
+def ajouter(chemin, nom, n):
+    for i in range(n):
+        with open(chemin, "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)           # sérialise les écritures entre processus
+            f.write(f"{nom}:{i}\n")
+            f.flush()
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+if __name__ == "__main__":
+    chemin = "/tmp/journal-partage.txt"
+    if os.path.exists(chemin):
+        os.remove(chemin)
+    ps = [mp.Process(target=ajouter, args=(chemin, f"P{k}", 50)) for k in range(3)]
+    for p in ps:
+        p.start()
+    for p in ps:
+        p.join()
+    lignes = open(chemin).read().splitlines()
+    print(len(lignes), "lignes, toutes entières :", all(":" in l for l in lignes))
+```
+
+#### 3. Lecture partagée / écriture exclusive d'un fichier de configuration
+
+```python
+import fcntl
+import json
+
+CHEMIN = "/tmp/config-demo.json"
+with open(CHEMIN, "w") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)                   # écrivain : exclusif
+    json.dump({"version": 2}, f)
+    f.flush()
+    fcntl.flock(f, fcntl.LOCK_UN)
+
+with open(CHEMIN) as f:
+    fcntl.flock(f, fcntl.LOCK_SH)                   # lecteurs : plusieurs simultanés
+    print(json.load(f))
+    fcntl.flock(f, fcntl.LOCK_UN)
+```
+
+### Cas d'utilisation réels
+
+Scripts `cron` qui ne doivent pas se chevaucher (sauvegarde, synchronisation), démons à instance unique, journaux ou fichiers d'état partagés entre processus, files de travail sur disque, réglage de tubes et descripteurs dans les serveurs, `ioctl` pour des périphériques (terminal, disque, réseau).
+
+### Spécificités Windows
+
+**Indisponible.** Équivalents : `msvcrt.locking(fd, mode, nbytes)` (verrous d'octets), `portalocker` ou `filelock` (bibliothèques tierces portables), `win32file.LockFileEx` (`pywin32`) ; voir [Administration Windows avec Python](#administration-windows-avec-python).
+
+### Spécificités Linux
+
+- `flock` fonctionne sur la plupart des systèmes de fichiers locaux ; **sur NFS**, le comportement dépend de la version et de la configuration (verrous convertis en verrous POSIX) : tester.
+- Fichier de verrou dans **`/run`** (ou `/run/user/<uid>`), système de fichiers en mémoire vidé au redémarrage, plutôt que `/tmp`.
+- **Pas de nettoyage nécessaire** : le noyau libère les verrous à la fin du processus.
+- `flock(1)` (outil `util-linux`) : `flock -n /run/script.lock commande` pour verrouiller depuis `cron` ou un shell.
+- Les verrous POSIX (`lockf`) sont par **processus** : fermer un autre descripteur du même fichier les libère ; préférer **`flock`** pour un verrou global simple.
+
+### Sécurité
+
+1. **Verrous consultatifs** : ne protègent pas contre un processus qui les ignore ; ils coordonnent des programmes **coopératifs**.
+2. **Emplacement du fichier de verrou** : dans un répertoire **inscriptible par tous** (`/tmp`), un attaquant local peut créer le fichier (ou un lien symbolique) avant vous, ou le verrouiller (**déni de service**) ; utiliser `/run` ou un répertoire à droits restreints, créer avec `os.open(..., O_CREAT | O_NOFOLLOW, 0o600)`.
+3. **Attente infinie** : `LOCK_EX` sans `LOCK_NB` peut bloquer indéfiniment ; préférer `LOCK_NB` avec boucle et délai, ou un chien de garde.
+4. **Interblocage** : acquérir plusieurs verrous toujours dans le **même ordre**.
+5. `ioctl` : les requêtes dépendent du périphérique et peuvent être dangereuses (accès disque, terminal) ; ne jamais les construire à partir d'une entrée non fiable.
+
+### Performance
+
+- `flock` est un appel système peu coûteux ; verrouiller un **fichier entier** brièvement plutôt que de nombreuses régions.
+- Verrouiller en **lecture partagée** (`LOCK_SH`) permet la concurrence des lecteurs.
+- Sur NFS, les verrous sont **lents** (aller-retour réseau) : éviter de verrouiller dans une boucle serrée.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Verrou de fichier portable (Windows/Linux/macOS) | `filelock`, `portalocker` |
+| Exclusion entre threads | `threading.Lock` |
+| Exclusion entre processus d'une même application | `multiprocessing.Lock` |
+| Instance unique via socket | `socket` Unix abstrait ou port local |
+| Verrou depuis le shell | `flock(1)` |
+| Section critique distribuée | Redis, etcd, ZooKeeper, base de données (`SELECT … FOR UPDATE`) |
+
+### Comparaisons
+
+| Critère | `flock` | `lockf` (POSIX) | fichier PID | `filelock` |
+|---|---|---|---|---|
+| Libération si le processus meurt | **Oui** | **Oui** | Non (fichier périmé) | Oui |
+| Verrou d'une région | Non | **Oui** | Non | Non |
+| Piège de fermeture de descripteur | Non | **Oui** | Non | Non |
+| Portabilité Windows | Non | Non | Oui | **Oui** |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/fcntl.html · https://man7.org/linux/man-pages/man2/flock.2.html · https://man7.org/linux/man-pages/man2/fcntl.2.html · https://man7.org/linux/man-pages/man1/flock.1.html · https://peps.python.org/pep-0446/
+
+## Services, journaux et planification : `systemd`, `journald`, `syslog` et `cron`
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://www.freedesktop.org/software/systemd/man/). **Exemples** exécutés sous **Linux avec Python 3.12** ; systemd étant absent du conteneur de test, les appels à `systemctl` et `journalctl` ont été vérifiés avec de **faux exécutables** simulant leur sortie, et le protocole `sd_notify` avec un socket Unix local.
+
+### Présentation
+
+Sur la plupart des distributions Linux, **systemd** démarre et supervise les **services** (unités `.service`), planifie des tâches (unités `.timer`) et collecte les journaux dans **journald**. Les anciennes interfaces **syslog** (messages texte, `/var/log/`) et **cron** (planification) subsistent. Python n'a pas de module standard pour systemd : on le pilote par **`subprocess`** (commandes `systemctl`, `journalctl`), par des bibliothèques tierces (`python-systemd`, `dbus`) ou par le module standard **`syslog`** pour émettre des messages.
+
+```mermaid
+flowchart LR
+    S[Script Python] -->|subprocess| C[systemctl]
+    S -->|subprocess| J[journalctl]
+    S -->|module syslog / logging| L[journald ou rsyslog]
+    C --> D[systemd PID 1]
+    D --> U[Services .service]
+    D --> T[Minuteries .timer]
+    U -->|stdout, stderr| L
+```
+
+### Objectif
+
+**Interroger** l'état d'un service, le **démarrer/arrêter/redémarrer**, lire ses **journaux**, **écrire** dans le journal système, **installer** un programme Python comme service systemd, notifier systemd de l'état de démarrage (`sd_notify`), planifier des tâches (timer ou cron).
+
+### Installation
+
+| Besoin | Paquet |
+|---|---|
+| Commandes `systemctl`, `journalctl` | Inclus avec systemd (présent sur Debian, Ubuntu, Fedora, RHEL…) |
+| Module `syslog`, `logging.handlers.SysLogHandler` | stdlib |
+| Lecture/écriture natives du journal | `pip install systemd-python` (module `systemd.journal`, `systemd.daemon`) ; nécessite les en-têtes de développement de `libsystemd` |
+| D-Bus (API de systemd) | `pip install dbus-python`, `jeepney`, `dasbus`, `pydbus` |
+
+### Importation
+
+```python
+import subprocess
+import json
+import syslog
+import logging.handlers
+import socket
+import os
+```
+
+### Architecture et fonctionnement
+
+#### `systemctl` : commandes utiles
+
+| Commande | Rôle | Code de retour |
+|---|---|---|
+| `systemctl is-active UNITÉ` | `active`, `inactive`, `failed`, `activating`… | `0` si actif, **3** sinon |
+| `systemctl is-enabled UNITÉ` | `enabled`, `disabled`, `static`, `masked`… | `0` si activé |
+| `systemctl is-failed UNITÉ` | `failed` ou non | `0` si échec |
+| `systemctl show UNITÉ -p ActiveState -p MainPID` | Propriétés au format `CLÉ=valeur` | `0` |
+| `systemctl status UNITÉ --no-pager` | Texte de synthèse | `0` actif, `3` inactif, `4` inconnue |
+| `systemctl list-units --type=service --all --no-legend --plain --no-pager` | Liste des services | `0` |
+| `systemctl start|stop|restart|reload|enable|disable|mask UNITÉ` | Actions (privilèges requis) | `0` si succès |
+| `systemctl daemon-reload` | Relit les fichiers d'unité | `0` |
+| `systemctl list-timers --all --no-pager` | Minuteries | `0` |
+| `systemctl --user ...` | Unités de l'**utilisateur** (sans root) | |
+
+#### `journalctl` : options utiles
+
+| Option | Rôle |
+|---|---|
+| `-u UNITÉ` | Messages d'une unité |
+| `-n N`, `--since "2026-11-29 10:00"`, `--until`, `-b` (boot courant), `-r` (récent d'abord) | Sélection par nombre ou période |
+| `-p err` (ou `0..7`) | Priorité maximale (`emerg` … `debug`) |
+| `-o json`, `-o cat`, `-o short-iso` | Format : **JSON (une entrée par ligne)**, message seul, texte daté |
+| `--no-pager` | Pas de pagination (indispensable hors terminal) |
+| `-f` | Suivi en continu |
+| `-g MOTIF` | Filtre par expression régulière |
+
+#### Niveaux de priorité syslog
+
+| Valeur | Nom | Constante `syslog` |
+|---|---|---|
+| 0 | `emerg` | `LOG_EMERG` |
+| 1 | `alert` | `LOG_ALERT` |
+| 2 | `crit` | `LOG_CRIT` |
+| 3 | `err` | `LOG_ERR` |
+| 4 | `warning` | `LOG_WARNING` |
+| 5 | `notice` | `LOG_NOTICE` |
+| 6 | `info` | `LOG_INFO` |
+| 7 | `debug` | `LOG_DEBUG` |
+
+### API complète et inventaire
+
+#### Module `syslog` (Unix)
+
+| API | Rôle |
+|---|---|
+| `syslog.openlog(ident=None, logoption=0, facility=LOG_USER)` | Configure l'identité et l'origine des messages |
+| `syslog.syslog([priorité,] message)` | Émet un message |
+| `syslog.closelog()` | Ferme la connexion |
+| `syslog.setlogmask(masque)` | Filtre par priorité ; retourne l'ancien masque |
+| `syslog.LOG_MASK(p)`, `syslog.LOG_UPTO(p)` | Masques d'une priorité / de toutes jusqu'à `p` |
+| Options | `LOG_PID` (inclure le PID), `LOG_CONS`, `LOG_NDELAY`, `LOG_ODELAY`, `LOG_NOWAIT`, `LOG_PERROR` |
+| Facilités | `LOG_KERN`, `LOG_USER`, `LOG_MAIL`, `LOG_DAEMON`, `LOG_AUTH`, `LOG_SYSLOG`, `LOG_LPR`, `LOG_NEWS`, `LOG_UUCP`, `LOG_CRON`, `LOG_LOCAL0` à `LOG_LOCAL7` |
+
+#### Module `logging`
+
+`logging.handlers.SysLogHandler(address="/dev/log", facility=LOG_USER, socktype=None)` envoie vers syslog/journald ; `address=("hôte", 514)` pour un serveur distant (UDP par défaut). `logging.handlers.QueueHandler`/`QueueListener` pour ne pas bloquer le programme.
+
+#### `python-systemd` (tiers)
+
+`systemd.journal.send(message, PRIORITY=…, **champs)`, `systemd.journal.JournalHandler()` (handler `logging`), `systemd.journal.Reader()` (`add_match(_SYSTEMD_UNIT="…")`, `seek_tail()`, itération sur les entrées), `systemd.daemon.notify("READY=1")`, `systemd.daemon.booted()`.
+
+#### Protocole `sd_notify` (sans bibliothèque)
+
+Variable `NOTIFY_SOCKET` (socket Unix datagramme) ; messages `READY=1`, `STATUS=texte`, `WATCHDOG=1`, `STOPPING=1`, `RELOADING=1`. Les unités utilisent alors `Type=notify` (ou `notify-reload`) et `WatchdogSec=`.
+
+### Explication individuelle de chaque API
+
+#### Interroger l'état d'un service
+
+```python
+import subprocess
+
+
+def systemctl(*args, delai=15):
+    """Exécute systemctl ; retourne (code, sortie standard nettoyée, sortie d'erreur)."""
+    res = subprocess.run(
+        ["systemctl", *args, "--no-pager"],
+        capture_output=True, text=True, timeout=delai,
+    )
+    return res.returncode, res.stdout.strip(), res.stderr.strip()
+
+
+def etat(unite):
+    code, sortie, _ = systemctl("is-active", unite)
+    return sortie or "inconnu"           # 'active', 'inactive', 'failed'...
+
+
+print(etat("ssh.service"))
+```
+
+Ne pas tester `if code == 0` seulement : `is-active` retourne `3` pour `inactive` **et** `failed`. Lire la **sortie** pour distinguer.
+
+#### Propriétés par `show`
+
+```python
+def proprietes(unite, *noms):
+    args = ["show", unite]
+    for n in noms:
+        args += ["-p", n]
+    code, sortie, _ = systemctl(*args)
+    return dict(ligne.split("=", 1) for ligne in sortie.splitlines() if "=" in ligne)
+
+# proprietes("ssh.service", "ActiveState", "SubState", "MainPID", "ActiveEnterTimestamp")
+```
+
+`show` renvoie `Clé=valeur` ligne par ligne : format **stable et recommandé** pour le traitement automatique (contrairement à `status`).
+
+#### Lire le journal en JSON
+
+```python
+import json
+import subprocess
+
+
+def journal(unite, n=50, priorite=None):
+    cmd = ["journalctl", "-u", unite, "-n", str(n), "-o", "json", "--no-pager"]
+    if priorite:
+        cmd += ["-p", priorite]
+    res = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=True)
+    entrees = [json.loads(l) for l in res.stdout.splitlines() if l]
+    return [
+        {"date_us": int(e["__REALTIME_TIMESTAMP"]), "priorite": int(e.get("PRIORITY", 6)),
+         "message": e["MESSAGE"] if isinstance(e["MESSAGE"], str) else "<binaire>"}
+        for e in entrees if "MESSAGE" in e
+    ]
+```
+
+Une valeur `MESSAGE` **non UTF-8 ou trop longue** est représentée par une **liste d'octets** dans le JSON ; d'où le test `isinstance`. Les horodatages sont en **microsecondes** depuis l'époque Unix.
+
+#### Émettre un message : `syslog` et `logging`
+
+```python
+import logging
+import logging.handlers
+import syslog
+
+syslog.openlog(ident="mon-outil", logoption=syslog.LOG_PID, facility=syslog.LOG_DAEMON)
+syslog.syslog(syslog.LOG_INFO, "démarrage terminé")
+syslog.syslog(syslog.LOG_ERR, "échec de connexion à la base")
+syslog.closelog()
+
+journal = logging.getLogger("mon-outil")
+journal.setLevel(logging.INFO)
+try:
+    journal.addHandler(logging.handlers.SysLogHandler(address="/dev/log"))
+    journal.info("message via logging")
+except OSError:
+    print("pas de socket /dev/log sur cette machine")
+```
+
+Sans démon à l'écoute sur `/dev/log` (conteneur, machine minimale), `logging` affiche une erreur sur `stderr` au lieu de lever une exception : c'est son comportement normal (`logging.raiseExceptions`).
+
+#### Notifier systemd (`sd_notify`)
+
+```python
+import os
+import socket
+
+
+def sd_notify(message):
+    """Envoie un message à systemd ; sans effet hors service (NOTIFY_SOCKET absent)."""
+    adresse = os.environ.get("NOTIFY_SOCKET")
+    if not adresse:
+        return False
+    if adresse.startswith("@"):
+        adresse = "\0" + adresse[1:]           # socket abstraite
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.connect(adresse)
+        s.sendall(message.encode())
+    return True
+
+
+print(sd_notify("READY=1"))                    # False hors systemd
+```
+
+### Exemples pratiques
+
+#### 1. Unité systemd pour un programme Python
+
+Fichier `/etc/systemd/system/mon-agent.service` :
+
+```ini
+[Unit]
+Description=Agent de supervision (Python)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+ExecStart=/usr/bin/python3 /opt/mon-agent/agent.py
+Restart=on-failure
+RestartSec=5
+WatchdogSec=30
+User=agent
+Group=agent
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/mon-agent
+MemoryMax=256M
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Activation : `sudo systemctl daemon-reload` puis `sudo systemctl enable --now mon-agent.service`. Les options `NoNewPrivileges`, `ProtectSystem`, `ProtectHome`, `PrivateTmp` et `User=` **durcissent** le service ; `MemoryMax` et `LimitNOFILE` le plafonnent.
+
+#### 2. Squelette de l'agent (notification, chien de garde, arrêt propre)
+
+```python
+import os
+import signal
+import socket
+import threading
+
+arret = threading.Event()
+
+
+def sd_notify(message):
+    adresse = os.environ.get("NOTIFY_SOCKET")
+    if not adresse:
+        return
+    if adresse.startswith("@"):
+        adresse = "\0" + adresse[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.connect(adresse)
+        s.sendall(message.encode())
+
+
+def principal():
+    signal.signal(signal.SIGTERM, lambda *_: arret.set())       # systemd arrête par SIGTERM
+    signal.signal(signal.SIGINT, lambda *_: arret.set())
+    sd_notify("READY=1")
+    intervalle = int(os.environ.get("WATCHDOG_USEC", "0")) / 1_000_000 / 2 or 5
+    while not arret.wait(timeout=intervalle):
+        sd_notify("WATCHDOG=1")                                  # prouve que le programme répond
+        # ... travail périodique ...
+    sd_notify("STOPPING=1")
+
+
+if __name__ == "__main__":
+    arret.set()               # exemple : sortie immédiate pour la démonstration
+    principal()
+    print("arrêt propre")
+```
+
+#### 3. Test du protocole `sd_notify` avec un faux systemd
+
+```python
+import os
+import socket
+import tempfile
+
+chemin = os.path.join(tempfile.mkdtemp(), "notify.sock")
+serveur = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+serveur.bind(chemin)
+os.environ["NOTIFY_SOCKET"] = chemin
+
+adresse = os.environ["NOTIFY_SOCKET"]
+with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+    s.connect(adresse)
+    s.sendall(b"READY=1\nSTATUS=en service")
+print(serveur.recv(1024).decode().splitlines())        # ['READY=1', 'STATUS=en service']
+serveur.close()
+```
+
+#### 4. Rapport sur les services en échec
+
+```python
+import subprocess
+import sys
+
+
+def services_en_echec():
+    res = subprocess.run(
+        ["systemctl", "list-units", "--type=service", "--state=failed",
+         "--no-legend", "--plain", "--no-pager"],
+        capture_output=True, text=True, timeout=15,
+    )
+    if res.returncode != 0:                      # systemd absent ou inactif : ne pas conclure « aucun échec »
+        raise RuntimeError(res.stderr.strip() or f"systemctl a retourné {res.returncode}")
+    return [ligne.split()[0] for ligne in res.stdout.splitlines() if ligne.strip()]
+
+
+try:
+    echecs = services_en_echec()
+except (FileNotFoundError, RuntimeError, subprocess.TimeoutExpired) as e:
+    print(f"systemctl indisponible : {e}", file=sys.stderr)
+else:
+    print("services en échec :", echecs or "aucun")
+```
+
+#### 5. Tâche planifiée : minuterie systemd plutôt que `cron`
+
+`/etc/systemd/system/sauvegarde.service` :
+
+```ini
+[Unit]
+Description=Sauvegarde quotidienne
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /opt/outils/sauvegarde.py
+```
+
+`/etc/systemd/system/sauvegarde.timer` :
+
+```ini
+[Unit]
+Description=Planification de la sauvegarde
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+Persistent=true
+RandomizedDelaySec=300
+
+[Install]
+WantedBy=timers.target
+```
+
+`sudo systemctl enable --now sauvegarde.timer` puis `systemctl list-timers`. `Persistent=true` rattrape un passage manqué (machine éteinte) ; `OnCalendar` se teste avec `systemd-analyze calendar "*-*-* 02:30:00"`.
+
+#### 6. Équivalent `cron`
+
+Ligne de `crontab -e` (minute heure jour mois jour-semaine commande) :
+
+```text
+30 2 * * * /usr/bin/flock -n /run/sauvegarde.lock /usr/bin/python3 /opt/outils/sauvegarde.py >> /var/log/sauvegarde.log 2>&1
+```
+
+`cron` utilise un **environnement minimal** (`PATH` réduit, pas de variables de session) : chemins **absolus** partout. `flock -n` évite les exécutions simultanées (voir [`fcntl`](#module-fcntl--verrous-de-fichiers-et-contrôle-des-descripteurs)).
+
+### Cas d'utilisation réels
+
+Supervision de services (état, redémarrage automatique, alertes), analyse de journaux (erreurs de la nuit, tentatives de connexion SSH échouées), déploiement d'un agent Python comme service, sauvegardes planifiées, audit (services activés, minuteries, tâches `cron` par utilisateur), intégration de journaux dans une plateforme d'observabilité.
+
+### Spécificités Windows
+
+Pas de systemd ni de `cron`. Équivalents : **services Windows** (`sc`, `Get-Service`, `win32serviceutil`), **Planificateur de tâches** (`schtasks`, `Register-ScheduledTask`), **journaux d'événements** (`wevtutil`, `Get-WinEvent`, `win32evtlog`) ; voir [Administration Windows avec Python](#administration-windows-avec-python). Le module `syslog` est **absent** ; `logging.handlers.NTEventLogHandler` (avec `pywin32`) envoie vers le journal d'événements.
+
+### Spécificités Linux
+
+- **Conteneurs** et **WSL** : systemd peut être absent ou inactif (`systemctl` échoue avec « System has not been booted with systemd ») ; détecter par `os.path.isdir("/run/systemd/system")`.
+- `journalctl` lit tout le journal **uniquement** pour root ou les membres des groupes `systemd-journal`/`adm`.
+- Journal **persistant** : répertoire `/var/log/journal/` présent (`Storage=persistent` dans `journald.conf`) ; sinon `/run/log/journal` (perdu au redémarrage).
+- Distributions sans systemd (Alpine : OpenRC ; Void : runit) : `rc-service`, `sv` à la place.
+- `loginctl enable-linger UTILISATEUR` : permet aux services `--user` de tourner sans session ouverte.
+- **Santé** : `systemd-analyze blame`, `systemd-analyze security UNITÉ` (score de durcissement).
+
+### Sécurité
+
+1. **Liste d'arguments** pour `systemctl`/`journalctl` (jamais `shell=True`) ; **valider** le nom d'unité (`^[A-Za-z0-9:_.\\@-]+\\.(service|timer|socket|target)$`) : un nom commençant par `-` serait pris pour une option.
+2. **Moindre privilège** : exécuter le service sous un compte dédié, avec `NoNewPrivileges`, `ProtectSystem=strict`, `PrivateTmp`, `CapabilityBoundingSet=`, `RestrictAddressFamilies=` ; vérifier avec `systemd-analyze security`.
+3. **Fichiers d'unité** : modifiables uniquement par root (`/etc/systemd/system`, `root:root 0644`) ; un fichier inscriptible par un utilisateur ordinaire = exécution de code en root.
+4. **Journaux** : ne pas y écrire de **secrets** ; neutraliser les **retours à la ligne** dans les données externes journalisées (*log injection* : forger de fausses lignes).
+5. **`cron`** : chemins absolus, droits restrictifs sur les scripts (pas inscriptibles par d'autres), pas de caractères génériques non maîtrisés dans les arguments (`tar *`).
+6. Les actions `start`/`stop` exigent des privilèges : passer par `sudo` configuré **finement** (`sudoers.d` avec commandes exactes) plutôt qu'exécuter l'outil entier en root.
+
+### Performance
+
+- `systemctl`/`journalctl` lancent un **processus** par appel : regrouper (un `show` avec plusieurs `-p`, un `journalctl -n` plutôt que plusieurs requêtes).
+- Journal volumineux : filtrer côté `journalctl` (`-u`, `--since`, `-p`) plutôt que charger puis filtrer en Python.
+- Pour des appels très fréquents, D-Bus (`dasbus`, `jeepney`) évite le coût de création de processus.
+- `Restart=` avec `RestartSec` raisonnable : évite les boucles de redémarrage rapides (`StartLimitBurst`).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Piloter systemd sans subprocess | D-Bus (`jeepney`, `dasbus`), `python-systemd` |
+| Gérer des services à grande échelle | Ansible (`systemd`), Salt, Puppet |
+| Superviseur de processus indépendant de la distribution | `supervisor`, `runit`, `s6` |
+| Planifier en Python | `APScheduler`, `schedule`, Celery beat |
+| Journalisation structurée | `structlog`, `python-json-logger`, OpenTelemetry |
+| Conteneurs | Docker/Podman (`docker` SDK), Kubernetes (`kubernetes` client) |
+
+### Comparaisons
+
+| Critère | Minuterie systemd | `cron` |
+|---|---|---|
+| Journal intégré | **Oui** (`journalctl -u`) | Non (courrier ou redirection) |
+| Rattrapage après arrêt | **Oui** (`Persistent=`) | Non (`anacron` pour cela) |
+| Dépendances, limites de ressources | **Oui** | Non |
+| Simplicité | Deux fichiers | **Une ligne** |
+| Disponibilité | Distributions avec systemd | **Presque partout** |
+
+| Journalisation | Destination | Remarque |
+|---|---|---|
+| `print()` d'un service systemd | journald (stdout/stderr capturés) | Le plus simple pour un service |
+| `syslog` / `SysLogHandler` | syslog ou journald | Priorités, facilités |
+| `systemd.journal.send` | journald | **Champs structurés** |
+| Fichier + `logging.handlers.RotatingFileHandler` | Disque | Rotation à gérer |
+
+### Références officielles
+
+**Références** : https://www.freedesktop.org/software/systemd/man/systemctl.html · https://www.freedesktop.org/software/systemd/man/journalctl.html · https://www.freedesktop.org/software/systemd/man/sd_notify.html · https://www.freedesktop.org/software/systemd/man/systemd.service.html · https://www.freedesktop.org/software/systemd/man/systemd.exec.html · https://docs.python.org/3/library/syslog.html · https://docs.python.org/3/library/logging.handlers.html#sysloghandler · https://github.com/systemd/python-systemd
+
+## Module `psutil` : processus et ressources système
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://psutil.readthedocs.io/). **Exemples** exécutés sous **Linux avec Python 3.12** (conteneur de test : certaines informations, comme les capteurs ou systemd, y sont absentes). `psutil` 7.2 installé pour les tests.
+
+### Présentation
+
+`psutil` (*process and system utilities*) est la bibliothèque **de référence** pour obtenir, avec une API **unique et portable** (Linux, Windows, macOS, BSD, Solaris, AIX), les informations sur les **processus** (liste, état, CPU, mémoire, fichiers ouverts, connexions, arbre) et sur le **système** (CPU, mémoire, swap, disques, réseau, capteurs, utilisateurs connectés, démarrage). Elle remplace avantageusement `ps`, `top`, `free`, `df`, `netstat`, `lsof` appelés par `subprocess`, et la lecture manuelle de [`/proc`](#lire-proc-et-sys--létat-du-noyau-linux).
+
+```mermaid
+flowchart LR
+    S[Script Python] --> P[psutil]
+    P -->|Linux| L["/proc, /sys"]
+    P -->|Windows| W[API Win32, PDH, WMI]
+    P -->|macOS / BSD| M[sysctl, Mach, libproc]
+```
+
+### Objectif
+
+Superviser la **santé d'une machine** (CPU, mémoire, disques, réseau), **inventorier** et **filtrer** des processus, **arrêter proprement** un arbre de processus, trouver quel processus écoute sur un port, alerter sur des seuils, alimenter un tableau de bord.
+
+### Installation
+
+```bash
+pip install psutil
+```
+
+Version courante : branche 7.x *(à vérifier)* ; nécessite un compilateur et les en-têtes Python si aucune roue précompilée n'existe pour la plateforme. Les noms de fonctions peuvent changer d'une version majeure à l'autre : consulter le journal des modifications (`HISTORY.rst`).
+
+### Importation
+
+```python
+import psutil
+```
+
+### Architecture et fonctionnement
+
+#### Vue d'ensemble
+
+| Famille | Fonctions |
+|---|---|
+| CPU | `cpu_count`, `cpu_percent`, `cpu_times`, `cpu_times_percent`, `cpu_freq`, `cpu_stats`, `getloadavg` |
+| Mémoire | `virtual_memory`, `swap_memory` |
+| Disques | `disk_partitions`, `disk_usage`, `disk_io_counters` |
+| Réseau | `net_io_counters`, `net_connections`, `net_if_addrs`, `net_if_stats` |
+| Capteurs | `sensors_temperatures`, `sensors_fans`, `sensors_battery` |
+| Système | `boot_time`, `users` |
+| Processus | `pids`, `pid_exists`, `process_iter`, `wait_procs`, classe `Process` |
+| Windows | `win_service_iter`, `win_service_get` |
+
+#### Exceptions
+
+| Exception | Cas |
+|---|---|
+| `psutil.NoSuchProcess` | Le processus **n'existe plus** (terminé entre deux appels) |
+| `psutil.ZombieProcess` | Processus zombie (sous-classe de `NoSuchProcess`) |
+| `psutil.AccessDenied` | Droits insuffisants (autre utilisateur, processus protégé) |
+| `psutil.TimeoutExpired` | Délai dépassé (`Process.wait`) |
+| `psutil.Error` | Classe de base |
+
+**Règle d'or** : un processus peut disparaître ou être inaccessible **à tout moment** ; toute boucle sur des processus doit intercepter `NoSuchProcess` et `AccessDenied`. Les **dates de création** servent à identifier un processus de façon sûre (un PID peut être réutilisé) : `psutil.Process` compare `pid` **et** `create_time`.
+
+#### Pourcentage de CPU
+
+`cpu_percent(interval=None)` compare l'activité **depuis le dernier appel** : le premier appel sans intervalle retourne `0.0` (sans signification). Utiliser `interval=1` (bloquant) ou appeler une première fois, attendre, puis rappeler. Valeurs de `Process.cpu_percent()` : peuvent dépasser **100 %** (plusieurs cœurs).
+
+### API complète et inventaire
+
+#### Fonctions système
+
+| API | Retour |
+|---|---|
+| `cpu_count(logical=True)` | Nombre de CPU logiques (`logical=False` : cœurs physiques, peut valoir `None`) |
+| `cpu_percent(interval=None, percpu=False)` | % d'utilisation global ou par CPU |
+| `cpu_times(percpu=False)` | Temps cumulés : `user`, `system`, `idle`, (Linux) `iowait`, `steal`… |
+| `cpu_times_percent(interval=None, percpu=False)` | Idem en pourcentage |
+| `cpu_freq(percpu=False)` | `current`, `min`, `max` (MHz) |
+| `cpu_stats()` | Changements de contexte, interruptions, appels système |
+| `getloadavg()` | Charge sur 1, 5, 15 min (émulée sous Windows) |
+| `virtual_memory()` | `total`, `available`, `percent`, `used`, `free`, + `active`, `inactive`, `buffers`, `cached`, `shared`, `slab` (Linux) |
+| `swap_memory()` | `total`, `used`, `free`, `percent`, `sin`, `sout` |
+| `disk_partitions(all=False)` | `device`, `mountpoint`, `fstype`, `opts` |
+| `disk_usage(chemin)` | `total`, `used`, `free`, `percent` |
+| `disk_io_counters(perdisk=False)` | Octets/opérations lus/écrits, temps |
+| `net_io_counters(pernic=False)` | `bytes_sent`, `bytes_recv`, `packets_*`, `errin`, `errout`, `dropin`, `dropout` |
+| `net_connections(kind="inet")` | Connexions et sockets : `fd`, `family`, `type`, `laddr`, `raddr`, `status`, `pid` ; `kind` : `inet`, `inet4`, `inet6`, `tcp`, `udp`, `unix`, `all` |
+| `net_if_addrs()` | Adresses par interface (IPv4, IPv6, MAC) |
+| `net_if_stats()` | `isup`, `speed`, `mtu`, `duplex` |
+| `sensors_temperatures(fahrenheit=False)` | Capteurs (Linux, FreeBSD ; **absent sous Windows/macOS**) |
+| `sensors_fans()`, `sensors_battery()` | Ventilateurs, batterie (`percent`, `secsleft`, `power_plugged`) |
+| `boot_time()` | Date de démarrage (époque Unix) |
+| `users()` | Sessions ouvertes : `name`, `terminal`, `host`, `started` |
+| `pids()`, `pid_exists(pid)` | Identifiants des processus |
+| `process_iter(attrs=None, ad_value=None)` | Itère sur les processus avec attributs préchargés |
+| `wait_procs(procs, timeout=None, callback=None)` | Attend la fin de plusieurs processus ; retourne `(terminés, vivants)` |
+| `win_service_iter()`, `win_service_get(nom)` | Services Windows |
+
+#### Classe `Process(pid=None)`
+
+| Catégorie | Membres |
+|---|---|
+| Identité | `pid`, `ppid()`, `name()`, `exe()`, `cmdline()`, `cwd()`, `environ()`, `username()`, `uids()`, `gids()`, `terminal()` |
+| État | `status()` (`running`, `sleeping`, `zombie`…), `create_time()`, `is_running()`, `num_threads()`, `threads()`, `num_fds()` (Unix), `num_handles()` (Windows) |
+| CPU | `cpu_percent(interval=None)`, `cpu_times()`, `cpu_affinity(cpus=None)`, `cpu_num()` (Linux), `nice(valeur=None)`, `ionice(classe, valeur)` (Linux, Windows) |
+| Mémoire | `memory_info()` (`rss`, `vms`…), `memory_full_info()` (`uss`, `pss`, `swap`), `memory_percent()`, `memory_maps()` |
+| E/S | `io_counters()` (Linux, Windows), `open_files()`, `net_connections(kind)`, `num_ctx_switches()` |
+| Arbre | `parent()`, `parents()`, `children(recursive=False)` |
+| Contrôle | `suspend()`, `resume()`, `terminate()`, `kill()`, `send_signal(sig)`, `wait(timeout=None)` |
+| Limites | `rlimit(ressource, limites=None)` (Linux, FreeBSD) |
+| Divers | `as_dict(attrs=None, ad_value=None)`, `oneshot()` (gestionnaire de contexte qui **met en cache** les lectures partagées), `is_running()` |
+
+`Process.connections()` est **obsolète** depuis la version 6.0 : utiliser `Process.net_connections()`.
+
+### Explication individuelle de chaque API
+
+#### CPU, mémoire, disque
+
+```python
+import psutil
+
+print("CPU logiques :", psutil.cpu_count(), "| physiques :", psutil.cpu_count(logical=False))
+print("CPU (1 s)    :", psutil.cpu_percent(interval=1), "%")
+vm = psutil.virtual_memory()
+print(f"mémoire      : {vm.percent} % utilisée, {vm.available / 2**30:.2f} Gio disponibles")
+sw = psutil.swap_memory()
+print(f"swap         : {sw.percent} %")
+du = psutil.disk_usage("/")
+print(f"disque /     : {du.percent} % ({du.free / 2**30:.1f} Gio libres)")
+print("démarrage    :", psutil.boot_time())
+```
+
+`virtual_memory().available` (et non `free`) représente la mémoire réellement disponible pour de nouvelles applications ; `percent` est calculé à partir d'elle.
+
+#### Réseau
+
+```python
+import psutil
+
+io = psutil.net_io_counters(pernic=True)
+for nom, c in io.items():
+    print(f"{nom:8} envoyé {c.bytes_sent:>12} reçu {c.bytes_recv:>12} erreurs {c.errin + c.errout}")
+for nom, adresses in psutil.net_if_addrs().items():
+    for a in adresses:
+        if a.family.name == "AF_INET":
+            print(nom, a.address, a.netmask)
+```
+
+#### Parcourir les processus (avec attributs préchargés)
+
+```python
+import psutil
+
+for p in psutil.process_iter(["pid", "name", "username", "memory_info"]):
+    info = p.info                                       # dictionnaire ; None si inaccessible
+    if info["memory_info"] and info["memory_info"].rss > 20 * 2**20:
+        print(info["pid"], info["name"], round(info["memory_info"].rss / 2**20), "Mio")
+```
+
+`process_iter(attrs=[...])` **gère** `NoSuchProcess` et `AccessDenied` (valeur `None` ou `ad_value`) : forme **recommandée** pour les listes.
+
+#### Un processus en détail
+
+```python
+import os
+import psutil
+
+p = psutil.Process(os.getpid())
+with p.oneshot():                      # une seule lecture système pour plusieurs attributs
+    print(p.name(), p.status(), p.num_threads())
+    print("RSS :", p.memory_info().rss // 2**20, "Mio")
+    print("CPU :", p.cpu_times())
+print("créé :", p.create_time())
+print("parent :", p.parent().pid if p.parent() else None)
+```
+
+#### Exceptions d'accès
+
+```python
+import sys
+import psutil
+
+try:
+    p = psutil.Process(1)
+    print(p.name())
+    print(p.exe())                                      # peut exiger des privilèges
+except psutil.NoSuchProcess:
+    print("processus disparu", file=sys.stderr)
+except psutil.AccessDenied:
+    print("accès refusé : droits insuffisants", file=sys.stderr)
+```
+
+#### Arrêter un processus et ses descendants
+
+```python
+import subprocess
+import sys
+import time
+
+import psutil
+
+
+def tuer_arbre(pid, delai=3):
+    """Termine un processus et tous ses descendants ; retourne les survivants forcés."""
+    try:
+        parent = psutil.Process(pid)
+    except psutil.NoSuchProcess:
+        return []
+    cibles = parent.children(recursive=True) + [parent]
+    for p in cibles:
+        try:
+            p.terminate()                               # SIGTERM / TerminateProcess
+        except psutil.NoSuchProcess:
+            pass
+    _, vivants = psutil.wait_procs(cibles, timeout=delai)
+    for p in vivants:
+        try:
+            p.kill()                                    # SIGKILL
+        except psutil.NoSuchProcess:
+            pass
+    psutil.wait_procs(vivants, timeout=delai)
+    return [p.pid for p in vivants]
+
+
+enfant = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+time.sleep(0.3)
+print("survivants forcés :", tuer_arbre(enfant.pid))
+print("enfant terminé :", enfant.poll() is not None)
+```
+
+`psutil.wait_procs` **récolte** (`waitpid`) les enfants directs du processus courant : le `returncode` de l'objet `Popen` n'est alors plus fiable (il peut valoir `0`). Pour conserver le code de sortie d'un enfant lancé par `subprocess`, utiliser `Popen.wait()` plutôt que `psutil.wait_procs` sur cet enfant.
+
+Portable (Linux, Windows, macOS) : contrairement à `os.killpg`, fonctionne sans groupe de processus.
+
+#### Connexions et ports en écoute
+
+```python
+import psutil
+
+try:
+    connexions = psutil.net_connections(kind="inet")
+except psutil.AccessDenied:
+    connexions = []                                     # macOS : root requis ; Linux : propres processus seulement
+for c in connexions:
+    if c.status == psutil.CONN_LISTEN:
+        nom = psutil.Process(c.pid).name() if c.pid else "?"
+        print(f"{c.laddr.ip}:{c.laddr.port}  pid={c.pid}  {nom}")
+```
+
+Sans privilèges, `pid` vaut `None` pour les sockets d'autres utilisateurs. Constantes d'état : `CONN_ESTABLISHED`, `CONN_LISTEN`, `CONN_TIME_WAIT`, `CONN_CLOSE_WAIT`, `CONN_SYN_SENT`…
+
+### Exemples pratiques
+
+#### 1. Mini-`top` : les cinq processus les plus actifs
+
+```python
+import time
+
+import psutil
+
+procs = list(psutil.process_iter(["pid", "name"]))
+for p in procs:
+    try:
+        p.cpu_percent(None)                             # amorce le calcul
+    except psutil.Error:
+        pass
+time.sleep(1.0)
+lignes = []
+for p in procs:
+    try:
+        lignes.append((p.cpu_percent(None), p.memory_percent(), p.pid, p.info["name"]))
+    except psutil.Error:
+        continue
+for cpu, mem, pid, nom in sorted(lignes, reverse=True)[:5]:
+    print(f"{cpu:5.1f} % CPU  {mem:5.1f} % MEM  pid {pid:>6}  {nom}")
+```
+
+#### 2. Alerte sur seuils (sortie pour une supervision)
+
+```python
+import sys
+
+import psutil
+
+SEUILS = {"cpu": 90.0, "memoire": 90.0, "disque": 90.0}
+
+
+def verifier():
+    alertes = []
+    if (c := psutil.cpu_percent(interval=0.5)) >= SEUILS["cpu"]:
+        alertes.append(f"CPU à {c} %")
+    if (m := psutil.virtual_memory().percent) >= SEUILS["memoire"]:
+        alertes.append(f"mémoire à {m} %")
+    for part in psutil.disk_partitions(all=False):
+        if "ro" in part.opts.split(","):                 # images en lecture seule (squashfs, ISO) : toujours pleines
+            continue
+        try:
+            u = psutil.disk_usage(part.mountpoint)
+        except (PermissionError, OSError):
+            continue
+        if u.percent >= SEUILS["disque"]:
+            alertes.append(f"disque {part.mountpoint} à {u.percent} %")
+    return alertes
+
+
+alertes = verifier()
+for a in alertes:
+    print("ALERTE :", a, file=sys.stderr)
+print("état :", "dégradé" if alertes else "normal")
+```
+
+#### 3. Débit réseau et disque sur une seconde
+
+```python
+import time
+
+import psutil
+
+n1, d1 = psutil.net_io_counters(), psutil.disk_io_counters()
+time.sleep(1.0)
+n2, d2 = psutil.net_io_counters(), psutil.disk_io_counters()
+print(f"réseau : réception {(n2.bytes_recv - n1.bytes_recv) / 1024:.1f} Kio/s, émission {(n2.bytes_sent - n1.bytes_sent) / 1024:.1f} Kio/s")
+if d1 and d2:
+    print(f"disque : lecture {(d2.read_bytes - d1.read_bytes) / 1024:.1f} Kio/s  écriture {(d2.write_bytes - d1.write_bytes) / 1024:.1f} Kio/s")
+```
+
+#### 4. Qui utilise ce port ?
+
+```python
+import socket
+
+import psutil
+
+serveur = socket.socket()
+serveur.bind(("127.0.0.1", 0))
+serveur.listen()
+port = serveur.getsockname()[1]
+
+for c in psutil.net_connections(kind="inet"):
+    if c.laddr and c.laddr.port == port and c.status == psutil.CONN_LISTEN:
+        p = psutil.Process(c.pid)
+        print(f"port {port} utilisé par pid {p.pid} ({p.name()}), lancé avec {p.cmdline()[:2]}")
+serveur.close()
+```
+
+#### 5. Services Windows (portable : code gardé par la plateforme)
+
+```python
+import sys
+
+import psutil
+
+if sys.platform == "win32":
+    for s in psutil.win_service_iter():
+        if s.status() == "running" and s.start_type() == "automatic":
+            print(s.name(), s.display_name())
+else:
+    print("win_service_iter est propre à Windows")
+```
+
+`win_service_get(nom)` retourne un objet avec `name()`, `display_name()`, `status()`, `start_type()`, `username()`, `binpath()`, `pid()`, `description()`, `as_dict()`.
+
+### Cas d'utilisation réels
+
+Agents de supervision (Zabbix, Nagios, Prometheus *exporters*, Netdata utilisent ou imitent cette API), scripts d'alerte, tableaux de bord (`glances` repose sur `psutil`), arrêt propre de sous-processus, détection de fuites mémoire, inventaire de processus, enquêtes (qui écoute sur un port, quel processus écrit sur le disque).
+
+### Spécificités Windows
+
+- Fonctionne **sans privilèges** pour les processus de l'utilisateur ; `AccessDenied` fréquent pour les processus système (`System`, `csrss.exe`) et ceux d'autres sessions : exécuter en **administrateur** pour plus de détails.
+- `terminate()` et `kill()` sont équivalents (`TerminateProcess`, arrêt brutal).
+- `psutil.win_service_iter()` / `win_service_get()` : lecture des **services** (état, type de démarrage, compte, binaire) ; le démarrage/arrêt passe par `sc`, `net`, `Start-Service` ou `win32serviceutil`.
+- `getloadavg()` est **émulée** (moyenne glissante calculée par `psutil`).
+- `sensors_temperatures()` et `sensors_fans()` **absents** ; `sensors_battery()` disponible.
+- `Process.num_handles()` remplace `num_fds()` ; `ionice` utilise des classes de priorité d'E/S propres à Windows.
+- Voir [Administration Windows avec Python](#administration-windows-avec-python) pour les services, le registre et les journaux.
+
+### Spécificités Linux
+
+- Lit `/proc` et `/sys` (voir [`/proc` et `/sys`](#lire-proc-et-sys--létat-du-noyau-linux)) ; `psutil.PROCFS_PATH` permet de pointer vers un autre point de montage (conteneurs).
+- En **conteneur** : CPU et mémoire reflètent souvent l'**hôte**, pas les limites du cgroup (lire `/sys/fs/cgroup`).
+- `net_connections()` : sans privilèges, seules les connexions **de l'utilisateur** ont un `pid` ; root voit tout.
+- Capteurs (`sensors_temperatures`, `sensors_fans`) exposés par `hwmon` ; absents dans les machines virtuelles.
+- `cpu_affinity`, `ionice` (classes `IOPRIO_CLASS_*`), `rlimit` : propres à Linux.
+- Sous Linux, la mémoire **partagée** (`pss`, `uss` de `memory_full_info`) donne une consommation plus fidèle que `rss` pour plusieurs processus qui partagent des pages.
+
+### Sécurité
+
+1. **Données sensibles** : `cmdline()` et `environ()` peuvent contenir des mots de passe ou des jetons ; ne pas les exporter ni les journaliser sans filtrage.
+2. **Identification sûre** : avant `kill`, vérifier `pid` **et** `create_time` (`psutil.Process` le fait pour ses propres méthodes) ; un PID peut être réutilisé.
+3. **Arrêter uniquement ce qu'on a lancé** ou ce qui est **explicitement autorisé** ; ne jamais tuer un PID reçu d'une source non fiable.
+4. **Moindre privilège** : lire les informations générales sans root ; réserver l'administration aux cas qui l'exigent.
+5. `AccessDenied` est une **information** (ne pas la contourner par élévation automatique) ; consigner les processus inaccessibles plutôt que lancer en administrateur « par précaution ».
+6. **Surveillance** et vie privée : lister les processus et connexions d'autres utilisateurs relève de la politique de la machine ; respecter les règles de l'organisation.
+
+### Performance
+
+- Utiliser `process_iter(attrs=[...])` et `Process.oneshot()` : réduit fortement les lectures système (jusqu'à plusieurs fois plus rapide).
+- `cpu_percent(interval=None)` après un appel d'amorçage, plutôt que `interval=1` dans une boucle (qui **bloque**).
+- Parcourir **tous** les processus à haute fréquence est coûteux (milliers de fichiers lus) : échantillonner toutes les 5 à 60 s.
+- Éviter `memory_maps()`, `open_files()`, `net_connections()` par processus dans une boucle : ils sont **lents** ; privilégier `psutil.net_connections()` global.
+- `memory_full_info()` (USS/PSS) est bien plus lent que `memory_info()`.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Lecture directe sans dépendance (Linux) | [`/proc` et `/sys`](#lire-proc-et-sys--létat-du-noyau-linux) |
+| Tableau de bord interactif | `glances`, `htop`, `btop` |
+| Métriques pour Prometheus | `prometheus_client` + collecteur basé sur `psutil`, `node_exporter` |
+| Windows : informations très détaillées | WMI/CIM (PowerShell `Get-CimInstance`), `pywin32` |
+| Mémoire d'un programme Python | `tracemalloc`, `memray`, `objgraph` |
+| Profilage CPU | `cProfile`, `py-spy`, `scalene` |
+| Conteneurs | SDK Docker, `cAdvisor` |
+
+### Comparaisons
+
+| Besoin | `psutil` | `/proc` direct | `subprocess` (`ps`, `free`) |
+|---|---|---|---|
+| Portabilité | **Windows, Linux, macOS, BSD** | Linux | Variable |
+| Maintenance | **Faible** (API stable) | Forte (formats) | Forte (analyse de texte) |
+| Performance | Très bonne | **Excellente** | Faible (processus lancé) |
+| Dépendance | Paquet tiers | Aucune | Outils système |
+
+| Mesure | Signification |
+|---|---|
+| `rss` | Mémoire résidente (partagée comptée en entier) |
+| `vms` | Mémoire virtuelle totale (souvent très grande) |
+| `uss` | Mémoire **propre** au processus (libérée à sa mort) |
+| `pss` | USS + part proportionnelle du partage (Linux) |
+
+### Références officielles
+
+**Références** : https://psutil.readthedocs.io/ · https://github.com/giampaolo/psutil · https://github.com/giampaolo/psutil/blob/master/HISTORY.rst · https://docs.kernel.org/filesystems/proc.html
+
+
+---
+
+# Administration Windows avec Python
+
+Cette catégorie réunit les outils Python pour **administrer un poste ou un serveur Windows** : registre, API système, services, journaux d'événements, sécurité et droits, comptes, tâches planifiées, WMI/CIM et PowerShell. Elle complète [`subprocess`](#module-subprocess--lancer-des-programmes-externes) (lancement de commandes) et [`psutil`](#module-psutil--processus-et-ressources-système) (processus et ressources portables).
+
+| Besoin | Module ou section |
+|---|---|
+| Lire/écrire le registre (logiciels, démarrage, services, environnement) | [`winreg`](#module-winreg--le-registre-windows) |
+| Appeler l'API Windows sans dépendance, console, `msvcrt`, `os.startfile` | [`ctypes`, `msvcrt` et API Windows](#ctypes-msvcrt-et-api-windows-de-la-bibliothèque-standard) |
+| Services, journaux d'événements, ACL, comptes, WMI, COM, DPAPI | [`pywin32`](#module-pywin32--api-windows-avancée) |
+| PowerShell, CIM, `sc`, `schtasks`, `icacls`, `wevtutil`, `robocopy` | [Administration par commandes](#administration-windows-par-commandes--powershell-cim-sc-schtasks-icacls-wevtutil) |
+| Processus, disques, réseau, services (lecture) portables | [`psutil`](#module-psutil--processus-et-ressources-système) |
+
+> **Environnement de vérification.** Les exemples de cette catégorie **n'ont pas pu être exécutés sous Windows** : leur **syntaxe** a été contrôlée, la logique d'analyse (JSON, CSV, registre simulé, aides PowerShell avec un faux `pwsh`) a été testée sous Linux, mais les appels réels à l'API Windows doivent être **testés sur une machine de test** avant tout usage. Les droits d'**administrateur** (UAC) sont requis pour de nombreuses opérations ; les exemples qui modifient le système sont signalés.
+
+**Principe directeur** : tester en **lecture** d'abord, **sauvegarder** (`reg export`, `icacls /save`, `wevtutil epl`) avant toute modification, exécuter avec le **moindre privilège**, journaliser.
+
+
+## Module `winreg` : le registre Windows
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/winreg.html). **Non exécuté sous Windows** : syntaxe contrôlée ; logique testée avec un registre simulé.
+
+### Présentation
+
+Le **registre Windows** est la base hiérarchique qui stocke la configuration du système, des pilotes, des services et des applications. Le module `winreg` (Windows uniquement, stdlib) permet de **lire, créer, modifier et supprimer** clés et valeurs. Il est le moyen standard, sans dépendance, de lire la version de Windows, la liste des logiciels installés, la configuration d'un service, les programmes lancés au démarrage ou de modifier une variable d'environnement permanente.
+
+Le registre est organisé en **ruches** (*hives*, constantes `HKEY_*`) contenant des **clés** (comparables à des dossiers) qui portent des **valeurs** (nom, type, données).
+
+```mermaid
+flowchart TD
+    R[Registre] --> HKLM[HKEY_LOCAL_MACHINE : machine, tous les utilisateurs]
+    R --> HKCU[HKEY_CURRENT_USER : utilisateur courant]
+    R --> HKCR[HKEY_CLASSES_ROOT : associations de fichiers, COM]
+    R --> HKU[HKEY_USERS : tous les profils chargés]
+    HKLM --> K1[SOFTWARE\Microsoft\Windows NT\CurrentVersion]
+    K1 --> V1["valeurs : ProductName, CurrentBuild, DisplayVersion"]
+```
+
+### Objectif
+
+Lire des informations système et applicatives, inventorier les logiciels, auditer les **points de persistance** (clés `Run`), modifier des réglages (variables d'environnement, paramètres d'application), **sauvegarder** avant toute écriture, gérer les vues 32 bits/64 bits et les droits d'accès.
+
+### Installation
+
+Aucune : `winreg` est livré avec Python **pour Windows** (`ModuleNotFoundError` ailleurs).
+
+### Importation
+
+```python
+import winreg
+```
+
+### Architecture et fonctionnement
+
+#### Ruches (`HKEY_*`)
+
+| Constante | Contenu | Écriture |
+|---|---|---|
+| `HKEY_LOCAL_MACHINE` (HKLM) | Configuration de la **machine** (logiciels, services, pilotes) | **Administrateur** |
+| `HKEY_CURRENT_USER` (HKCU) | Profil de l'**utilisateur courant** | Utilisateur |
+| `HKEY_CLASSES_ROOT` (HKCR) | Fusion de `HKLM\SOFTWARE\Classes` et `HKCU\SOFTWARE\Classes` | Selon la cible |
+| `HKEY_USERS` (HKU) | Profils chargés (SID) | Administrateur |
+| `HKEY_CURRENT_CONFIG`, `HKEY_PERFORMANCE_DATA`, `HKEY_DYN_DATA` | Configuration matérielle courante, données de performance, ancienne ruche | Rare |
+
+#### Types de valeurs
+
+| Constante | Type Python | Usage |
+|---|---|---|
+| `REG_SZ` | `str` | Chaîne |
+| `REG_EXPAND_SZ` | `str` | Chaîne avec variables `%NOM%` à développer (`PATH`, chemins) |
+| `REG_MULTI_SZ` | `list[str]` | Liste de chaînes |
+| `REG_DWORD` | `int` (32 bits) | Entier, booléen (0/1) |
+| `REG_QWORD` | `int` (64 bits) | Entier 64 bits |
+| `REG_BINARY` | `bytes` | Données brutes |
+| `REG_NONE` | `bytes` | Sans type |
+
+#### Droits d'accès (paramètre `access`)
+
+| Constante | Droit |
+|---|---|
+| `KEY_READ` | Lecture (valeurs, énumération, notification) — **défaut** de `OpenKey` |
+| `KEY_QUERY_VALUE`, `KEY_ENUMERATE_SUB_KEYS` | Lire des valeurs / énumérer les sous-clés |
+| `KEY_SET_VALUE`, `KEY_CREATE_SUB_KEY` | Écrire des valeurs / créer des sous-clés |
+| `KEY_WRITE` | Écriture (`SET_VALUE` + `CREATE_SUB_KEY`) |
+| `KEY_ALL_ACCESS` | Tous les droits (**à éviter** : privilèges inutiles) |
+| `KEY_WOW64_64KEY`, `KEY_WOW64_32KEY` | Choisir la **vue** 64 bits ou 32 bits |
+
+#### Redirection 32 bits / 64 bits
+
+Un Python **32 bits** sur Windows 64 bits voit, sous `HKLM\SOFTWARE`, la vue **`WOW6432Node`** (redirection). Pour lire la vue native depuis tout programme : `access=winreg.KEY_READ | winreg.KEY_WOW64_64KEY`. Les logiciels installés se trouvent dans **deux** emplacements `Uninstall` (64 bits et `WOW6432Node`).
+
+#### Exceptions
+
+Les erreurs sont des `OSError` (anciennement `WindowsError`) : `FileNotFoundError` (clé/valeur absente, `winerror` 2), `PermissionError` (accès refusé, `winerror` 5), `OSError` avec `winerror` 259 (`ERROR_NO_MORE_ITEMS`, fin d'une énumération). `EnumKey`/`EnumValue` lèvent `OSError` en fin de liste.
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `ConnectRegistry(machine, clé)` | Ruche d'une machine distante (service *Remote Registry*) ; `None` = locale |
+| `OpenKey(clé, sous_clé, reserved=0, access=KEY_READ)` / `OpenKeyEx` | Ouvre une clé ; objet `PyHKEY` |
+| `CreateKey(clé, sous_clé)` / `CreateKeyEx(clé, sous_clé, reserved=0, access=KEY_WRITE)` | Crée (ou ouvre si elle existe) |
+| `CloseKey(clé)` | Ferme (ou `with`, ou `hkey.Close()`) |
+| `QueryValueEx(clé, nom)` | `(données, type)` d'une valeur nommée ; `""` = valeur par défaut |
+| `QueryValue(clé, sous_clé)` | Valeur par défaut d'une sous-clé (ancien, `REG_SZ` seulement) |
+| `SetValueEx(clé, nom, reserved, type, données)` | Écrit une valeur |
+| `QueryInfoKey(clé)` | `(nb sous-clés, nb valeurs, dernière modification en intervalles de 100 ns depuis 1601)` |
+| `EnumKey(clé, index)` / `EnumValue(clé, index)` | Énumère sous-clés / valeurs `(nom, données, type)` |
+| `DeleteValue(clé, nom)` | Supprime une valeur |
+| `DeleteKey(clé, sous_clé)` / `DeleteKeyEx(clé, sous_clé, access, reserved)` | Supprime une clé **sans sous-clés** (`DeleteKeyEx` : vue choisie) |
+| `ExpandEnvironmentStrings(texte)` | Développe `%SystemRoot%`… |
+| `FlushKey(clé)` | Force l'écriture sur disque (rarement nécessaire) |
+| `SaveKey(clé, fichier)` / `LoadKey(clé, sous_clé, fichier)` | Exporte / charge une ruche binaire (privilèges `SeBackupPrivilege`/`SeRestorePrivilege`) |
+| `DisableReflectionKey`, `EnableReflectionKey`, `QueryReflectionKey` | Réflexion 32/64 bits |
+| `CreateKeyEx`, `OpenKeyEx` | Variantes avec `access` |
+| `PyHKEY` | Objet clé : `Close()`, `Detach()` (retourne la poignée entière), gestionnaire de contexte |
+
+### Explication individuelle de chaque API
+
+#### Lire une valeur
+
+```python
+import winreg
+
+CLE = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, CLE) as cle:              # KEY_READ par défaut
+    nom, type_ = winreg.QueryValueEx(cle, "ProductName")
+    build, _ = winreg.QueryValueEx(cle, "CurrentBuild")
+    try:
+        version, _ = winreg.QueryValueEx(cle, "DisplayVersion")           # absente sur d'anciennes versions
+    except FileNotFoundError:
+        version = "?"
+print(nom, version, "build", build)
+```
+
+La lecture sous `HKLM` ne nécessite **pas** de droits d'administrateur. Windows 11 conserve `ProductName` à « Windows 10 … » dans certaines versions : déduire Windows 11 à partir du **numéro de build** (≥ 22000) *(à vérifier selon la version)*.
+
+#### Énumérer sous-clés et valeurs
+
+```python
+import winreg
+
+
+def sous_cles(cle):
+    i = 0
+    while True:
+        try:
+            yield winreg.EnumKey(cle, i)
+        except OSError:                          # winerror 259 : fin de l'énumération
+            return
+        i += 1
+
+
+def valeurs(cle):
+    i = 0
+    while True:
+        try:
+            yield winreg.EnumValue(cle, i)       # (nom, données, type)
+        except OSError:
+            return
+        i += 1
+```
+
+Alternative : `QueryInfoKey(cle)` donne les nombres, puis `for i in range(n): EnumKey(cle, i)`.
+
+#### Écrire une valeur (dans `HKCU`, sans administrateur)
+
+```python
+import winreg
+
+CHEMIN = r"SOFTWARE\MonOutil"
+with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, CHEMIN, 0, winreg.KEY_WRITE) as cle:
+    winreg.SetValueEx(cle, "Intervalle", 0, winreg.REG_DWORD, 30)
+    winreg.SetValueEx(cle, "Serveur", 0, winreg.REG_SZ, "srv01.exemple.local")
+    winreg.SetValueEx(cle, "Hotes", 0, winreg.REG_MULTI_SZ, ["a", "b"])
+    winreg.SetValueEx(cle, "Jeton", 0, winreg.REG_BINARY, b"\x00\x01\x02")
+```
+
+Les données doivent **correspondre au type** (`REG_DWORD` : `int`, sinon `TypeError`/`OverflowError`).
+
+#### Supprimer
+
+```python
+import winreg
+
+with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\MonOutil", 0, winreg.KEY_SET_VALUE) as cle:
+    winreg.DeleteValue(cle, "Intervalle")
+winreg.DeleteKey(winreg.HKEY_CURRENT_USER, r"SOFTWARE\MonOutil")        # échoue si la clé a des sous-clés
+```
+
+`DeleteKey` **ne supprime pas récursivement** : supprimer d'abord les sous-clés (`reg delete … /f` le fait en une commande).
+
+#### Valeurs `REG_EXPAND_SZ`
+
+```python
+import winreg
+
+print(winreg.ExpandEnvironmentStrings(r"%SystemRoot%\System32"))       # C:\Windows\System32
+```
+
+### Exemples pratiques
+
+#### 1. Inventaire des logiciels installés (deux vues, machine et utilisateur)
+
+```python
+import winreg
+
+EMPLACEMENTS = [
+    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", winreg.KEY_WOW64_64KEY),
+    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", winreg.KEY_WOW64_32KEY),
+    (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", 0),
+]
+
+
+def lire(cle, nom):
+    try:
+        return winreg.QueryValueEx(cle, nom)[0]
+    except FileNotFoundError:
+        return None
+
+
+def logiciels():
+    trouves = {}
+    for ruche, chemin, vue in EMPLACEMENTS:
+        try:
+            racine = winreg.OpenKey(ruche, chemin, 0, winreg.KEY_READ | vue)
+        except OSError:
+            continue
+        with racine:
+            for i in range(winreg.QueryInfoKey(racine)[0]):
+                try:
+                    with winreg.OpenKey(racine, winreg.EnumKey(racine, i)) as c:
+                        nom = lire(c, "DisplayName")
+                        if nom:
+                            trouves[(nom, lire(c, "DisplayVersion"))] = lire(c, "Publisher")
+                except OSError:
+                    continue
+    return trouves
+
+
+for (nom, version), editeur in sorted(logiciels().items()):
+    print(f"{nom} {version or ''}  [{editeur or '?'}]")
+```
+
+Le dictionnaire élimine les doublons entre vues 32 et 64 bits. Cette liste **n'est pas exhaustive** (applications du Microsoft Store, installations portables) ; pour les paquets Store : `Get-AppxPackage` (PowerShell).
+
+#### 2. Audit des programmes lancés au démarrage (clés `Run`)
+
+```python
+import winreg
+
+CLES_RUN = [
+    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"),
+    (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce"),
+    (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run"),
+    (winreg.HKEY_CURRENT_USER, r"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce"),
+]
+
+
+def demarrage():
+    for ruche, chemin in CLES_RUN:
+        try:
+            with winreg.OpenKey(ruche, chemin) as cle:
+                for i in range(winreg.QueryInfoKey(cle)[1]):
+                    nom, commande, _ = winreg.EnumValue(cle, i)
+                    yield chemin.rsplit("\\", 1)[-1], nom, commande
+        except OSError:
+            continue
+
+
+for emplacement, nom, commande in demarrage():
+    print(f"{emplacement:8} {nom:30} {commande}")
+```
+
+Ces clés sont des **points de persistance** classiques des logiciels malveillants ; ce script les **liste** pour une revue (il ne les modifie pas). Autres emplacements : dossier `Démarrage`, services, tâches planifiées, clés `Winlogon`.
+
+#### 3. Sauvegarder avant d'écrire : export par `reg.exe`
+
+```python
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def exporter(cle, fichier):
+    """Exporte une clé au format .reg ; lève CalledProcessError en cas d'échec."""
+    subprocess.run(["reg", "export", cle, str(fichier), "/y"], capture_output=True, text=True, check=True, timeout=60)
+
+
+if sys.platform == "win32":
+    cible = Path(tempfile.gettempdir()) / "sauvegarde-currentversion.reg"
+    exporter(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run", cible)
+    print("sauvegarde :", cible)
+else:
+    print("exemple propre à Windows", file=sys.stderr)
+```
+
+Importer plus tard : `reg import fichier.reg`.
+
+#### 4. Modifier la variable `PATH` de l'utilisateur et prévenir les applications
+
+```python
+import ctypes
+import os
+import winreg
+
+
+def ajouter_au_path_utilisateur(dossier):
+    dossier = os.path.normpath(dossier)
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0,
+                        winreg.KEY_READ | winreg.KEY_SET_VALUE) as cle:
+        try:
+            valeur, type_ = winreg.QueryValueEx(cle, "Path")
+        except FileNotFoundError:
+            valeur, type_ = "", winreg.REG_EXPAND_SZ
+        elements = [e for e in valeur.split(";") if e]
+        if dossier.lower() in (e.lower() for e in elements):
+            return False                                        # déjà présent
+        elements.append(dossier)
+        winreg.SetValueEx(cle, "Path", 0, winreg.REG_EXPAND_SZ, ";".join(elements))
+    # Informer les fenêtres (Explorateur, nouveaux terminaux) du changement d'environnement
+    HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG = 0xFFFF, 0x001A, 0x0002
+    resultat = ctypes.c_ulong()
+    ctypes.windll.user32.SendMessageTimeoutW(
+        HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", SMTO_ABORTIFHUNG, 5000, ctypes.byref(resultat))
+    return True
+```
+
+Conserver le type **`REG_EXPAND_SZ`** : l'écrire en `REG_SZ` empêcherait la substitution des variables (`%USERPROFILE%`) déjà présentes dans le `Path`. Les consoles **déjà ouvertes** ne voient pas le changement.
+
+#### 5. Lire la configuration d'un service
+
+```python
+import winreg
+
+
+def config_service(nom):
+    chemin = rf"SYSTEM\CurrentControlSet\Services\{nom}"
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, chemin) as cle:
+        def v(n):
+            try:
+                return winreg.QueryValueEx(cle, n)[0]
+            except FileNotFoundError:
+                return None
+        demarrages = {0: "boot", 1: "système", 2: "automatique", 3: "manuel", 4: "désactivé"}
+        return {"binaire": v("ImagePath"), "demarrage": demarrages.get(v("Start"), v("Start")),
+                "compte": v("ObjectName"), "description": v("Description")}
+
+
+print(config_service("Spooler"))
+```
+
+La **modification** d'un service par le registre est déconseillée : utiliser `sc config` ou l'API des services.
+
+### Cas d'utilisation réels
+
+Inventaire logiciel, audit de sécurité (persistance, paramètres de durcissement : `HKLM\SYSTEM\CurrentControlSet\Control\Lsa`, UAC), configuration d'applications (réglages par utilisateur dans `HKCU`), déploiement et migration de paramètres, association de types de fichiers, diagnostic (version de Windows, pilotes, services).
+
+### Spécificités Windows
+
+- **Droits** : lecture de `HKLM` possible pour un utilisateur standard ; **écriture sous `HKLM`** exige un processus **élevé** (administrateur) ; `PermissionError` sinon.
+- **Virtualisation UAC** : certaines écritures d'applications 32 bits non élevées sous `HKLM\SOFTWARE` sont redirigées vers `HKCU\Software\Classes\VirtualStore`.
+- **Redirection WOW64** : voir la section dédiée ; utiliser `KEY_WOW64_64KEY`/`KEY_WOW64_32KEY`.
+- **Clés sensibles** (`SAM`, `SECURITY`) inaccessibles hors du compte système.
+- **Stratégies de groupe** : `HKLM\SOFTWARE\Policies` et `HKCU\SOFTWARE\Policies` ; les modifier à la main est écrasé au prochain rafraîchissement des GPO.
+- **Registre distant** : service *Remote Registry* (désactivé par défaut) + droits ; préférer WinRM/PowerShell Remoting.
+- `winreg` n'a **pas** de notification de changement ; pour surveiller : `RegNotifyChangeKeyValue` via `ctypes`/`pywin32`.
+
+### Spécificités Linux
+
+`winreg` est **indisponible** (module Windows). Pour écrire du code multiplateforme : isoler l'accès au registre derrière une fonction gardée par `sys.platform == "win32"` (comme dans les exemples) et utiliser, ailleurs, un fichier de configuration (`configparser`, JSON, TOML) ou GSettings/dconf. Sous **Wine**, `winreg` fonctionne avec un registre émulé. Sous Linux, l'équivalent conceptuel est `/etc`, `~/.config` et `/proc/sys` (voir [`/proc` et `/sys`](#lire-proc-et-sys--létat-du-noyau-linux)).
+
+### Sécurité
+
+1. **Sauvegarder** (`reg export`) avant toute modification ; tester sur `HKCU` avant `HKLM`.
+2. **Moindre privilège** : ouvrir avec les droits **minimaux** (`KEY_READ`, `KEY_SET_VALUE`), jamais `KEY_ALL_ACCESS` par défaut ; ne pas exécuter en administrateur ce qui peut l'être en utilisateur.
+3. **Valider** noms de clés et de valeurs construits à partir d'une entrée externe (pas de `..` conceptuel ni de séparateurs inattendus `\`).
+4. **Persistance** : toute écriture dans `Run`, `Services`, `Winlogon`, `Image File Execution Options` modifie ce qui s'exécute au démarrage : à réserver aux outils autorisés et à **journaliser**.
+5. **Secrets** : ne jamais stocker de mots de passe en clair dans le registre ; utiliser **DPAPI** (`win32crypt.CryptProtectData`), le Gestionnaire d'informations d'identification (`keyring`).
+6. **Données non fiables** : une valeur `REG_BINARY` ou une chaîne lue d'une clé modifiable par un utilisateur est une **donnée externe** ; ne jamais l'exécuter (`os.system`, `eval`) sans validation.
+7. Attention aux clés **inscriptibles par les utilisateurs** qui pointent vers des programmes exécutés avec des privilèges (élévation de privilèges).
+
+### Performance
+
+- Les lectures sont rapides ; **éviter** d'ouvrir/fermer une clé pour chaque valeur : ouvrir une fois, lire plusieurs valeurs.
+- Énumérer avec `QueryInfoKey` (nombres connus) plutôt que d'attendre l'exception de fin.
+- L'inventaire `Uninstall` de milliers d'entrées est coûteux : mettre en cache.
+- Les opérations par `reg.exe` créent un processus : réserver à l'export/import volumineux.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Lecture/écriture simple | `winreg` |
+| Manipulations avancées (sécurité, notification, ruches) | `pywin32` (`win32api.RegOpenKeyEx`, `win32security`) |
+| Lecture hors ligne d'une ruche (fichier `NTUSER.DAT`, `SYSTEM`) | `python-registry`, `regipy` (analyse forensique) |
+| Script / ligne de commande | `reg query|add|delete|export|import`, PowerShell (`Get-ItemProperty`, `Set-ItemProperty`, `New-Item`) |
+| Configuration d'application multiplateforme | `configparser`, JSON/TOML, `platformdirs` |
+| Secrets | `keyring` (Gestionnaire d'identifiants) |
+| Déploiement à grande échelle | Stratégies de groupe, Intune, DSC |
+
+### Comparaisons
+
+| Critère | `winreg` | `reg.exe` | PowerShell |
+|---|---|---|---|
+| Dépendance | Aucune | Aucune | Aucune |
+| Types de données | **Fidèles** (`REG_*`) | Texte | Objets typés |
+| Lecture récursive | Manuelle | `reg query /s` | `Get-ChildItem -Recurse` |
+| Suppression récursive | Manuelle | `reg delete /f` | `Remove-Item -Recurse` |
+| Export/import `.reg` | Non | **Oui** | Via `reg` |
+| Performance | **Rapide** (in-process) | Processus par appel | Processus par appel |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/winreg.html · https://learn.microsoft.com/windows/win32/sysinfo/registry · https://learn.microsoft.com/windows/win32/sysinfo/registry-key-security-and-access-rights · https://learn.microsoft.com/windows/win32/winprog64/accessing-an-alternate-registry-view · https://learn.microsoft.com/windows-server/administration/windows-commands/reg
+
+## `ctypes`, `msvcrt` et API Windows de la bibliothèque standard
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/ctypes.html). **Non exécuté sous Windows** : syntaxe contrôlée uniquement.
+
+### Présentation
+
+Windows expose ses fonctions système par l'**API Win32** (DLL `kernel32`, `user32`, `advapi32`, `shell32`, `ntdll`…). Sans installer de bibliothèque tierce, Python peut les appeler avec **`ctypes`** (module standard de bibliothèque d'appel de fonctions de DLL) ; il fournit aussi des modules spécifiques à Windows : **`msvcrt`** (console et verrous d'octets), **`winsound`** (sons), `os.startfile`, `sys.getwindowsversion()` et les fonctions `platform.win32_*`. Cette section couvre ce qui s'obtient **sans `pywin32`** ; pour les services, les journaux d'événements, la sécurité et COM, voir [`pywin32`](#module-pywin32--api-windows-avancée).
+
+```mermaid
+flowchart LR
+    S[Script Python] --> C[ctypes]
+    C --> K[kernel32.dll]
+    C --> U[user32.dll]
+    C --> A[advapi32.dll]
+    C --> N[ntdll.dll]
+    S --> M[msvcrt]
+    S --> W[winsound]
+    S --> O["os.startfile, sys.getwindowsversion"]
+```
+
+### Objectif
+
+Obtenir des informations système (mémoire, disques, vraie version de Windows), détecter l'**élévation de privilèges** et se **relancer en administrateur**, empêcher la **mise en veille** pendant une tâche, activer les séquences ANSI dans la console, lire des touches sans attendre `Entrée`, énumérer des fenêtres, ouvrir un fichier avec l'application associée.
+
+### Installation
+
+Aucune : `ctypes`, `msvcrt`, `winsound` sont dans la stdlib (`msvcrt` et `winsound` : **Windows seulement** ; `ctypes` existe partout mais `windll` n'existe que sous Windows).
+
+### Importation
+
+```python
+import ctypes
+from ctypes import wintypes
+import msvcrt
+import winsound
+import sys
+```
+
+### Architecture et fonctionnement
+
+#### Bibliothèques et conventions d'appel
+
+| Objet `ctypes` | Convention | Usage |
+|---|---|---|
+| `ctypes.windll.kernel32` | `stdcall` | API Win32 (la majorité) |
+| `ctypes.WinDLL("user32", use_last_error=True)` | `stdcall` | Instance **privée** avec capture de `GetLastError` |
+| `ctypes.cdll.msvcrt` | `cdecl` | Bibliothèque C |
+| `ctypes.oledll` | `stdcall`, retour `HRESULT` | Lève `OSError` si `HRESULT` en échec |
+
+`ctypes.windll.kernel32` est **partagé** par tout le processus : ses attributs `argtypes`/`restype` modifiés par un module se répercutent sur les autres. Préférer **`WinDLL("kernel32", use_last_error=True)`** : instance indépendante.
+
+#### Déclarer les fonctions : indispensable
+
+Sans déclaration, `ctypes` suppose des arguments entiers et un retour `int` (32 bits) : **troncature des poignées et pointeurs 64 bits**, plantages. Toujours renseigner **`argtypes`** et **`restype`** :
+
+```python
+import ctypes
+from ctypes import wintypes
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetTickCount64.argtypes = []
+kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+```
+
+#### Types usuels (`ctypes.wintypes`)
+
+| Type | Équivalent Win32 |
+|---|---|
+| `wintypes.DWORD` | `DWORD` (32 bits non signé) |
+| `wintypes.BOOL` | `BOOL` (entier) |
+| `wintypes.HANDLE`, `HWND`, `HMODULE` | Poignées (taille du pointeur) |
+| `wintypes.LPCWSTR`, `LPWSTR` | Chaînes **UTF-16** (`...W`) |
+| `wintypes.WPARAM`, `LPARAM` | Paramètres de messages |
+| `ctypes.c_ulonglong` | `ULONGLONG` |
+| `wintypes.ULARGE_INTEGER`, `LARGE_INTEGER` | Entiers 64 bits en union |
+| `wintypes.POINT`, `RECT` | Structures graphiques |
+
+#### Erreurs
+
+| API | Rôle |
+|---|---|
+| `ctypes.get_last_error()` | Dernier code d'erreur Win32 (avec `use_last_error=True`) |
+| `ctypes.WinError(code=None)` | Construit une `OSError` avec message système |
+| `ctypes.FormatError(code)` | Message correspondant à un code |
+| `ctypes.GetLastError()` | Code de la **DLL de ctypes** (moins fiable : préférer `get_last_error`) |
+
+Utiliser les variantes **Unicode** (`MessageBoxW`, `GetDiskFreeSpaceExW`…) et non `...A`.
+
+### API complète et inventaire
+
+#### Fonctions Win32 utiles à l'administration
+
+| Fonction (DLL) | Rôle |
+|---|---|
+| `GetTickCount64` (kernel32) | Millisecondes depuis le démarrage |
+| `GlobalMemoryStatusEx` (kernel32) | Mémoire physique/virtuelle (`MEMORYSTATUSEX`) |
+| `GetDiskFreeSpaceExW` (kernel32) | Espace disque d'un volume |
+| `GetLogicalDrives`, `GetDriveTypeW` (kernel32) | Lecteurs (masque de bits) et leur type |
+| `GetComputerNameW` (kernel32) | Nom NetBIOS |
+| `GetStdHandle`, `GetConsoleMode`, `SetConsoleMode`, `SetConsoleTitleW` (kernel32) | Console |
+| `SetThreadExecutionState` (kernel32) | Empêcher veille/extinction d'écran |
+| `RtlGetVersion` (ntdll) | Version **réelle** de Windows |
+| `IsUserAnAdmin`, `ShellExecuteW` (shell32) | Test d'élévation, lancement (verbe `runas` pour élever) |
+| `MessageBoxW`, `EnumWindows`, `GetWindowTextW`, `IsWindowVisible`, `LockWorkStation` (user32) | Fenêtres, verrouillage de session |
+| `SendMessageTimeoutW` (user32) | Diffusion de messages (voir `winreg`) |
+
+#### Stdlib propre à Windows
+
+| API | Rôle |
+|---|---|
+| `msvcrt.getch()` / `getwch()` / `getche()` / `getwche()` | Lit **une touche** sans attendre `Entrée` (octets / caractère ; avec ou sans écho) |
+| `msvcrt.kbhit()` | Une touche est-elle disponible ? |
+| `msvcrt.putch(c)` / `putwch(c)` / `ungetch(c)` | Écrire / remettre une touche dans la file |
+| `msvcrt.locking(fd, mode, nbytes)` | Verrou d'octets : `LK_LOCK`, `LK_NBLCK`, `LK_RLCK`, `LK_NBRLCK`, `LK_UNLCK` |
+| `msvcrt.setmode(fd, flags)` | Mode binaire/texte (`os.O_BINARY`, `os.O_TEXT`) |
+| `msvcrt.get_osfhandle(fd)` / `open_osfhandle(handle, flags)` | Conversion descripteur ↔ poignée Win32 |
+| `msvcrt.SetErrorMode(mode)` | Désactiver les boîtes de dialogue d'erreur système (`SEM_FAILCRITICALERRORS`, `SEM_NOGPFAULTERRORBOX`…) |
+| `winsound.Beep(fréquence, durée_ms)` | Bip |
+| `winsound.PlaySound(son, drapeaux)` | `SND_FILENAME`, `SND_ALIAS`, `SND_ASYNC`, `SND_LOOP`, `SND_PURGE` |
+| `winsound.MessageBeep(type)` | Sons système (`MB_ICONASTERISK`, `MB_ICONHAND`, `MB_OK`…) |
+| `os.startfile(chemin, operation="open", arguments="", cwd=None, show_cmd=1)` | Ouvre avec l'application associée ; `operation` : `open`, `edit`, `print`, `explore`, `runas`… |
+| `os.add_dll_directory(chemin)` | Répertoire de recherche de DLL (3.8) |
+| `os.listdrives()`, `os.listmounts(volume)`, `os.listvolumes()` | Lecteurs, points de montage, volumes (3.12) |
+| `sys.getwindowsversion()` | `major`, `minor`, `build`, `platform`, `service_pack`, `product_type`… |
+| `platform.win32_ver()`, `platform.win32_edition()`, `platform.win32_is_iot()` | Version, édition |
+| `os.getlogin()`, `getpass.getuser()` | Utilisateur courant |
+| `ntpath`, `os.path.splitdrive`, `pathlib.PureWindowsPath` | Chemins Windows (utilisables sur toute plateforme) |
+
+### Explication individuelle de chaque API
+
+#### Appeler une fonction : mémoire et disque
+
+```python
+import ctypes
+from ctypes import wintypes
+
+
+class MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", wintypes.DWORD),
+        ("dwMemoryLoad", wintypes.DWORD),
+        ("ullTotalPhys", ctypes.c_ulonglong),
+        ("ullAvailPhys", ctypes.c_ulonglong),
+        ("ullTotalPageFile", ctypes.c_ulonglong),
+        ("ullAvailPageFile", ctypes.c_ulonglong),
+        ("ullTotalVirtual", ctypes.c_ulonglong),
+        ("ullAvailVirtual", ctypes.c_ulonglong),
+        ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+    ]
+
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GlobalMemoryStatusEx.argtypes = [ctypes.POINTER(MEMORYSTATUSEX)]
+kernel32.GlobalMemoryStatusEx.restype = wintypes.BOOL
+
+etat = MEMORYSTATUSEX()
+etat.dwLength = ctypes.sizeof(MEMORYSTATUSEX)          # obligatoire : taille de la structure
+if not kernel32.GlobalMemoryStatusEx(ctypes.byref(etat)):
+    raise ctypes.WinError(ctypes.get_last_error())
+print(f"mémoire physique : {etat.ullTotalPhys / 2**30:.1f} Gio, charge {etat.dwMemoryLoad} %")
+```
+
+#### Espace disque
+
+```python
+import ctypes
+from ctypes import wintypes
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel32.GetDiskFreeSpaceExW.argtypes = [
+    wintypes.LPCWSTR, ctypes.POINTER(ctypes.c_ulonglong),
+    ctypes.POINTER(ctypes.c_ulonglong), ctypes.POINTER(ctypes.c_ulonglong)]
+kernel32.GetDiskFreeSpaceExW.restype = wintypes.BOOL
+
+
+def espace_disque(chemin):
+    libre_utilisateur, total, libre = (ctypes.c_ulonglong() for _ in range(3))
+    if not kernel32.GetDiskFreeSpaceExW(chemin, ctypes.byref(libre_utilisateur),
+                                        ctypes.byref(total), ctypes.byref(libre)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    return total.value, libre_utilisateur.value
+
+
+total, libre = espace_disque("C:\\")
+print(f"C: {libre / 2**30:.1f} Gio libres sur {total / 2**30:.1f}")
+```
+
+(`shutil.disk_usage("C:\\")` fait la même chose sans `ctypes` : à préférer pour ce cas simple.)
+
+#### Version réelle de Windows (`RtlGetVersion`)
+
+```python
+import ctypes
+from ctypes import wintypes
+
+
+class OSVERSIONINFOW(ctypes.Structure):
+    _fields_ = [
+        ("dwOSVersionInfoSize", wintypes.DWORD),
+        ("dwMajorVersion", wintypes.DWORD),
+        ("dwMinorVersion", wintypes.DWORD),
+        ("dwBuildNumber", wintypes.DWORD),
+        ("dwPlatformId", wintypes.DWORD),
+        ("szCSDVersion", wintypes.WCHAR * 128),
+    ]
+
+
+ntdll = ctypes.WinDLL("ntdll")
+ntdll.RtlGetVersion.argtypes = [ctypes.POINTER(OSVERSIONINFOW)]
+ntdll.RtlGetVersion.restype = ctypes.c_long            # NTSTATUS : 0 = succès
+v = OSVERSIONINFOW()
+v.dwOSVersionInfoSize = ctypes.sizeof(OSVERSIONINFOW)
+ntdll.RtlGetVersion(ctypes.byref(v))
+print(v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber)   # Windows 11 : 10 0 22000 et plus
+```
+
+`sys.getwindowsversion()` suffit dans la plupart des cas ; Windows 10 et 11 partagent la version `10.0` : **distinguer par le numéro de build** (≥ 22000 : Windows 11).
+
+#### Élévation : tester et se relancer en administrateur
+
+```python
+import ctypes
+import sys
+
+
+def est_admin():
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except AttributeError:
+        return False                                     # pas Windows
+
+
+def relancer_en_admin():
+    """Relance le script avec invite UAC ; retourne True si la demande a été transmise."""
+    parametres = " ".join(f'"{a}"' for a in sys.argv)
+    code = ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, parametres, None, 1)
+    return code > 32                                     # > 32 : succès
+
+
+if not est_admin():
+    print("processus non élevé", file=sys.stderr)
+```
+
+`ShellExecuteW(..., "runas", ...)` affiche l'invite **UAC** ; le nouveau processus est **distinct** (pas de partage de sortie ni de variables). `IsUserAnAdmin` est déclarée obsolète par Microsoft mais reste fonctionnelle ; l'API officielle est la lecture du **jeton d'accès** (`GetTokenInformation` avec `TokenElevation`, accessible via `pywin32`).
+
+#### Console : séquences ANSI et titre
+
+```python
+import ctypes
+
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+STD_OUTPUT_HANDLE = -11
+ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004
+
+h = kernel32.GetStdHandle(STD_OUTPUT_HANDLE)
+mode = ctypes.c_uint()
+if kernel32.GetConsoleMode(h, ctypes.byref(mode)):
+    kernel32.SetConsoleMode(h, mode.value | ENABLE_VIRTUAL_TERMINAL_PROCESSING)
+kernel32.SetConsoleTitleW("Outil d'administration")
+print("\x1b[32mvert\x1b[0m")
+```
+
+Dans **Windows Terminal**, ces séquences fonctionnent déjà ; la console historique (`conhost`) exige l'activation.
+
+#### Empêcher la mise en veille pendant une tâche
+
+```python
+import ctypes
+import time
+
+ES_CONTINUOUS = 0x80000000
+ES_SYSTEM_REQUIRED = 0x00000001                         # empêche la veille du système
+ES_DISPLAY_REQUIRED = 0x00000002                        # garde l'écran allumé (facultatif)
+
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.SetThreadExecutionState.restype = ctypes.c_uint
+kernel32.SetThreadExecutionState.argtypes = [ctypes.c_uint]
+kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+try:
+    time.sleep(1)                                       # ... tâche longue (sauvegarde, copie) ...
+finally:
+    kernel32.SetThreadExecutionState(ES_CONTINUOUS)     # rétablir le comportement normal
+```
+
+#### `msvcrt` : lire une touche, mot de passe masqué
+
+```python
+import msvcrt
+import sys
+
+
+def saisie_masquee(invite="Mot de passe : "):
+    sys.stdout.write(invite)
+    sys.stdout.flush()
+    caracteres = []
+    while True:
+        c = msvcrt.getwch()
+        if c in ("\r", "\n"):
+            sys.stdout.write("\n")
+            return "".join(caracteres)
+        if c == "\x03":
+            raise KeyboardInterrupt
+        if c == "\b":
+            if caracteres:
+                caracteres.pop()
+            continue
+        if c in ("\x00", "\xe0"):                       # touche spéciale : consommer le 2e code
+            msvcrt.getwch()
+            continue
+        caracteres.append(c)
+```
+
+Pour un mot de passe, utiliser plutôt **`getpass.getpass()`** (standard, portable) ; `msvcrt` sert aux interfaces de menu (`kbhit` + `getwch`).
+
+#### `msvcrt.locking`
+
+```python
+import msvcrt
+import os
+
+fd = os.open("verrou.dat", os.O_RDWR | os.O_CREAT)
+msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)                  # verrou non bloquant sur 1 octet ; OSError si pris
+msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+os.close(fd)
+```
+
+Le verrou porte sur les octets **à partir de la position courante** ; se positionner d'abord avec `os.lseek`. Pour un verrou de fichier portable : `filelock`, `portalocker`.
+
+#### `os.startfile`, `winsound`
+
+```python
+import os
+import winsound
+
+os.startfile("rapport.pdf")                            # ouvre avec le lecteur PDF associé
+os.startfile("rapport.pdf", "print")                   # imprime avec l'imprimante par défaut
+winsound.MessageBeep(winsound.MB_ICONASTERISK)
+winsound.Beep(880, 200)                                # 880 Hz pendant 200 ms
+```
+
+`os.startfile` ne **prend pas** de ligne de commande par `shell` : le chemin est transmis tel quel à l'interpréteur de commandes Windows (verbes `open`, `print`…). Ne jamais l'appeler avec un chemin issu d'une entrée non fiable (exécution d'un `.exe`, `.bat`, `.lnk`).
+
+### Exemples pratiques
+
+#### 1. Rapport système sans dépendance
+
+```python
+import ctypes
+import os
+import platform
+import shutil
+import sys
+
+
+def rapport():
+    v = sys.getwindowsversion()
+    lignes = [
+        f"Windows {platform.win32_ver()[0]} build {v.build} ({platform.win32_edition()})",
+        f"machine   : {platform.node()}",
+        f"CPU       : {os.cpu_count()} logiques",
+    ]
+    kernel32 = ctypes.WinDLL("kernel32")
+    kernel32.GetTickCount64.restype = ctypes.c_ulonglong
+    lignes.append(f"en marche : {kernel32.GetTickCount64() / 3_600_000:.1f} h")
+    for lecteur in os.listdrives():                    # Python 3.12 et suivants
+        try:
+            u = shutil.disk_usage(lecteur)
+        except OSError:
+            continue                                  # lecteur de CD vide, réseau déconnecté
+        lignes.append(f"{lecteur:4} {u.free / 2**30:7.1f} Gio libres / {u.total / 2**30:.1f}")
+    return "\n".join(lignes)
+
+
+if sys.platform == "win32":
+    print(rapport())
+else:
+    print("exemple propre à Windows", file=sys.stderr)
+```
+
+#### 2. Lecteurs et leurs types
+
+```python
+import ctypes
+import string
+import sys
+
+TYPES = {0: "inconnu", 1: "sans racine", 2: "amovible", 3: "fixe", 4: "réseau", 5: "CD/DVD", 6: "disque RAM"}
+
+
+def lecteurs():
+    masque = ctypes.windll.kernel32.GetLogicalDrives()
+    for i, lettre in enumerate(string.ascii_uppercase):
+        if masque & (1 << i):
+            racine = f"{lettre}:\\"
+            yield racine, TYPES.get(ctypes.windll.kernel32.GetDriveTypeW(racine), "?")
+
+
+if sys.platform == "win32":
+    for racine, type_ in lecteurs():
+        print(racine, type_)
+```
+
+#### 3. Fenêtres visibles (fonction de rappel)
+
+```python
+import ctypes
+import sys
+from ctypes import wintypes
+
+if sys.platform == "win32":
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    user32.EnumWindows.argtypes = [WNDENUMPROC, wintypes.LPARAM]
+    user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+    user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    titres = []
+
+    @WNDENUMPROC
+    def rappel(hwnd, _):
+        if user32.IsWindowVisible(hwnd):
+            n = user32.GetWindowTextLengthW(hwnd)
+            if n:
+                tampon = ctypes.create_unicode_buffer(n + 1)
+                user32.GetWindowTextW(hwnd, tampon, n + 1)
+                titres.append(tampon.value)
+        return True                                   # True : continuer l'énumération
+
+    user32.EnumWindows(rappel, 0)
+    print("\n".join(titres))
+```
+
+Conserver une **référence** au rappel (ici, la variable `rappel`) tant qu'il peut être appelé : s'il est collecté par le ramasse-miettes, le programme plante.
+
+#### 4. Menu à touches (non bloquant)
+
+```python
+import msvcrt
+import sys
+import time
+
+if sys.platform == "win32":
+    print("q pour quitter")
+    while True:
+        if msvcrt.kbhit():
+            touche = msvcrt.getwch()
+            if touche.lower() == "q":
+                break
+            print("touche :", repr(touche))
+        time.sleep(0.05)                              # évite d'occuper un cœur
+```
+
+### Cas d'utilisation réels
+
+Scripts d'inventaire (mémoire, disques, version), outils nécessitant l'élévation, maintien d'éveil pendant sauvegardes, interfaces console interactives, intégration d'une DLL métier sans extension C, automatisation légère de fenêtres, envoi de messages système (`WM_SETTINGCHANGE`).
+
+### Spécificités Windows
+
+- **32 bits / 64 bits** : un Python 64 bits ne charge que des DLL 64 bits ; les chemins `System32` et `SysWOW64` s'inversent (redirection du système de fichiers pour un Python 32 bits).
+- `ctypes.windll` **n'existe pas** sous Linux/macOS : toujours garder l'accès derrière `sys.platform == "win32"` (importer `ctypes` reste possible partout).
+- Appels `...W` (UTF-16) ; `LPCWSTR` accepte directement un `str` Python.
+- **Droits** : de nombreux appels (services, journaux, jetons, `SetPrivilege`) exigent un processus **élevé** ; vérifier avant d'appeler.
+- La **console** peut être absente (`pythonw.exe`, service) : `GetStdHandle` retourne `INVALID_HANDLE_VALUE` ou `NULL`.
+- **UAC** : un processus non élevé qui demande `runas` ouvre une invite ; un compte standard doit fournir des identifiants administrateur.
+- `msvcrt.getch()` retourne des **octets** et deux codes pour les touches spéciales (flèches : `b"\xe0"` puis `b"H"`).
+
+### Spécificités Linux
+
+`msvcrt`, `winsound` et `ctypes.windll` sont **indisponibles**. `ctypes` reste utilisable pour appeler des bibliothèques partagées (`ctypes.CDLL("libc.so.6")`, `ctypes.util.find_library`), et `termios`/`tty`/`select` remplacent `msvcrt` pour lire une touche. Pour du code portable : `getpass`, `shutil.disk_usage`, `psutil`, `platform` ; voir [`psutil`](#module-psutil--processus-et-ressources-système).
+
+### Sécurité
+
+1. **Déclarer** `argtypes` et `restype` : une erreur de type corrompt la mémoire du processus (plantage, voire exploitation).
+2. **Pointeurs et tampons** : créer des tampons de **taille suffisante** (`create_unicode_buffer(n)`) et passer leur taille réelle ; ne pas se fier à une longueur fournie par un tiers.
+3. **Élévation** : ne relancer en administrateur que sur **action explicite** de l'utilisateur ; ne jamais construire les paramètres de `ShellExecuteW` avec des données non fiables.
+4. **`os.startfile` et `ShellExecuteW`** exécutent ce qu'ils reçoivent (exécutables, scripts, raccourcis) : **valider** l'extension et le chemin.
+5. **Chargement de DLL** : donner des **chemins absolus** ; `os.add_dll_directory` plutôt que modifier `PATH` ; risque de **détournement de DLL** si un répertoire modifiable par un attaquant est consulté.
+6. `SetThreadExecutionState` : toujours rétablir (`ES_CONTINUOUS`) dans `finally`.
+7. **Boîtes de dialogue** bloquantes dans un service : éviter `MessageBoxW` hors session interactive.
+
+### Performance
+
+- Charger la DLL et déclarer les prototypes **une seule fois** (au niveau du module).
+- Un appel `ctypes` coûte quelques microsecondes : acceptable pour de l'administration, pas pour des millions d'appels (utiliser une extension C ou `cffi`).
+- `kbhit()` + `sleep(0.05)` évite l'attente active.
+- `shutil.disk_usage` est plus simple et aussi rapide que `GetDiskFreeSpaceExW` via `ctypes`.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| API Windows étendue (services, journaux, sécurité, COM) | [`pywin32`](#module-pywin32--api-windows-avancée) |
+| Informations processus/mémoire/disque portables | `psutil` |
+| Appels vers des DLL avec compilation | `cffi`, extensions C, `pybind11` |
+| Interrogation du système par requêtes | WMI/CIM via PowerShell |
+| Entrées clavier multiplateformes | `readchar`, `prompt_toolkit`, `keyboard` |
+| Mot de passe masqué | `getpass` |
+| Sons multiplateformes | `playsound`, `simpleaudio`, `pygame` |
+| Verrou de fichier portable | `filelock`, `portalocker` |
+
+### Comparaisons
+
+| Besoin | `ctypes` | `pywin32` | PowerShell |
+|---|---|---|---|
+| Dépendance | **Aucune** | Paquet tiers | Aucune |
+| Couverture de l'API | À écrire soi-même | **Très large** (enveloppes prêtes) | Large (cmdlets) |
+| Risque d'erreur mémoire | **Élevé** | Faible | Faible |
+| Vitesse d'appel | **Rapide** | Rapide | Lente (processus) |
+| Lisibilité | Moyenne | **Bonne** | Bonne |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/ctypes.html · https://docs.python.org/3/library/msvcrt.html · https://docs.python.org/3/library/winsound.html · https://docs.python.org/3/library/os.html#os.startfile · https://learn.microsoft.com/windows/win32/api/ · https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-setthreadexecutionstate · https://learn.microsoft.com/windows/win32/api/shellapi/nf-shellapi-shellexecutew
+
+## Module `pywin32` : API Windows avancée
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://mhammond.github.io/pywin32/). **Non exécuté sous Windows** : syntaxe contrôlée uniquement ; certaines signatures et constantes peuvent varier selon la version de `pywin32` *(à vérifier)*.
+
+### Présentation
+
+`pywin32` (paquet PyPI `pywin32`, importé sous les noms `win32api`, `win32service`, `win32evtlog`, `win32security`, `win32net`, `win32com`…) est l'**extension Python pour Windows** la plus complète : elle enveloppe l'API Win32 (services, journaux d'événements, sécurité et ACL, comptes et partages réseau, processus, fichiers, impression, bureau) et **COM/OLE** (automatisation d'Excel, Word, WMI, Active Directory via ADSI…). Contrairement à `ctypes`, les fonctions sont **déjà déclarées**, retournent des objets Python et lèvent des exceptions `pywintypes.error`.
+
+```mermaid
+flowchart LR
+    S[Script Python] --> P[pywin32]
+    P --> A[win32api / win32con / win32file / win32process]
+    P --> V[win32service / win32serviceutil]
+    P --> E[win32evtlog / win32evtlogutil]
+    P --> Z[win32security / ntsecuritycon]
+    P --> N[win32net / win32netcon]
+    P --> C[win32com.client : COM, WMI]
+```
+
+### Objectif
+
+Piloter les **services Windows** (lister, démarrer, arrêter, installer un programme Python comme service), lire et écrire dans les **journaux d'événements**, consulter et modifier les **ACL**, gérer les **comptes locaux et groupes**, interroger **WMI**, protéger des secrets avec **DPAPI**, automatiser des applications **COM**.
+
+### Installation
+
+```bash
+pip install pywin32
+```
+
+Windows uniquement ; les roues existent pour les architectures courantes (x86, x64, ARM64) *(à vérifier selon la version)*. Pour héberger un **service**, Python doit être une installation « classique » (python.org) : l'exécutable `pythonservice.exe` fourni par `pywin32` est utilisé ; Python installé depuis le **Microsoft Store** pose des problèmes pour les services *(à vérifier)*. Après une installation unique pour tous les utilisateurs, le script `pywin32_postinstall` (`python Scripts\pywin32_postinstall.py -install`, en administrateur) enregistre les DLL ; avec `pip` dans un environnement virtuel, cette étape est en général inutile pour les modules courants.
+
+### Importation
+
+```python
+import win32api, win32con
+import win32service, win32serviceutil
+import win32evtlog, win32evtlogutil
+import win32security, ntsecuritycon
+import win32net, win32netcon
+import win32com.client
+import pywintypes
+```
+
+### Architecture et fonctionnement
+
+#### Modules principaux
+
+| Module | Contenu |
+|---|---|
+| `win32api` | Fonctions générales : `GetComputerName`, `GetUserName`, `GetLogicalDriveStrings`, `ShellExecute`, `FormatMessage`, `GetFileVersionInfo` |
+| `win32con`, `winerror`, `ntsecuritycon`, `win32netcon`, `win32evtlog` (constantes) | Constantes (codes d'erreur, droits, types) |
+| `win32service` | API du **gestionnaire de contrôle des services** (SCM) |
+| `win32serviceutil` | Haut niveau : `StartService`, `StopService`, `RestartService`, `QueryServiceStatus`, classe `ServiceFramework`, `HandleCommandLine` |
+| `servicemanager` | Hébergement d'un service Python (`Initialize`, `PrepareToHostSingle`, `StartServiceCtrlDispatcher`, `LogMsg`) |
+| `win32event` | Événements et objets de synchronisation (`CreateEvent`, `SetEvent`, `WaitForSingleObject`) |
+| `win32evtlog`, `win32evtlogutil` | Journaux d'événements (API **historique** et API **moderne** `Evt*`) |
+| `win32security` | SID, jetons, privilèges, descripteurs de sécurité, ACL |
+| `win32net` | Comptes et groupes locaux/domaine, partages (`NetUserEnum`, `NetLocalGroupAddMembers`, `NetShareEnum`) |
+| `win32file`, `win32process`, `win32job`, `win32ts`, `win32print`, `win32wnet`, `win32crypt`, `win32pdh`, `win32clipboard`, `win32gui` | Fichiers, processus, objets *Job* (limites), sessions Terminal Services/RDP, imprimantes, lecteurs réseau, DPAPI, compteurs de performance, presse-papiers, fenêtres |
+| `win32com.client`, `pythoncom` | Automatisation **COM** (`Dispatch`, `GetObject`, `gencache`) |
+| `pywintypes` | Types communs, exception `pywintypes.error` |
+
+#### Exceptions
+
+`pywintypes.error` (alias `win32api.error`) : un **tuple de trois éléments** `(code Win32, nom de la fonction, message)` ; code 5 = accès refusé, 2 = introuvable, 1060 = service inexistant, 1056 = service déjà démarré, 1062 = service non démarré, 1722 = serveur RPC indisponible (machine distante).
+
+```python
+import pywintypes
+
+try:
+    ...                                          # appel pywin32
+except pywintypes.error as e:
+    code, fonction, message = e.args
+```
+
+#### États d'un service
+
+| Constante | Valeur | Sens |
+|---|---|---|
+| `SERVICE_STOPPED` | 1 | Arrêté |
+| `SERVICE_START_PENDING` | 2 | Démarrage en cours |
+| `SERVICE_STOP_PENDING` | 3 | Arrêt en cours |
+| `SERVICE_RUNNING` | 4 | En cours |
+| `SERVICE_CONTINUE_PENDING`, `SERVICE_PAUSE_PENDING`, `SERVICE_PAUSED` | 5, 6, 7 | Reprise, pause |
+
+Types de démarrage : `SERVICE_AUTO_START` (2), `SERVICE_DEMAND_START` (3, manuel), `SERVICE_DISABLED` (4), `SERVICE_BOOT_START` (0), `SERVICE_SYSTEM_START` (1).
+
+### API complète et inventaire
+
+#### Services
+
+| API | Rôle |
+|---|---|
+| `win32service.OpenSCManager(machine, base, droits)` | Ouvre le gestionnaire (`SC_MANAGER_CONNECT`, `SC_MANAGER_ENUMERATE_SERVICE`, `SC_MANAGER_ALL_ACCESS`) |
+| `win32service.OpenService(scm, nom, droits)` | Ouvre un service (`SERVICE_QUERY_STATUS`, `SERVICE_START`, `SERVICE_STOP`, `SERVICE_ALL_ACCESS`) |
+| `win32service.EnumServicesStatus(scm, type, état)` | `[(nom, nom affiché, état)]` |
+| `win32service.QueryServiceStatus(service)` | `(type, état courant, contrôles acceptés, code de sortie Win32, code spécifique, point de contrôle, attente)` |
+| `win32service.QueryServiceConfig(service)` | `(type, démarrage, contrôle d'erreur, chemin du binaire, groupe, tag, dépendances, compte, nom affiché)` |
+| `win32service.ChangeServiceConfig(...)` | Modifie type de démarrage, compte… |
+| `win32service.StartService(service, args)`, `ControlService(service, contrôle)`, `CloseServiceHandle(h)` | Contrôle |
+| `win32serviceutil.StartService(nom, args=None, machine=None)` | Démarre |
+| `win32serviceutil.StopService(nom, machine=None)` | Arrête (retourne l'état) |
+| `win32serviceutil.RestartService(nom, args=None, waitSeconds=30, machine=None)` | Redémarre |
+| `win32serviceutil.QueryServiceStatus(nom, machine=None)` | État |
+| `win32serviceutil.WaitForServiceStatus(nom, état, secondes, machine=None)` | Attend un état |
+| `win32serviceutil.InstallService`, `RemoveService`, `ChangeServiceConfig` | Installation/suppression/configuration |
+| `win32serviceutil.ServiceFramework` / `HandleCommandLine(classe)` | Écrire un service ; ligne de commande `install`, `update`, `remove`, `start`, `stop`, `restart`, `debug` |
+
+#### Journaux d'événements
+
+| API | Rôle |
+|---|---|
+| `win32evtlog.EvtQuery(chemin, drapeaux, requête, session)` | Requête (API moderne, **XPath**) ; `EvtQueryChannelPath`, `EvtQueryReverseDirection` |
+| `win32evtlog.EvtNext(résultats, nombre, timeout, drapeaux)` | Événements suivants (tuple de poignées, vide à la fin) |
+| `win32evtlog.EvtRender(événement, EvtRenderEventXml)` | Événement en **XML** |
+| `win32evtlog.OpenEventLog(machine, source)`, `ReadEventLog(h, drapeaux, offset)`, `CloseEventLog(h)` | API **historique** (`Application`, `System`, `Security`) ; enregistrements avec `EventID`, `TimeGenerated`, `SourceName`, `EventType`, `StringInserts` |
+| `win32evtlog.EVENTLOG_BACKWARDS_READ`, `EVENTLOG_SEQUENTIAL_READ` | Drapeaux de lecture |
+| `win32evtlogutil.SafeFormatMessage(enregistrement, journal)` | Message lisible |
+| `win32evtlogutil.ReportEvent(application, id, catégorie, type, chaînes)` | Écrit un événement (source à enregistrer : `AddSourceToRegistry`) |
+| `logging.handlers.NTEventLogHandler` | Journalisation Python vers le journal des événements |
+
+#### Sécurité
+
+| API | Rôle |
+|---|---|
+| `win32security.LookupAccountName(machine, nom)` | `(SID, domaine, type)` |
+| `win32security.LookupAccountSid(machine, sid)` | `(nom, domaine, type)` |
+| `win32security.ConvertSidToStringSid(sid)` / `ConvertStringSidToSid(texte)` | Conversion SID ↔ texte |
+| `win32security.GetFileSecurity(chemin, informations)` / `SetFileSecurity(...)` | Descripteur de sécurité d'un fichier |
+| `SECURITY_DESCRIPTOR.GetSecurityDescriptorDacl()` / `SetSecurityDescriptorDacl(présent, acl, défaut)` | DACL |
+| `PyACL.GetAceCount()`, `GetAce(i)`, `AddAccessAllowedAce(révision, masque, sid)`, `AddAccessDeniedAce` | Entrées de contrôle d'accès |
+| `win32security.OpenProcessToken(processus, droits)`, `GetTokenInformation(jeton, classe)` | Jeton d'accès (`TokenElevation`, `TokenUser`, `TokenGroups`, `TokenPrivileges`) |
+| `win32security.LookupPrivilegeValue(machine, nom)`, `AdjustTokenPrivileges(jeton, désactiver, nouveaux)` | Activer un privilège (`SeBackupPrivilege`, `SeDebugPrivilege`…) |
+| `ntsecuritycon` | Masques de droits (`FILE_GENERIC_READ`, `FILE_ALL_ACCESS`, `DELETE`…) |
+| `win32crypt.CryptProtectData(données, description, entropie, ...)` / `CryptUnprotectData` | **DPAPI** : chiffrement lié à l'utilisateur ou à la machine |
+
+#### Comptes et réseau
+
+| API | Rôle |
+|---|---|
+| `win32net.NetUserEnum(serveur, niveau, filtre, reprise)` | Liste des comptes `(liste, total, reprise)` |
+| `win32net.NetUserGetInfo(serveur, nom, niveau)` / `NetUserAdd` / `NetUserSetInfo` / `NetUserDel` | Gérer un compte |
+| `win32net.NetLocalGroupEnum`, `NetLocalGroupGetMembers`, `NetLocalGroupAddMembers`, `NetLocalGroupDelMembers` | Groupes locaux |
+| `win32net.NetShareEnum(serveur, niveau)` | Partages |
+| `win32wnet.WNetAddConnection2(...)` | Connecter un lecteur réseau |
+| `win32ts.WTSEnumerateSessions`, `WTSQuerySessionInformation`, `WTSLogoffSession` | Sessions utilisateur/RDP |
+
+#### COM
+
+`win32com.client.Dispatch("Excel.Application")`, `GetObject("winmgmts:\\\\.\\root\\cimv2")` (WMI), `Dispatch("WScript.Shell")` (raccourcis), `gencache.EnsureDispatch(...)` (typage statique), `pythoncom.CoInitialize()` / `CoUninitialize()` (**obligatoire dans chaque thread** qui utilise COM).
+
+### Explication individuelle de chaque API
+
+#### Lister les services et leur état
+
+```python
+import win32service
+
+ETATS = {1: "arrêté", 2: "démarrage", 3: "arrêt", 4: "en cours", 5: "reprise", 6: "pause en cours", 7: "en pause"}
+
+scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_ENUMERATE_SERVICE)
+try:
+    for nom, affichage, statut in win32service.EnumServicesStatus(
+            scm, win32service.SERVICE_WIN32, win32service.SERVICE_STATE_ALL):
+        print(f"{nom:30} {ETATS.get(statut[1], statut[1]):10} {affichage}")
+finally:
+    win32service.CloseServiceHandle(scm)
+```
+
+#### Démarrer, arrêter, redémarrer
+
+```python
+import pywintypes
+import win32service
+import win32serviceutil
+
+NOM = "Spooler"
+try:
+    win32serviceutil.RestartService(NOM, waitSeconds=30)
+    etat = win32serviceutil.QueryServiceStatus(NOM)[1]
+    print("service en cours" if etat == win32service.SERVICE_RUNNING else f"état {etat}")
+except pywintypes.error as e:
+    code, fonction, message = e.args
+    print(f"échec {fonction} ({code}) : {message}")          # 5 : élévation requise
+```
+
+L'arrêt, le démarrage et la reconfiguration d'un service exigent un **processus élevé** (administrateur).
+
+#### Configuration d'un service
+
+```python
+import win32service
+
+scm = win32service.OpenSCManager(None, None, win32service.SC_MANAGER_CONNECT)
+svc = win32service.OpenService(scm, "Spooler", win32service.SERVICE_QUERY_CONFIG)
+(type_, demarrage, _, binaire, _, _, dependances, compte, affichage) = win32service.QueryServiceConfig(svc)
+print(affichage, "| démarrage", demarrage, "| compte", compte, "|", binaire)
+win32service.CloseServiceHandle(svc)
+win32service.CloseServiceHandle(scm)
+```
+
+#### Journal des événements : API moderne (XPath)
+
+```python
+import win32evtlog
+
+requete = "*[System[(Level=1 or Level=2)]]"                 # critique ou erreur
+h = win32evtlog.EvtQuery("System",
+                         win32evtlog.EvtQueryChannelPath | win32evtlog.EvtQueryReverseDirection,
+                         requete, None)
+evenements = win32evtlog.EvtNext(h, 10)                     # 10 plus récents
+for e in evenements:
+    print(win32evtlog.EvtRender(e, win32evtlog.EvtRenderEventXml)[:300])
+```
+
+Le résultat est du **XML** à analyser (`xml.etree.ElementTree`) : champs `System/EventID`, `System/TimeCreated/@SystemTime`, `System/Provider/@Name`, `EventData/Data`. Lire le journal **Security** exige des privilèges (`Event Log Readers` ou administrateur). Les journaux de composants se trouvent sous `Microsoft-Windows-.../Operational`.
+
+#### Journal des événements : API historique
+
+```python
+import win32evtlog
+import win32evtlogutil
+
+h = win32evtlog.OpenEventLog(None, "Application")
+drapeaux = win32evtlog.EVENTLOG_BACKWARDS_READ | win32evtlog.EVENTLOG_SEQUENTIAL_READ
+for r in win32evtlog.ReadEventLog(h, drapeaux, 0)[:5]:
+    print(r.TimeGenerated, r.SourceName, r.EventID & 0xFFFF)      # & 0xFFFF : identifiant « affiché »
+    print(win32evtlogutil.SafeFormatMessage(r, "Application")[:120])
+win32evtlog.CloseEventLog(h)
+```
+
+#### Lister les ACL d'un fichier
+
+```python
+import ntsecuritycon as nsc
+import win32security
+
+chemin = r"C:\Windows\System32\drivers\etc\hosts"
+sd = win32security.GetFileSecurity(chemin, win32security.DACL_SECURITY_INFORMATION)
+dacl = sd.GetSecurityDescriptorDacl()
+for i in range(dacl.GetAceCount()):
+    (type_ace, drapeaux), masque, sid = dacl.GetAce(i)
+    nom, domaine, _ = win32security.LookupAccountSid(None, sid)
+    genre = "autorise" if type_ace == 0 else "refuse" if type_ace == 1 else f"type {type_ace}"
+    ecriture = bool(masque & nsc.FILE_GENERIC_WRITE == nsc.FILE_GENERIC_WRITE)
+    print(f"{genre:9} {domaine}\\{nom:20} masque={masque:#010x} écriture={ecriture}")
+```
+
+Pour **modifier** une ACL : `dacl.AddAccessAllowedAce(win32security.ACL_REVISION, masque, sid)`, `sd.SetSecurityDescriptorDacl(1, dacl, 0)`, `SetFileSecurity(...)` ; en pratique, `icacls` est plus simple et mieux testé (voir [PowerShell et commandes d'administration](#administration-windows-par-commandes--powershell-cim-sc-schtasks-icacls-wevtutil)).
+
+#### Test d'élévation par le jeton
+
+```python
+import win32api
+import win32con
+import win32process
+import win32security
+
+jeton = win32security.OpenProcessToken(win32process.GetCurrentProcess(), win32con.TOKEN_QUERY)
+eleve = win32security.GetTokenInformation(jeton, win32security.TokenElevation)
+print("processus élevé :", bool(eleve))
+```
+
+#### Comptes locaux et groupes
+
+```python
+import win32net
+import win32netcon
+
+utilisateurs, _, _ = win32net.NetUserEnum(None, 0, win32netcon.FILTER_NORMAL_ACCOUNT)
+print([u["name"] for u in utilisateurs])
+membres, _, _ = win32net.NetLocalGroupGetMembers(None, "Administrators", 1)   # niveau 1 : nom + type
+print([m["name"] for m in membres])
+```
+
+La création d'un compte par `NetUserAdd` exige un dictionnaire (`name`, `password`, `priv`, `flags`, …) et des **droits d'administrateur** ; **ne jamais** coder de mot de passe en clair dans le script.
+
+#### WMI par COM
+
+```python
+import win32com.client
+
+wmi = win32com.client.GetObject(r"winmgmts:\\.\root\cimv2")
+for d in wmi.ExecQuery("SELECT DeviceID, Size, FreeSpace FROM Win32_LogicalDisk WHERE DriveType = 3"):
+    taille, libre = int(d.Size or 0), int(d.FreeSpace or 0)
+    print(f"{d.DeviceID} {libre / 2**30:.1f} / {taille / 2**30:.1f} Gio libres")
+```
+
+WMI est l'interface historique ; les mêmes classes (`Win32_OperatingSystem`, `Win32_Service`, `Win32_Process`…) sont accessibles par **CIM** (`Get-CimInstance`, PowerShell). Le module tiers `wmi` (`pip install WMI`) fournit une enveloppe plus pratique au-dessus de `win32com`.
+
+#### DPAPI : protéger un secret
+
+```python
+import win32crypt
+
+secret = "jeton-confidentiel".encode()
+chiffre = win32crypt.CryptProtectData(secret, "mon-outil", None, None, None, 0)
+_, clair = win32crypt.CryptUnprotectData(chiffre, None, None, None, 0)
+print(clair.decode())
+```
+
+Les données ne peuvent être déchiffrées que par **le même utilisateur** sur **la même machine** (indicateur `CRYPTPROTECT_LOCAL_MACHINE` pour lier à la machine, avec un risque : tout processus de la machine peut déchiffrer). Fichiers et chaînes chiffrés ne sont **pas portables**.
+
+### Exemples pratiques
+
+#### 1. Service Windows en Python
+
+Fichier `agent_service.py` :
+
+```python
+import time
+
+import servicemanager
+import win32event
+import win32service
+import win32serviceutil
+
+
+class AgentService(win32serviceutil.ServiceFramework):
+    _svc_name_ = "MonAgentPython"
+    _svc_display_name_ = "Mon agent Python"
+    _svc_description_ = "Agent de supervision écrit en Python."
+
+    def __init__(self, args):
+        super().__init__(args)
+        self.arret = win32event.CreateEvent(None, 0, 0, None)
+
+    def SvcStop(self):
+        self.ReportServiceStatus(win32service.SERVICE_STOP_PENDING)
+        win32event.SetEvent(self.arret)
+
+    def SvcDoRun(self):
+        servicemanager.LogMsg(servicemanager.EVENTLOG_INFORMATION_TYPE,
+                              servicemanager.PYS_SERVICE_STARTED, (self._svc_name_, ""))
+        while win32event.WaitForSingleObject(self.arret, 5000) == win32event.WAIT_TIMEOUT:
+            self.travail()                                  # exécuté toutes les 5 s
+        servicemanager.LogMsg(servicemanager.EVENTLOG_INFORMATION_TYPE,
+                              servicemanager.PYS_SERVICE_STOPPED, (self._svc_name_, ""))
+
+    def travail(self):
+        servicemanager.LogInfoMsg("cycle de travail")       # journal des événements « Application »
+
+
+if __name__ == "__main__":
+    win32serviceutil.HandleCommandLine(AgentService)
+```
+
+Commandes (invite **administrateur**) : `python agent_service.py --startup auto install`, `python agent_service.py start`, `python agent_service.py stop`, `python agent_service.py remove`, `python agent_service.py debug` (exécution au premier plan pour déboguer). Remarques :
+
+- Un service tourne en **session 0**, sans bureau interactif, par défaut sous **LocalSystem** : configurer un **compte de service dédié** à privilèges minimaux (`--username`, `--password` à l'installation, ou `sc config`).
+- `SvcDoRun` doit **rester en boucle** et réagir à l'événement d'arrêt : un service qui retourne s'arrête.
+- Les erreurs non gérées sont à **journaliser** (`servicemanager.LogErrorMsg`) : un service n'affiche rien à l'écran.
+- Alternatives plus simples pour exécuter un script comme service : **NSSM**, **WinSW**, ou le **Planificateur de tâches** (tâche au démarrage).
+
+#### 2. Contrôle d'un ensemble de services avec attente et vérification
+
+```python
+import sys
+
+import pywintypes
+import win32service
+import win32serviceutil
+
+
+def assurer_en_cours(nom, delai=30):
+    """Démarre le service s'il est arrêté ; attend l'état « en cours ». Retourne True si OK."""
+    try:
+        etat = win32serviceutil.QueryServiceStatus(nom)[1]
+        if etat == win32service.SERVICE_RUNNING:
+            return True
+        win32serviceutil.StartService(nom)
+        win32serviceutil.WaitForServiceStatus(nom, win32service.SERVICE_RUNNING, delai)
+        return True
+    except pywintypes.error as e:
+        print(f"{nom} : {e.args[1]} ({e.args[0]}) {e.args[2]}", file=sys.stderr)
+        return False
+    except Exception as e:                                       # erreur inattendue (autre que pywintypes.error)
+        print(f"{nom} : {e}", file=sys.stderr)
+        return False
+
+
+for service in ("Spooler", "W32Time"):
+    print(service, "OK" if assurer_en_cours(service) else "ÉCHEC")
+```
+
+#### 3. Dernières erreurs du journal système, analysées
+
+```python
+import xml.etree.ElementTree as ET
+
+import win32evtlog
+
+NS = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
+
+
+def erreurs_recentes(canal="System", n=10):
+    h = win32evtlog.EvtQuery(canal,
+                             win32evtlog.EvtQueryChannelPath | win32evtlog.EvtQueryReverseDirection,
+                             "*[System[(Level=1 or Level=2)]]", None)
+    for evt in win32evtlog.EvtNext(h, n):
+        racine = ET.fromstring(win32evtlog.EvtRender(evt, win32evtlog.EvtRenderEventXml))
+        systeme = racine.find("e:System", NS)
+        yield (systeme.find("e:TimeCreated", NS).get("SystemTime"),
+               systeme.find("e:Provider", NS).get("Name"),
+               systeme.find("e:EventID", NS).text)
+
+
+for date, source, identifiant in erreurs_recentes():
+    print(date, source, identifiant)
+```
+
+#### 4. Rapport de sécurité : membres du groupe Administrateurs
+
+```python
+import win32net
+
+membres, _, _ = win32net.NetLocalGroupGetMembers(None, "Administrators", 1)
+print("administrateurs locaux :")
+for m in membres:
+    print(" -", m["name"])
+```
+
+Les noms de groupes sont **localisés** (« Administrateurs » en français) : utiliser le **SID bien connu** `S-1-5-32-544` et `LookupAccountSid` pour obtenir le nom local, ou `win32security.ConvertStringSidToSid("S-1-5-32-544")`.
+
+### Cas d'utilisation réels
+
+Agents et services de supervision, audit de sécurité (ACL, comptes, privilèges), collecte de journaux d'événements, automatisation de postes (services, partages, imprimantes, lecteurs), automatisation de Microsoft Office, inventaire par WMI, déploiement et configuration d'applications d'entreprise, protection de secrets (DPAPI).
+
+### Spécificités Windows
+
+- **Élévation (UAC)** : la plupart des opérations d'administration exigent un processus **élevé** ; sinon `pywintypes.error` code **5**.
+- **Services en session 0** : pas d'interface graphique, pas de lecteurs réseau mappés de l'utilisateur ; utiliser des chemins **UNC** et un compte de service.
+- **Threads et COM** : appeler `pythoncom.CoInitialize()` au début de chaque thread utilisant COM, et `CoUninitialize()` à la fin.
+- **Journal Security** : lecture réservée ; écriture d'événements `Security` interdite aux applications.
+- **Comptes de domaine** : `win32net` accepte un nom de **contrôleur de domaine** comme serveur ; pour Active Directory, préférer ADSI (`win32com`), `ldap3` ou le module PowerShell `ActiveDirectory`.
+- **Machines distantes** : la plupart des fonctions acceptent un nom de machine ; elles exigent RPC/SMB ouverts et des droits sur la cible ; préférer **WinRM** (PowerShell Remoting).
+- Versions : les noms et la disponibilité de certaines constantes varient selon la version de `pywin32` ; consulter la documentation PyWin32 *(à vérifier)*.
+
+### Spécificités Linux
+
+`pywin32` est **indisponible** hors Windows. Pour administrer Windows depuis Linux : **WinRM** (`pywinrm`), **SMB/RPC** (`impacket`, avec précautions et autorisation), **SSH** (OpenSSH Server de Windows + `paramiko`), **WMI** distant par `wmic`/`impacket`. Pour l'exécution de tests : gardes `sys.platform == "win32"`, abstractions (interfaces) et *mocks*. Sous **Wine**, certaines fonctions marchent partiellement.
+
+### Sécurité
+
+1. **Moindre privilège** : un service ne doit **pas** tourner en `LocalSystem` sans nécessité ; créer un compte de service dédié, donner uniquement les droits requis.
+2. **Chemin du binaire de service** : toujours **entre guillemets** s'il contient des espaces, dans un répertoire **non modifiable** par les utilisateurs ordinaires (risque d'élévation de privilèges par chemin non protégé).
+3. **ACL** : modifier une ACL peut **verrouiller** des fichiers ou **ouvrir** des accès ; sauvegarder l'ACL (`icacls /save`) avant ; ne jamais accorder `Everyone` ou `Users` le contrôle total.
+4. **Secrets** : jamais de mots de passe en clair dans le code ; DPAPI, Gestionnaire d'informations d'identification (`keyring`), coffre (Azure Key Vault) ; ne pas les journaliser.
+5. **Privilèges de jeton** (`SeDebugPrivilege`, `SeBackupPrivilege`) : à activer **uniquement** le temps nécessaire.
+6. **Journaux** : les données écrites dans le journal des événements sont lisibles par de nombreux utilisateurs ; pas de secrets.
+7. **COM** : n'instancier que des objets **de confiance** (`ProgID`) ; une application Office automatisée peut exécuter des macros.
+8. **Entrées externes** : valider noms de comptes, de services et chemins avant de les passer aux API.
+
+### Performance
+
+- Ouvrir le SCM une fois, énumérer en lot (`EnumServicesStatus`) plutôt qu'interroger service par service.
+- **WMI** est lente (`SELECT *` et propriétés inutiles) : limiter les propriétés et utiliser des filtres `WHERE` ; préférer `win32pdh`/`psutil` pour les compteurs fréquents.
+- Journal des événements : filtrer par **XPath** (`EvtQuery`) plutôt que lire tout le journal et filtrer en Python.
+- COM : réutiliser l'instance (`Dispatch` une fois), désactiver `Visible`/`ScreenUpdating` des applications Office.
+- Éviter les boucles de sondage serrées ; utiliser `WaitForSingleObject` avec délai.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Services, processus, disques, réseau, portable | `psutil` (`win_service_iter`, `Process`) |
+| Appels directs sans dépendance | `ctypes` |
+| Administration à la ligne de commande | PowerShell, `sc`, `schtasks`, `icacls`, `wevtutil`, `net` |
+| WMI plus simple | module `wmi`, CIM via PowerShell |
+| Exécuter un script comme service sans code de service | NSSM, WinSW, Planificateur de tâches |
+| Administration distante | `pywinrm` (WinRM), SSH |
+| Active Directory | `ldap3`, ADSI, module PowerShell `ActiveDirectory` |
+| Configuration déclarative | PowerShell DSC, Ansible (`ansible.windows`), Intune |
+| Automatisation de l'interface | `pywinauto`, `uiautomation` |
+
+### Comparaisons
+
+| Critère | `pywin32` | `ctypes` | `psutil` | PowerShell |
+|---|---|---|---|---|
+| Couverture Windows | **Très large** | À écrire | Moyenne (processus, services en lecture) | **Très large** |
+| Dépendance | Paquet tiers | Aucune | Paquet tiers | Aucune |
+| Typage et erreurs | **Objets, exceptions** | Manuels | Objets | Objets |
+| Portabilité | Windows | Windows (+ libs) | **Multi-plateformes** | Multi-plateformes (pwsh) |
+| Contrôle de services | **Oui** | Possible (difficile) | Lecture seule | **Oui** |
+
+| API de journaux | Avantages | Limites |
+|---|---|---|
+| `Evt*` (moderne) | XPath, tous les canaux, XML complet | Résultat à analyser |
+| `ReadEventLog` (historique) | Simple, enregistrements objets | Journaux classiques (Application, System, Security) uniquement |
+| `wevtutil` / `Get-WinEvent` | Aucune dépendance Python | Processus externe |
+
+### Références officielles
+
+**Références** : https://github.com/mhammond/pywin32 · https://pypi.org/project/pywin32/ · https://mhammond.github.io/pywin32/ · https://learn.microsoft.com/windows/win32/services/services · https://learn.microsoft.com/windows/win32/wes/windows-event-log · https://learn.microsoft.com/windows/win32/secauthz/access-control-lists · https://learn.microsoft.com/windows/win32/api/dpapi/ · https://learn.microsoft.com/windows/win32/wmisdk/wmi-start-page
+
+## Administration Windows par commandes : PowerShell, CIM, `sc`, `schtasks`, `icacls`, `wevtutil`
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://learn.microsoft.com/powershell/). **Non exécuté sous Windows** : syntaxe contrôlée ; les fonctions `powershell()` et `ps_json()` ont été testées avec un faux `pwsh` et les analyses (CSV, codes `robocopy`) sous Linux.
+
+### Présentation
+
+Une grande part de l'administration de Windows se fait par **commandes** : **PowerShell** (cmdlets orientées objets : `Get-Service`, `Get-CimInstance`, `Get-WinEvent`, `Get-LocalUser`…) et outils classiques (`sc`, `schtasks`, `icacls`, `wevtutil`, `net`, `netsh`, `robocopy`, `taskkill`, `reg`). Python les pilote par [`subprocess`](#module-subprocess--lancer-des-programmes-externes). La méthode la plus robuste consiste à demander à PowerShell une **sortie JSON** (`ConvertTo-Json`) que Python analyse, plutôt que d'interpréter du texte formaté pour l'affichage.
+
+```mermaid
+flowchart LR
+    S[Script Python] -->|subprocess| P["powershell.exe / pwsh.exe"]
+    P -->|JSON| S
+    S -->|subprocess| T["sc, schtasks, icacls, wevtutil, robocopy"]
+    T -->|CSV / XML / texte + code de retour| S
+    P --> W[CIM / WMI, cmdlets, objets .NET]
+```
+
+### Objectif
+
+Interroger l'état du système (services, processus, disques, réseau, correctifs, pare-feu, tâches planifiées, comptes locaux, journaux), agir (démarrer/arrêter, planifier, modifier les droits, copier avec `robocopy`), **récupérer des résultats typés** (JSON, CSV, XML), gérer **encodages**, **codes de retour** et **erreurs**, éviter l'**injection** de commandes.
+
+### Installation
+
+| Outil | Disponibilité |
+|---|---|
+| **Windows PowerShell 5.1** (`powershell.exe`) | Préinstallé sur Windows |
+| **PowerShell 7** (`pwsh.exe`) | À installer (`winget install Microsoft.PowerShell`) ; multiplateforme |
+| `sc`, `schtasks`, `icacls`, `wevtutil`, `net`, `netsh`, `robocopy`, `taskkill`, `tasklist`, `systeminfo`, `reg` | Préinstallés |
+| `wmic` | **Obsolète** : retiré des installations récentes de Windows 11 *(à vérifier selon la version)* ; utiliser CIM |
+
+### Importation
+
+```python
+import base64
+import csv
+import io
+import json
+import shutil
+import subprocess
+import sys
+```
+
+### Architecture et fonctionnement
+
+#### Windows PowerShell 5.1 et PowerShell 7
+
+| | `powershell.exe` (5.1) | `pwsh.exe` (7.x) |
+|---|---|---|
+| Moteur | .NET Framework | .NET (moderne) |
+| Installation | Incluse | À installer |
+| Modules Windows (`NetTCPIP`, `ScheduledTasks`, `Defender`…) | **Oui** | Oui (certains par compatibilité) |
+| Encodage par défaut des fichiers | ANSI/UTF-16 selon cas | **UTF-8** (sans BOM) |
+| Performance de démarrage | ~ 300 à 600 ms | ~ 200 à 500 ms |
+
+Un lancement de PowerShell coûte **plusieurs centaines de millisecondes** : regrouper les requêtes dans un seul script.
+
+#### Options de ligne de commande utiles
+
+| Option | Rôle |
+|---|---|
+| `-NoProfile` | Ne charge pas le profil de l'utilisateur (comportement reproductible, plus rapide) |
+| `-NonInteractive` | Jamais d'invite : une demande de saisie provoque une erreur au lieu de bloquer |
+| `-Command "..."` | Exécute le texte |
+| `-EncodedCommand BASE64` | Texte du script en **UTF-16LE encodé en Base64** : évite tous les problèmes de guillemets et d'échappement |
+| `-File script.ps1` | Exécute un fichier (soumis à la **stratégie d'exécution**) |
+| `-ExecutionPolicy` | Stratégie pour ce processus ; ne pas la contourner sans raison (voir Sécurité) |
+
+La **stratégie d'exécution** (`Restricted`, `AllSigned`, `RemoteSigned`…) concerne les **fichiers** de script ; le texte passé par `-Command`/`-EncodedCommand` n'y est pas soumis. Elle n'est **pas** une frontière de sécurité.
+
+#### Récupérer des résultats exploitables
+
+| Format | Génération côté commande | Analyse Python |
+|---|---|---|
+| **JSON** | `... \| ConvertTo-Json -Depth 4` | `json.loads` |
+| **CSV** | `... \| ConvertTo-Csv -NoTypeInformation` ; `schtasks /fo CSV`, `tasklist /fo CSV` | `csv.DictReader` |
+| **XML** | `wevtutil qe ... /f:xml`, `Export-Clixml` | `xml.etree.ElementTree` |
+| Texte libre | `ipconfig`, `net user` | Expressions régulières (fragile, dépend de la **langue**) |
+
+**Piège du JSON PowerShell** : `ConvertTo-Json` d'un objet unique produit un **objet** (pas une liste) et d'une liste d'un seul élément, selon la façon de l'appeler, aussi un objet. Utiliser `ConvertTo-Json -InputObject @(...)` (toujours un tableau) **et** normaliser côté Python. `-Depth` par défaut (2) tronque les objets imbriqués. Les **dates** sont sérialisées selon la version (`/Date(...)/` en 5.1, chaîne ISO en 7) : formater explicitement (`Get-Date -Format o`).
+
+#### Encodage de la console
+
+Les outils console (`ipconfig`, `net`, `schtasks`…) écrivent en **page de code OEM** (cp850 en Europe occidentale, cp437 aux États-Unis) alors que Python décode par défaut en **ANSI** (cp1252) : accents corrompus. Décoder avec **`encoding="oem"`** (codec Windows de Python) ; pour PowerShell, forcer `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8` et décoder en `utf-8-sig`. Les **messages** d'outils sont **localisés** (français, anglais…) : ne jamais baser la logique sur du texte traduit ; utiliser **codes de retour**, JSON, XML.
+
+#### Codes de retour spéciaux
+
+| Outil | Convention |
+|---|---|
+| `robocopy` | Masque de bits : `0` rien à copier, `1` fichiers copiés, `2` fichiers supplémentaires, `4` différences, `8` **échecs de copie**, `16` erreur grave. **Une valeur < 8 est un succès** (`check=True` serait faux) |
+| `sc` | `0` succès ; sinon code d'erreur Win32 (1060 service inexistant, 1056 déjà démarré, 5 accès refusé) |
+| `schtasks`, `icacls`, `net`, `taskkill`, `wevtutil` | `0` succès, non nul échec |
+| PowerShell (`-Command`) | `0` succès ; `1` si une erreur d'arrêt non gérée ; `exit N` explicite |
+
+### API complète et inventaire
+
+#### Cmdlets PowerShell utiles à l'administration
+
+| Domaine | Cmdlets |
+|---|---|
+| Services | `Get-Service`, `Start-Service`, `Stop-Service`, `Restart-Service`, `Set-Service -StartupType Automatic|Manual|Disabled` |
+| Processus | `Get-Process`, `Stop-Process -Id`, `Start-Process` |
+| Système (CIM) | `Get-CimInstance Win32_OperatingSystem` / `Win32_ComputerSystem` / `Win32_BIOS` / `Win32_Processor` / `Win32_LogicalDisk` / `Win32_NetworkAdapterConfiguration` |
+| Disques | `Get-Volume`, `Get-Disk`, `Get-Partition`, `Get-PhysicalDisk` |
+| Réseau | `Get-NetIPAddress`, `Get-NetAdapter`, `Get-NetRoute`, `Get-NetTCPConnection -State Listen`, `Test-NetConnection -ComputerName hôte -Port 443`, `Resolve-DnsName` |
+| Pare-feu | `Get-NetFirewallRule`, `New-NetFirewallRule`, `Set-NetFirewallProfile` |
+| Comptes locaux | `Get-LocalUser`, `Get-LocalGroup`, `Get-LocalGroupMember`, `New-LocalUser`, `Disable-LocalUser`, `Add-LocalGroupMember` |
+| Journaux | `Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=...}`, `Get-EventLog` (ancien) |
+| Tâches planifiées | `Get-ScheduledTask`, `Get-ScheduledTaskInfo`, `Register-ScheduledTask`, `New-ScheduledTaskAction`, `New-ScheduledTaskTrigger`, `Unregister-ScheduledTask` |
+| Mises à jour, logiciels | `Get-HotFix`, `Get-AppxPackage`, `winget list` |
+| Droits | `Get-Acl`, `Set-Acl` |
+| Sécurité | `Get-MpComputerStatus`, `Get-MpThreatDetection` (Microsoft Defender), `Get-BitLockerVolume`, `Get-Tpm` |
+| Registre | `Get-ItemProperty`, `Set-ItemProperty`, `New-Item`, `Remove-Item` sur `HKLM:` / `HKCU:` |
+| Distant | `Invoke-Command -ComputerName`, `Enter-PSSession`, `New-PSSession` (WinRM) |
+
+#### Outils classiques
+
+| Outil | Exemples |
+|---|---|
+| `sc` | `sc query state= all`, `sc qc Spooler`, `sc config Spooler start= demand` (note : l'espace après `=` est **obligatoire**), `sc start|stop NOM` |
+| `schtasks` | `schtasks /query /fo CSV /v`, `schtasks /create /tn "Sauvegarde" /tr "C:\\outils\\sauv.bat" /sc daily /st 02:30 /ru SYSTEM`, `schtasks /run /tn …`, `schtasks /delete /tn … /f` |
+| `icacls` | `icacls CHEMIN` (lire), `icacls CHEMIN /save acl.txt /t`, `icacls CHEMIN /grant "DOMAINE\\Groupe:(OI)(CI)R"`, `icacls CHEMIN /inheritance:r` |
+| `wevtutil` | `wevtutil el` (liste des journaux), `wevtutil qe System /c:5 /rd:true /f:xml`, `wevtutil epl System sauvegarde.evtx` |
+| `net` | `net user`, `net localgroup Administrators`, `net share`, `net use` |
+| `netsh` | `netsh advfirewall show allprofiles`, `netsh interface ip show config` |
+| `tasklist` / `taskkill` | `tasklist /fo csv /v`, `taskkill /PID 1234 /T /F` |
+| `systeminfo` | `systeminfo /fo csv` |
+| `robocopy` | `robocopy SRC DST /MIR /R:2 /W:5 /LOG:journal.txt` (**`/MIR` supprime** dans la destination ce qui n'est pas dans la source) |
+| `reg` | `reg query`, `reg export`, `reg import`, `reg add`, `reg delete` |
+
+### Explication individuelle de chaque API
+
+#### Exécuter un script PowerShell proprement
+
+```python
+import base64
+import json
+import shutil
+import subprocess
+
+
+def powershell(script, *, delai=60, exe=None, env=None):
+    """Exécute un script PowerShell et retourne sa sortie standard (texte).
+
+    - script encodé en Base64 (UTF-16LE) : aucun problème de guillemets ;
+    - sortie forcée en UTF-8 ; erreurs en « Stop » ;
+    - lève RuntimeError si le code de retour est non nul.
+    """
+    exe = exe or shutil.which("pwsh") or shutil.which("powershell")
+    if exe is None:
+        raise FileNotFoundError("PowerShell introuvable")
+    prefixe = ("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+               "$ErrorActionPreference = 'Stop'; ")
+    encode = base64.b64encode((prefixe + script).encode("utf-16-le")).decode("ascii")
+    res = subprocess.run(
+        [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encode],
+        capture_output=True, text=True, encoding="utf-8-sig", errors="replace",
+        timeout=delai, env=env, stdin=subprocess.DEVNULL,
+    )
+    if res.returncode != 0:
+        raise RuntimeError(res.stderr.strip() or f"PowerShell a retourné {res.returncode}")
+    return res.stdout
+
+
+def ps_json(expression, **options):
+    """Évalue une expression PowerShell et retourne **toujours une liste** d'objets Python."""
+    sortie = powershell(f"ConvertTo-Json -InputObject @({expression}) -Depth 4 -Compress", **options)
+    donnees = json.loads(sortie) if sortie.strip() else []
+    if donnees is None:
+        return []
+    return donnees if isinstance(donnees, list) else [donnees]
+```
+
+Explications :
+
+- **`-EncodedCommand`** supprime le besoin d'échapper `"`, `$`, `` ` `` pour le shell : le texte est transmis tel quel.
+- **`stdin=DEVNULL`** : empêche PowerShell d'attendre l'entrée standard.
+- **`encoding="utf-8-sig"`** : Windows PowerShell 5.1 peut émettre un BOM après changement d'encodage de sortie.
+- **`$ErrorActionPreference = 'Stop'`** : une erreur non terminale devient une **exception** et le code de retour devient `1`.
+
+#### Passer des paramètres sans injection
+
+Ne **jamais** insérer une valeur variable dans le texte du script par `f"..."`. Passer les valeurs par l'**environnement** :
+
+```python
+import os
+
+nom = "Spooler"                                              # peut venir d'une entrée externe
+env = {**os.environ, "PARAM_SERVICE": nom}
+service = ps_json("Get-Service -Name $env:PARAM_SERVICE | Select-Object Name, Status, StartType", env=env)
+```
+
+PowerShell lit `$env:PARAM_SERVICE` comme une **donnée** : il n'est jamais interprété comme du code.
+
+#### Services
+
+```python
+for s in ps_json("Get-Service | Select-Object Name, DisplayName, "
+                 "@{n='Etat';e={$_.Status.ToString()}}, @{n='Demarrage';e={$_.StartType.ToString()}}"):
+    if s["Etat"] == "Running" and s["Demarrage"] == "Manual":
+        print(s["Name"], "-", s["DisplayName"])
+```
+
+`Status` et `StartType` sont des **énumérations** : sans `.ToString()`, JSON retourne un **entier** (4 = `Running`).
+
+#### Informations système par CIM
+
+```python
+os_info = ps_json("Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNumber, "
+                  "@{n='Demarrage';e={$_.LastBootUpTime.ToString('o')}}, "
+                  "TotalVisibleMemorySize, FreePhysicalMemory")[0]
+print(os_info["Caption"], os_info["Version"], "démarré :", os_info["Demarrage"])
+print("mémoire libre :", round(int(os_info["FreePhysicalMemory"]) / 1024 / 1024, 1), "Gio")   # valeurs en Kio
+```
+
+CIM (`Get-CimInstance`) remplace `Get-WmiObject` (retiré de PowerShell 7). Dans **Windows PowerShell**, les propriétés de type date sont à formater explicitement.
+
+#### Journal des événements filtré
+
+```python
+evenements = ps_json(
+    "Get-WinEvent -FilterHashtable @{LogName='System'; Level=1,2; StartTime=(Get-Date).AddHours(-24)} "
+    "-MaxEvents 20 -ErrorAction SilentlyContinue | "
+    "Select-Object @{n='Date';e={$_.TimeCreated.ToString('o')}}, Id, ProviderName, LevelDisplayName, Message"
+)
+for e in evenements:
+    print(e["Date"], e["ProviderName"], e["Id"], e["Message"].splitlines()[0][:80])
+```
+
+Le filtrage par **`-FilterHashtable`** s'exécute côté système et est bien plus rapide que `Where-Object`. `-ErrorAction SilentlyContinue` : sinon « aucun événement trouvé » est une erreur.
+
+#### Tâches planifiées avec `schtasks`
+
+```python
+import csv
+import io
+import subprocess
+
+res = subprocess.run(["schtasks", "/query", "/fo", "CSV", "/v"],
+                     capture_output=True, text=True, encoding="oem", errors="replace", timeout=60)
+if res.returncode != 0:
+    raise RuntimeError(res.stderr.strip())
+for ligne in csv.DictReader(io.StringIO(res.stdout)):
+    if ligne.get("Statut") == "Prêt":                       # colonnes et valeurs LOCALISÉES : voir remarque
+        print(ligne.get("NomTâche"))
+```
+
+Les **noms de colonnes et valeurs** (`TaskName` / `NomTâche`) dépendent de la **langue** : pour un script robuste, utiliser PowerShell (`Get-ScheduledTask | ConvertTo-Json`, noms de propriétés stables) ou XML (`schtasks /query /xml`).
+
+#### Créer une tâche planifiée
+
+```python
+nom_tache = "Sauvegarde-Quotidienne"
+action = r'"C:\Program Files\Python312\python.exe" "C:\outils\sauvegarde.py"'
+subprocess.run(
+    ["schtasks", "/create", "/tn", nom_tache, "/tr", action,
+     "/sc", "daily", "/st", "02:30", "/ru", "SYSTEM", "/rl", "HIGHEST", "/f"],
+    check=True, capture_output=True, text=True, encoding="oem", timeout=60)
+```
+
+Exécuter une tâche en **`SYSTEM`** donne un maximum de privilèges : préférer un **compte de service dédié** (`/ru COMPTE /rp *`, mot de passe demandé de façon interactive). `/f` écrase une tâche existante du même nom.
+
+#### Droits avec `icacls`
+
+```python
+chemin = r"C:\Donnees\Projet"
+res = subprocess.run(["icacls", chemin], capture_output=True, text=True, encoding="oem", timeout=30)
+print(res.stdout)                                           # lecture
+subprocess.run(["icacls", chemin, "/save", r"C:\Sauvegardes\acl-projet.txt", "/t", "/c"], check=True,
+               capture_output=True, timeout=120)            # SAUVEGARDE avant toute modification
+```
+
+Restauration : `icacls C:\Donnees /restore acl-projet.txt`. Modification type : `icacls CHEMIN /grant "DOMAINE\\Groupe:(OI)(CI)M"` (`OI`, `CI` : héritage aux fichiers et dossiers ; `R` lecture, `M` modification, `F` contrôle total).
+
+#### `robocopy` : interpréter le code de retour
+
+```python
+def robocopy(source, destination, *options):
+    res = subprocess.run(["robocopy", source, destination, *options, "/R:2", "/W:5", "/NP"],
+                         capture_output=True, text=True, encoding="oem", errors="replace")
+    code = res.returncode
+    if code >= 8:
+        raise RuntimeError(f"robocopy a échoué (code {code})")
+    return {"code": code, "copie": bool(code & 1), "supplementaires": bool(code & 2), "differences": bool(code & 4)}
+```
+
+### Exemples pratiques
+
+#### 1. Fiche d'identité de la machine (un seul lancement de PowerShell)
+
+```python
+import json
+
+SCRIPT = """
+$os = Get-CimInstance Win32_OperatingSystem
+$cs = Get-CimInstance Win32_ComputerSystem
+$fiche = [pscustomobject]@{
+  Machine     = $env:COMPUTERNAME
+  Systeme     = $os.Caption
+  Version     = $os.Version
+  Demarrage   = $os.LastBootUpTime.ToString('o')
+  MemoireGio  = [math]::Round($cs.TotalPhysicalMemory / 1GB, 1)
+  Processeurs = $cs.NumberOfLogicalProcessors
+  Domaine     = $cs.Domain
+}
+ConvertTo-Json -InputObject $fiche -Depth 4
+"""
+fiche = json.loads(powershell(SCRIPT))
+print(fiche["Machine"], fiche["Systeme"], fiche["MemoireGio"], "Gio")
+```
+
+Un script **multi-lignes** se transmet tel quel à `powershell()` ; terminer par `ConvertTo-Json -InputObject $objet` plutôt que par un `|` en début de ligne (non pris en charge par Windows PowerShell 5.1).
+
+#### 2. Ports TCP en écoute et processus associé
+
+```python
+ecoute = ps_json(
+    "Get-NetTCPConnection -State Listen | ForEach-Object { "
+    "[pscustomobject]@{ Adresse=$_.LocalAddress; Port=$_.LocalPort; PID=$_.OwningProcess; "
+    "Processus=(Get-Process -Id $_.OwningProcess -ErrorAction SilentlyContinue).ProcessName } }"
+)
+for c in sorted(ecoute, key=lambda x: x["Port"]):
+    print(f"{c['Adresse']}:{c['Port']}  pid={c['PID']}  {c['Processus']}")
+```
+
+Nécessite des droits suffisants pour résoudre les processus d'autres utilisateurs.
+
+#### 3. Contrôle de santé : services automatiques arrêtés, disques pleins, correctifs récents
+
+```python
+import sys
+
+problemes = []
+arretes = ps_json("Get-CimInstance Win32_Service -Filter \"StartMode='Auto' AND State='Stopped'\" | "
+                  "Select-Object Name, DisplayName")
+problemes += [f"service automatique arrêté : {s['Name']}" for s in arretes]
+for v in ps_json("Get-Volume | Where-Object { $_.DriveLetter -and $_.Size -gt 0 } | "
+                 "Select-Object DriveLetter, Size, SizeRemaining"):
+    libre = v["SizeRemaining"] / v["Size"] * 100
+    if libre < 10:
+        problemes.append(f"lecteur {v['DriveLetter']}: seulement {libre:.0f} % libre")
+for p in problemes:
+    print("ALERTE :", p, file=sys.stderr)
+print("état :", "dégradé" if problemes else "normal")
+```
+
+Certains services « Automatique (début différé) » ou déclenchés par événement apparaissent légitimement arrêtés : adapter les **exclusions** avant d'alerter.
+
+#### 4. Arrêt d'un arbre de processus
+
+```python
+import subprocess
+
+def tuer_arbre_windows(pid):
+    res = subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"],
+                         capture_output=True, text=True, encoding="oem", errors="replace")
+    return res.returncode == 0
+```
+
+`int(pid)` valide que la valeur est numérique (aucune injection possible). Alternative portable : `psutil` (voir [`psutil`](#module-psutil--processus-et-ressources-système)).
+
+#### 5. Tester les fonctions d'analyse sans Windows (CSV, codes de `robocopy`)
+
+```python
+import csv
+import io
+
+SORTIE_TASKLIST = '"System","4","Services","0","144 Ko"\n"python.exe","1234","Console","1","25 000 Ko"\n'
+processus = [{"nom": n, "pid": int(p)} for n, p, *_ in csv.reader(io.StringIO(SORTIE_TASKLIST))]
+print(processus)
+
+
+def interpreter_robocopy(code):
+    if code >= 8:
+        return "échec"
+    return "copie effectuée" if code & 1 else "rien à copier"
+
+
+print([interpreter_robocopy(c) for c in (0, 1, 3, 8, 16)])
+```
+
+Séparer la **collecte** (commande) de l'**analyse** (fonction pure) permet de tester l'analyse sur toute plateforme avec des sorties enregistrées.
+
+### Cas d'utilisation réels
+
+Inventaires de parc (matériel, logiciels, correctifs), supervision (services, disques, journaux), durcissement et audit (pare-feu, comptes locaux, Defender, BitLocker), automatisation de sauvegardes et de copies (`robocopy`), planification de tâches de maintenance, collecte de preuves lors d'incidents, administration distante de serveurs (WinRM).
+
+### Spécificités Windows
+
+- **Élévation (UAC)** : lecture souvent possible sans privilèges ; démarrage/arrêt de services, pare-feu, comptes, planification en `SYSTEM`, journal Security : **administrateur** requis.
+- **Langue** : messages, noms de colonnes et de groupes (« Administrators »/« Administrateurs ») sont **localisés** ; s'appuyer sur les **SID** (`S-1-5-32-544`), codes de retour et propriétés d'objets PowerShell (stables).
+- **Page de code OEM** pour les outils console ; **UTF-8** à forcer pour PowerShell.
+- **Chemins** : `\\` en chaînes Python (utiliser des chaînes brutes `r"..."` ou `pathlib`), guillemets autour des chemins avec espaces dans une **ligne de commande** (`"C:\Program Files\..."`).
+- **Stratégie d'exécution** : concerne `-File` ; une tâche planifiée qui lance un `.ps1` doit tenir compte de `RemoteSigned`.
+- **PowerShell Remoting (WinRM)** : `Enable-PSRemoting` ; connexions HTTPS préférées ; double saut d'identifiants (*double hop*) nécessite CredSSP/Kerberos délégué.
+- **Mode de langage restreint** (*Constrained Language Mode*, AppLocker/WDAC) : certaines constructions (`Add-Type`, objets .NET arbitraires) sont bloquées.
+
+### Spécificités Linux
+
+PowerShell 7 (`pwsh`) existe aussi sous Linux et macOS, mais les modules propres à Windows (`NetTCPIP`, `ScheduledTasks`, `Get-CimInstance` complet) n'y sont **pas** disponibles. Pour administrer des machines **Windows depuis Linux** : **WinRM** (`pywinrm`, `pwsh` + `Invoke-Command` sur WSMan/SSH), **SSH** vers l'OpenSSH Server de Windows (`paramiko`, `asyncssh`), Ansible (`ansible.windows`). Les fonctions d'analyse (JSON, CSV) restent testables partout, comme dans l'exemple 5 ; garder l'exécution derrière `sys.platform == "win32"` ou une interface injectable.
+
+### Sécurité
+
+1. **Pas d'interpolation** de données variables dans un script ou une ligne de commande : paramètres par **variables d'environnement**, listes d'arguments (`subprocess`), validation stricte (`int(pid)`, expressions régulières, listes blanches de noms).
+2. **`-EncodedCommand`** n'est **pas** un moyen de chiffrer ou de masquer : il est visible dans la liste des processus et les journaux (*Script Block Logging*, événement 4104) ; **jamais de secrets** dedans (utiliser `SecureString`, le Gestionnaire d'identifiants, DPAPI). Les attaquants l'emploient aussi : une supervision de sécurité le **signalera** ; documenter vos outils.
+3. **Stratégie d'exécution** : ne pas passer `-ExecutionPolicy Bypass` par habitude ; signer les scripts (`AllSigned`) ou utiliser `RemoteSigned`.
+4. **Moindre privilège** : exécuter sans élévation quand c'est possible ; comptes de service dédiés ; éviter `SYSTEM` pour les tâches planifiées.
+5. **`robocopy /MIR`**, `Remove-Item -Recurse`, `Stop-Computer`, `Format-Volume` : actions **destructrices** : tester avec `/L` (liste sans copie) ou `-WhatIf`, journaliser, demander confirmation.
+6. **Sauvegarder** avant de modifier : `icacls /save`, `reg export`, `wevtutil epl`, `Export-ScheduledTask`.
+7. **Délais** (`timeout=`) et `stdin=DEVNULL` : un script qui attend une saisie bloquerait l'outil.
+8. **Journalisation** de la commande exécutée (sans secrets), de l'utilisateur, du résultat ; activer la journalisation PowerShell (Module/ScriptBlock/Transcription) sur les postes sensibles.
+9. **Entrées externes** (noms de fichiers, de comptes) : traitées comme **données non fiables** ; `Select-Object` explicite plutôt que passer des chaînes reçues à `Invoke-Expression` (à **proscrire**).
+
+### Performance
+
+- **Un seul lancement** de PowerShell pour plusieurs requêtes (script groupé) : chaque démarrage coûte plusieurs centaines de millisecondes.
+- Filtrer **côté PowerShell** (`-FilterHashtable`, `-Filter` de `Get-CimInstance`, `Select-Object` des propriétés utiles) avant `ConvertTo-Json` : réduit volume et temps.
+- Éviter `Get-WmiObject`/`Get-CimInstance Win32_Product` (**très lent** et déclenche une réparation MSI) : lire plutôt la clé `Uninstall` du registre (voir [`winreg`](#module-winreg--le-registre-windows)).
+- Pour des interrogations **fréquentes** (toutes les secondes), préférer `psutil` ou un agent de métriques à des lancements de PowerShell.
+- Sessions persistantes (`New-PSSession`) pour répéter des commandes sur une machine distante.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Processus, disques, réseau portable | `psutil` |
+| Services et journaux en API native | [`pywin32`](#module-pywin32--api-windows-avancée) |
+| WMI par objets Python | module `wmi` |
+| Administration distante en Python | `pywinrm`, `paramiko` (OpenSSH) |
+| Gestion de configuration | PowerShell DSC, Ansible, Intune, Chef, Puppet |
+| Copies de fichiers | `shutil`, `pathlib` (petits volumes) ; `robocopy` (gros volumes, reprise) |
+| Droits sur fichiers | `win32security`, `icacls`, `Get-Acl` / `Set-Acl` |
+| Automatisation graphique | `pywinauto`, `uiautomation` |
+
+### Comparaisons
+
+| Critère | PowerShell + JSON | Outils classiques (`sc`, `schtasks`…) | `pywin32` |
+|---|---|---|---|
+| Sortie structurée | **Oui** (objets, JSON) | Texte, CSV, XML | **Objets Python** |
+| Indépendance de la langue | **Oui** (noms de propriétés) | Non (messages et colonnes localisés) | **Oui** |
+| Dépendance | Aucune | Aucune | Paquet tiers |
+| Coût par appel | Élevé (processus) | Moyen | **Faible** |
+| Étendue | **Très large** | Spécialisée | Très large |
+| Distant | WinRM intégré | `/s machine` (certains) | Selon fonction |
+
+| Besoin | Meilleur choix |
+|---|---|
+| Lire beaucoup d'informations variées | PowerShell (script groupé, JSON) |
+| Appel fréquent et rapide | `psutil` / `pywin32` |
+| Copier un volume important avec reprise | `robocopy` |
+| Planifier une tâche | `schtasks` ou `Register-ScheduledTask` |
+| Modifier des droits | `icacls` (avec sauvegarde) |
+
+### Références officielles
+
+**Références** : https://learn.microsoft.com/powershell/ · https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_pwsh · https://learn.microsoft.com/powershell/module/cimcmdlets/get-ciminstance · https://learn.microsoft.com/powershell/module/microsoft.powershell.diagnostics/get-winevent · https://learn.microsoft.com/windows-server/administration/windows-commands/windows-commands · https://learn.microsoft.com/windows-server/administration/windows-commands/schtasks · https://learn.microsoft.com/windows-server/administration/windows-commands/icacls · https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy · https://learn.microsoft.com/windows-server/administration/windows-commands/wevtutil · https://learn.microsoft.com/powershell/scripting/learn/ps101/ · https://learn.microsoft.com/powershell/module/microsoft.powershell.core/about/about_execution_policies
+
+---
+
+# Bases de données avec Python
+
+Cette catégorie couvre l'accès aux **bases de données** depuis Python : le modèle commun des connecteurs SQL (**DB-API 2.0**), les bases **embarquées** (`sqlite3`, `dbm`, DuckDB), les bases **serveurs** relationnelles (PostgreSQL, MariaDB/MySQL, SQL Server, Oracle), la couche d'abstraction **SQLAlchemy** et ses **migrations** (Alembic), et les bases **NoSQL** (Redis, MongoDB). Elle se termine par les concepts qui valent pour tous les moteurs : transactions, index, modélisation, sauvegardes, choix d'un SGBD.
+
+| Besoin | Module ou section |
+|---|---|
+| Modèle commun, paramètres, exceptions, injection SQL | [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql) |
+| Base locale dans un fichier, tests, scripts | [`sqlite3`](#module-sqlite3--base-de-données-embarquée) |
+| Dictionnaire persistant simple | [`dbm` et `shelve`](#modules-dbm-et-shelve--stockage-clé-valeur-local) |
+| PostgreSQL | [`psycopg`](#module-psycopg--postgresql) |
+| MySQL, MariaDB | [`PyMySQL`](#module-pymysql--mysql-et-mariadb) |
+| SQL Server, Oracle, ODBC | [`pyodbc` et `oracledb`](#modules-pyodbc-et-oracledb--sql-server-oracle-et-odbc) |
+| ORM et constructeur de requêtes multi-SGBD | [SQLAlchemy](#module-sqlalchemy--core-et-orm) |
+| Évolution du schéma | [Alembic](#module-alembic--migrations-de-schéma) |
+| Analyse de fichiers et de gros volumes | [DuckDB](#module-duckdb--base-analytique-embarquée) |
+| Cache, files, sessions | [Redis](#module-redis--redis-clé-valeur-en-mémoire) |
+| Documents JSON/BSON | [`pymongo`](#module-pymongo--mongodb-base-documentaire) |
+| Transactions, index, N+1, sauvegardes, choix du moteur | [Concepts transverses](#concepts-transverses--transactions-index-modélisation-sauvegardes-et-choix-dune-base) |
+
+> **Environnement de vérification.** Les exemples ont été exécutés contre de **vrais serveurs** installés dans l'environnement de test : **PostgreSQL 16**, **MariaDB 10.11** et **Redis 7**. **MongoDB** a été simulé (`mongomock`) ; **SQL Server** et **Oracle** n'étaient pas disponibles (syntaxe seule). Chaque module précise ce qui a été vérifié.
+
+**Principe directeur** : requêtes **paramétrées** partout, comptes à **moindre privilège**, **TLS** vers les serveurs distants, secrets hors du code, sauvegardes **testées**.
+
+## Interface DB-API 2.0 (PEP 249) : le modèle commun des connecteurs SQL
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://peps.python.org/pep-0249/). **Exemples exécutés sous Linux avec Python 3.12** avec `sqlite3`.
+
+### Présentation
+
+La **DB-API 2.0** (PEP 249) est la spécification que respectent presque tous les connecteurs de bases **relationnelles** pour Python : `sqlite3` (stdlib), `psycopg` (PostgreSQL), `PyMySQL` et `mysql-connector-python` (MySQL, MariaDB), `mariadb`, `pyodbc` (SQL Server, ODBC), `oracledb` (Oracle)… Apprendre ce modèle une fois permet de passer d'un SGBD à l'autre en ne changeant que **la connexion**, le **style de paramètres** et quelques particularités SQL.
+
+```mermaid
+flowchart LR
+    A[Application] -->|connect| C[Connection]
+    C -->|cursor| K[Cursor]
+    K -->|execute SQL + paramètres| S[(SGBD)]
+    S -->|lignes| K
+    K -->|fetchone / fetchmany / fetchall| A
+    C -->|commit / rollback| S
+```
+
+### Objectif
+
+Maîtriser le vocabulaire et le cycle de vie communs (connexion, curseur, transaction, exceptions), **choisir le bon style de paramètres** et **ne jamais construire du SQL par concaténation** (injection SQL).
+
+### Installation
+
+Aucune pour le modèle lui-même ; chaque SGBD a son connecteur (voir les modules suivants).
+
+### Importation
+
+```python
+import sqlite3          # exemple de connecteur DB-API (stdlib)
+```
+
+### Architecture et fonctionnement
+
+#### Objets et attributs du module de connecteur
+
+| Élément | Rôle |
+|---|---|
+| `apilevel` | Version de la spécification : `"2.0"` |
+| `threadsafety` | 0 : modules non partageables ; 1 : **module** partageable ; 2 : **connexions** partageables ; 3 : **curseurs** partageables |
+| `paramstyle` | Style de paramètres (voir tableau) |
+| `connect(...)` | Retourne un objet `Connection` |
+| Exceptions | `Warning`, `Error`, `InterfaceError`, `DatabaseError`, `DataError`, `OperationalError`, `IntegrityError`, `InternalError`, `ProgrammingError`, `NotSupportedError` |
+
+#### Hiérarchie des exceptions
+
+```text
+Exception
+├── Warning
+└── Error
+    ├── InterfaceError            (problème du connecteur lui-même)
+    └── DatabaseError
+        ├── DataError             (valeur hors domaine, division par zéro…)
+        ├── OperationalError      (connexion perdue, base verrouillée, mémoire…)
+        ├── IntegrityError        (clé unique, clé étrangère, NOT NULL, CHECK)
+        ├── InternalError         (état interne incohérent)
+        ├── ProgrammingError      (SQL invalide, table absente, mauvais nombre de paramètres)
+        └── NotSupportedError     (fonction non prise en charge)
+```
+
+Intercepter `IntegrityError` pour les violations de contraintes (doublons) et `OperationalError` pour les erreurs **transitoires** (réseau, verrou) qui justifient une **nouvelle tentative**.
+
+#### Styles de paramètres (`paramstyle`)
+
+| Style | Syntaxe | Valeurs fournies | Connecteurs |
+|---|---|---|---|
+| `qmark` | `WHERE id = ?` | séquence | `sqlite3`, `pyodbc` |
+| `numeric` | `WHERE id = :1` | séquence | `oracledb` (aussi nommé) |
+| `named` | `WHERE id = :id` | dictionnaire | `sqlite3` (aussi), `oracledb` |
+| `format` | `WHERE id = %s` | séquence | `psycopg`, `PyMySQL`, `mysql-connector` |
+| `pyformat` | `WHERE id = %(id)s` | dictionnaire | `psycopg`, `PyMySQL` |
+
+Un **paramètre** ne peut remplacer qu'une **valeur** (littéral), jamais un **nom de table, de colonne ou un mot-clé SQL** (`ORDER BY`, sens de tri). Pour ces éléments : **liste blanche** côté Python, ou outils d'identifiants du connecteur (`psycopg.sql.Identifier`).
+
+#### Transactions
+
+Par défaut, une DB-API ouvre une **transaction implicite** au premier ordre de modification ; rien n'est visible des autres sessions (ni durable) avant **`commit()`**. `rollback()` annule. Fermer la connexion **sans** `commit()` annule les modifications en cours. Certains connecteurs offrent un mode **autocommit** (`autocommit=True`) : chaque ordre est validé immédiatement.
+
+### API complète et inventaire
+
+#### `Connection`
+
+| Méthode / attribut | Rôle |
+|---|---|
+| `cursor()` | Crée un curseur |
+| `commit()` / `rollback()` | Valide / annule la transaction |
+| `close()` | Ferme la connexion (annule la transaction en cours) |
+| `with connexion:` | **Dépend du connecteur** : `sqlite3` valide/annule sans fermer ; `psycopg` 3 valide puis **ferme** ; `PyMySQL` ferme (voir chaque module) |
+
+#### `Cursor`
+
+| Méthode / attribut | Rôle |
+|---|---|
+| `execute(sql, paramètres=())` | Exécute un ordre |
+| `executemany(sql, séquence_de_paramètres)` | Répète un ordre pour plusieurs jeux |
+| `fetchone()` | Ligne suivante ou `None` |
+| `fetchmany(taille=arraysize)` | Lot de lignes |
+| `fetchall()` | Toutes les lignes (liste) |
+| `description` | Colonnes du résultat : tuples `(nom, type_code, …)` ; `None` si pas de résultat |
+| `rowcount` | Lignes affectées (`-1` si indéterminé) |
+| `arraysize` | Taille par défaut de `fetchmany` |
+| `close()` | Ferme le curseur |
+| Itération `for ligne in curseur` | Lit les lignes une à une (**préférer** à `fetchall()` pour les gros résultats) |
+| `lastrowid` | Dernier identifiant généré (selon connecteur ; PostgreSQL : `RETURNING id`) |
+
+#### Constructeurs et types
+
+`Date`, `Time`, `Timestamp`, `DateFromTicks`, `TimeFromTicks`, `TimestampFromTicks`, `Binary`, `STRING`, `BINARY`, `NUMBER`, `DATETIME`, `ROWID`.
+
+### Explication individuelle de chaque API
+
+#### Cycle de vie complet
+
+```python
+import sqlite3
+
+connexion = sqlite3.connect(":memory:")                   # base en mémoire
+try:
+    curseur = connexion.cursor()
+    curseur.execute("CREATE TABLE livre (id INTEGER PRIMARY KEY, titre TEXT NOT NULL, annee INTEGER)")
+    curseur.execute("INSERT INTO livre (titre, annee) VALUES (?, ?)", ("Dune", 1965))
+    curseur.executemany("INSERT INTO livre (titre, annee) VALUES (?, ?)",
+                        [("Neuromancien", 1984), ("Fondation", 1951)])
+    connexion.commit()
+    curseur.execute("SELECT id, titre, annee FROM livre ORDER BY annee")
+    print([c[0] for c in curseur.description])            # ['id', 'titre', 'annee']
+    for ligne in curseur:                                 # lecture progressive
+        print(ligne)
+finally:
+    connexion.close()
+```
+
+#### L'injection SQL : l'erreur à ne jamais commettre
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE compte (nom TEXT, secret TEXT)")
+c.executemany("INSERT INTO compte VALUES (?, ?)", [("alice", "a-123"), ("bob", "b-456")])
+
+nom = "x' OR '1'='1"                                      # entrée malveillante
+
+dangereux = f"SELECT * FROM compte WHERE nom = '{nom}'"    # INTERDIT : le texte devient du SQL
+print("concaténation :", c.execute(dangereux).fetchall())  # renvoie TOUTES les lignes
+
+sur = "SELECT * FROM compte WHERE nom = ?"                 # requête paramétrée : valeur transmise séparément
+print("paramétrée    :", c.execute(sur, (nom,)).fetchall())   # []
+```
+
+Une requête **paramétrée** envoie la **structure** (texte SQL) et les **valeurs** séparément : les valeurs ne sont jamais interprétées comme du SQL. Cette règle vaut pour **tous** les connecteurs, ORM compris (voir `text()` et paramètres liés de SQLAlchemy).
+
+#### Identifiants dynamiques : liste blanche
+
+```python
+COLONNES_TRI = {"titre", "annee"}
+
+def livres(c, tri="titre"):
+    if tri not in COLONNES_TRI:
+        raise ValueError(f"tri non autorisé : {tri}")
+    return c.execute(f"SELECT titre FROM livre ORDER BY {tri}").fetchall()     # tri validé : sûr
+```
+
+#### Gérer les erreurs de la hiérarchie
+
+```python
+import sqlite3
+import sys
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE u (email TEXT UNIQUE NOT NULL)")
+try:
+    c.execute("INSERT INTO u VALUES (?)", ("a@x.fr",))
+    c.execute("INSERT INTO u VALUES (?)", ("a@x.fr",))
+except sqlite3.IntegrityError as e:
+    print("contrainte violée :", e, file=sys.stderr)
+except sqlite3.OperationalError as e:
+    print("erreur d'exploitation (à réessayer ?) :", e, file=sys.stderr)
+except sqlite3.ProgrammingError as e:
+    print("erreur de programmation (SQL, paramètres) :", e, file=sys.stderr)
+```
+
+### Exemples pratiques
+
+#### 1. Fonction générique indépendante du connecteur
+
+```python
+import sqlite3
+
+
+def executer(connexion, sql, parametres=()):
+    """Exécute un ordre et retourne une liste de dictionnaires (SELECT) ou le nombre de lignes."""
+    curseur = connexion.cursor()
+    try:
+        curseur.execute(sql, parametres)
+        if curseur.description is None:                   # pas de résultat : INSERT/UPDATE/DELETE/DDL
+            connexion.commit()
+            return curseur.rowcount
+        colonnes = [d[0] for d in curseur.description]
+        return [dict(zip(colonnes, ligne)) for ligne in curseur.fetchall()]
+    except Exception:
+        connexion.rollback()
+        raise
+    finally:
+        curseur.close()
+
+
+c = sqlite3.connect(":memory:")
+executer(c, "CREATE TABLE t (id INTEGER PRIMARY KEY, n TEXT)")
+executer(c, "INSERT INTO t (n) VALUES (?)", ("x",))
+print(executer(c, "SELECT * FROM t"))                     # [{'id': 1, 'n': 'x'}]
+```
+
+#### 2. Nouvelle tentative sur erreur transitoire
+
+```python
+import random
+import sqlite3
+import time
+
+
+def avec_reessais(operation, essais=5, base=0.05):
+    """Réessaie une opération sur OperationalError (verrou, réseau) avec attente exponentielle + gigue."""
+    for tentative in range(1, essais + 1):
+        try:
+            return operation()
+        except sqlite3.OperationalError:
+            if tentative == essais:
+                raise
+            time.sleep(base * 2 ** (tentative - 1) * (0.5 + random.random()))
+
+
+print(avec_reessais(lambda: sqlite3.connect(":memory:").execute("SELECT 1").fetchone()))
+```
+
+Ne réessayer **que** des opérations **idempotentes** ou encadrées par une transaction : rejouer un `INSERT` déjà validé duplique la ligne.
+
+### Cas d'utilisation réels
+
+Applications métier (CRUD), scripts d'administration et d'import/export, collecte de journaux, tableaux de bord, tests d'intégration, couche d'accès partagée entre plusieurs SGBD.
+
+### Spécificités Windows
+
+Les connecteurs sont identiques ; **`pyodbc`** utilise les pilotes **ODBC** installés (« ODBC Driver 18 for SQL Server »), l'authentification **intégrée Windows** (`Trusted_Connection=yes`) et le magasin de certificats du système. Les bases **SQLite** sont des fichiers : éviter `C:\Program Files` (droits), chemins en chaînes brutes `r"C:\données\app.db"`.
+
+### Spécificités Linux
+
+Connexions à un serveur local par **socket Unix** (PostgreSQL : `/var/run/postgresql`, MySQL/MariaDB : `/run/mysqld/mysqld.sock`) avec authentification par le compte système (`peer`) : pas de mot de passe à stocker. Droits de fichiers pour SQLite (`umask`, propriétaire). Services et ports : voir [Administration Linux avec Python](#administration-linux-avec-python).
+
+### Sécurité
+
+1. **Requêtes paramétrées partout** ; jamais de f-strings, `%` ou `+` avec des données externes. Identifiants (tables, colonnes, tri) : **liste blanche**.
+2. **Moindre privilège** : un compte applicatif distinct de l'administrateur, avec uniquement les droits nécessaires (`SELECT`, `INSERT` sur certaines tables) ; jamais le compte `root`/`postgres`/`sa` dans l'application.
+3. **Secrets** : mots de passe hors du code (variables d'environnement, coffre de secrets, fichiers de configuration à droits restreints) ; ne pas les journaliser (masquer les URL de connexion).
+4. **Chiffrement en transit** : TLS vers les serveurs distants (`sslmode=verify-full` pour PostgreSQL, `ssl=` pour MySQL) en **vérifiant le certificat**.
+5. **Erreurs** : ne pas renvoyer le message SQL brut à l'utilisateur final (fuite de structure).
+6. **Sauvegardes** testées, chiffrées, hors de la machine ; droits d'accès aux fichiers de base (SQLite).
+7. **Journalisation** des opérations sensibles, sans données personnelles inutiles (RGPD) ; minimiser les données stockées.
+
+### Performance
+
+- **`executemany`** (ou `COPY`/insertions par lots) plutôt qu'une boucle d'`execute` ; **une transaction** pour un lot.
+- Lire en **itérant** sur le curseur (ou `fetchmany`) plutôt que `fetchall()` pour de gros volumes.
+- **Index** sur les colonnes de filtre et de jointure ; `EXPLAIN` pour vérifier.
+- **Réutiliser** les connexions (pool) : ouvrir une connexion réseau coûte plusieurs millisecondes.
+- Sélectionner **uniquement** les colonnes utiles ; pagination par clé (*keyset*) plutôt que `OFFSET` élevé.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Éviter d'écrire du SQL, mapping objets/tables | ORM : SQLAlchemy, Django ORM, Peewee, SQLModel |
+| Constructeur de requêtes sans ORM | SQLAlchemy Core, `pypika` |
+| Analyse de données en mémoire/fichiers | DuckDB, pandas, Polars |
+| Accès asynchrone | `asyncpg`, `psycopg` (async), `aiosqlite`, `aiomysql`, SQLAlchemy asyncio |
+| Bases non relationnelles | Redis, MongoDB, Cassandra, Elasticsearch |
+
+### Comparaisons
+
+| Critère | DB-API directe | ORM |
+|---|---|---|
+| Contrôle du SQL | **Total** | Indirect (mais accessible) |
+| Code répétitif | Plus | **Moins** |
+| Portabilité entre SGBD | Faible (SQL spécifique) | **Bonne** |
+| Courbe d'apprentissage | **Courte** | Longue |
+| Performance prévisible | **Oui** | À surveiller (requêtes N+1) |
+
+### Références officielles
+
+**Références** : https://peps.python.org/pep-0249/ · https://docs.python.org/3/library/sqlite3.html · https://owasp.org/www-community/attacks/SQL_Injection · https://cheatsheetseries.owasp.org/cheatsheets/Query_Parameterization_Cheat_Sheet.html
+
+## Module `sqlite3` : base de données embarquée
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/sqlite3.html). **Exemples exécutés sous Linux avec Python 3.12** (SQLite 3.45) avec les avertissements de dépréciation traités comme erreurs.
+
+### Présentation
+
+**SQLite** est un moteur SQL **embarqué** : toute la base tient dans **un seul fichier** (ou en mémoire), sans serveur ni configuration. Le module `sqlite3` de la bibliothèque standard en fournit une interface conforme à la [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql). SQLite est le moteur le plus déployé au monde (navigateurs, téléphones, applications de bureau, outils en ligne de commande) et convient aux **scripts, applications locales, caches, prototypes, tests** et aux sites à trafic modéré. Il n'est **pas** adapté à de nombreuses **écritures simultanées** de nombreux clients ni à un accès par le réseau (un seul écrivain à la fois).
+
+```mermaid
+flowchart LR
+    A[Script Python] -->|sqlite3| B[Bibliothèque SQLite dans le processus]
+    B --> C[(Fichier .db)]
+    B --> D[(WAL : .db-wal et .db-shm)]
+```
+
+### Objectif
+
+Créer et interroger une base locale, gérer les **transactions** (y compris le nouveau mode `autocommit` de Python 3.12), activer **clés étrangères** et mode **WAL**, définir des **fonctions SQL en Python**, **adapter** les types Python, **sauvegarder** une base, gérer la **concurrence** et les verrous.
+
+### Installation
+
+Aucune (stdlib). La version du moteur est `sqlite3.sqlite_version` (3.45.1 sur la machine de test) ; la version du module : `sqlite3.version` (obsolète). Certaines fonctions dépendent du **moteur** compilé (FTS5, JSON, extensions) : voir `PRAGMA compile_options`.
+
+### Importation
+
+```python
+import sqlite3
+```
+
+### Architecture et fonctionnement
+
+#### Connexion
+
+`sqlite3.connect(database, timeout=5.0, detect_types=0, isolation_level="DEFERRED", check_same_thread=True, factory=sqlite3.Connection, cached_statements=128, uri=False, *, autocommit=sqlite3.LEGACY_TRANSACTION_CONTROL)`
+
+| Paramètre | Rôle |
+|---|---|
+| `database` | Chemin (`str`/`Path`), `":memory:"` (base privée en mémoire), `""` (base temporaire sur disque), URI avec `uri=True` |
+| `timeout` | Secondes d'attente d'un verrou avant `OperationalError: database is locked` |
+| `detect_types` | `PARSE_DECLTYPES` (types déclarés des colonnes) et/ou `PARSE_COLNAMES` (`AS "col [type]"`) : active les **convertisseurs** |
+| `isolation_level` | `"DEFERRED"` (défaut), `"IMMEDIATE"`, `"EXCLUSIVE"` ou `None` (autocommit à l'ancienne) |
+| `check_same_thread` | `True` : la connexion ne peut servir que dans le thread créateur |
+| `uri` | Active les URI : `file:chemin?mode=ro` (lecture seule), `?cache=shared`, `?immutable=1` |
+| `autocommit` (3.12) | `False` : transaction **toujours ouverte** (conforme à la PEP 249) ; `True` : validation immédiate ; `LEGACY_TRANSACTION_CONTROL` : comportement historique piloté par `isolation_level` |
+
+#### Gestion des transactions
+
+| Mode | Comportement |
+|---|---|
+| **Historique** (`autocommit=LEGACY_TRANSACTION_CONTROL`, défaut) | `BEGIN` implicite avant `INSERT`/`UPDATE`/`DELETE`/`REPLACE` (pas avant les `SELECT` ni le DDL) ; à valider par `commit()` ; `isolation_level=None` : autocommit |
+| **PEP 249** (`autocommit=False`, **recommandé** en 3.12) | Une transaction est **toujours ouverte** ; `commit()`/`rollback()` en ouvrent une nouvelle |
+| **Autocommit** (`autocommit=True`) | Chaque ordre est validé ; transactions explicites par `BEGIN … COMMIT` |
+
+`with connexion:` **valide** (`commit`) si le bloc réussit et **annule** (`rollback`) en cas d'exception, mais **ne ferme pas** la connexion : utiliser `contextlib.closing(connexion)` pour fermer.
+
+#### Typage de SQLite
+
+SQLite est à **typage dynamique** : le type d'une valeur dépend de la **valeur**, pas de la colonne (affinités : `INTEGER`, `TEXT`, `REAL`, `NUMERIC`, `BLOB`). Python correspond ainsi : `None`↔`NULL`, `int`↔`INTEGER`, `float`↔`REAL`, `str`↔`TEXT`, `bytes`↔`BLOB`. Les **tables `STRICT`** (SQLite ≥ 3.37) imposent le type déclaré (`INT`, `INTEGER`, `REAL`, `TEXT`, `BLOB`, `ANY`). Les **dates** n'ont pas de type natif : stockage en `TEXT` (ISO 8601), `INTEGER` (époque Unix) ou `REAL` (jour julien). Les **adaptateurs/convertisseurs par défaut** de `date`/`datetime` sont **obsolètes depuis Python 3.12** : enregistrer les siens.
+
+#### Exceptions
+
+Voir la hiérarchie DB-API. Particularités : `sqlite3.OperationalError: database is locked`, `no such table`, `unable to open database file` ; `sqlite3.IntegrityError` porte `sqlite_errorcode` et `sqlite_errorname` (3.11) ; `sqlite3.ProgrammingError: Cannot operate on a closed database`, `SQLite objects created in a thread can only be used in that same thread`, `Incorrect number of bindings supplied`.
+
+### API complète et inventaire
+
+#### Module
+
+| API | Rôle |
+|---|---|
+| `connect(...)` | Ouvre une base |
+| `complete_statement(sql)` | `True` si le texte est un ordre SQL complet (terminé par `;`) |
+| `register_adapter(type, f)` / `register_converter(nom, f)` | Conversions Python ↔ SQLite |
+| `enable_callback_tracebacks(flag)` | Affiche les exceptions des fonctions de rappel |
+| `sqlite_version`, `sqlite_version_info`, `threadsafety`, `apilevel`, `paramstyle` | Informations |
+| `PARSE_DECLTYPES`, `PARSE_COLNAMES`, `LEGACY_TRANSACTION_CONTROL` | Constantes |
+| `SQLITE_OK`, `SQLITE_DENY`, `SQLITE_IGNORE`, `SQLITE_LIMIT_*`, codes d'erreur `SQLITE_*` | Constantes du moteur (autorisation, limites) |
+
+#### `Connection`
+
+| API | Rôle |
+|---|---|
+| `cursor()`, `execute()`, `executemany()`, `executescript()` | Raccourcis (`execute` crée un curseur) ; `executescript` exécute **plusieurs ordres** (valide d'abord en mode historique ; **sans paramètres**) |
+| `commit()`, `rollback()`, `close()` | Transaction et fermeture |
+| `in_transaction` | Une transaction est-elle ouverte ? |
+| `total_changes` | Lignes modifiées depuis l'ouverture |
+| `row_factory` | Fabrique de lignes (`sqlite3.Row`, dictionnaire…) |
+| `text_factory` | Décodage du `TEXT` (défaut `str` ; `bytes` pour du texte invalide) |
+| `autocommit`, `isolation_level` | Gestion des transactions |
+| `create_function(nom, n_arg, f, *, deterministic=False)` | Fonction scalaire SQL en Python |
+| `create_aggregate(nom, n_arg, classe)` | Agrégat (`step`, `finalize`) |
+| `create_window_function(nom, n_arg, classe)` | Fonction de fenêtre (`step`, `inverse`, `value`, `finalize`) (3.11) |
+| `create_collation(nom, f)` | Ordre de tri personnalisé |
+| `set_authorizer(f)` | Contrôle des opérations autorisées (bac à sable SQL) |
+| `set_progress_handler(f, n)` | Rappel toutes les *n* instructions de la machine virtuelle (annulation, barre de progression) |
+| `set_trace_callback(f)` | Reçoit chaque ordre SQL exécuté (débogage) |
+| `interrupt()` | Interrompt une requête en cours (autre thread) |
+| `backup(cible, *, pages=-1, progress=None, name="main", sleep=0.25)` | Copie en ligne vers une autre connexion |
+| `iterdump()` | Itère sur le script SQL qui recrée la base |
+| `serialize()` / `deserialize(données)` | Base en `bytes` (3.11) |
+| `blobopen(table, colonne, ligne, *, readonly=False, name="main")` | Accès incrémental à un `BLOB` (3.11) |
+| `enable_load_extension(flag)`, `load_extension(chemin)` | Extensions natives (souvent désactivé) |
+
+#### `Cursor`
+
+`execute`, `executemany`, `executescript`, `fetchone`, `fetchmany(size)`, `fetchall`, `close`, `description`, `rowcount`, `lastrowid`, `arraysize`, `connection`, `row_factory`.
+
+#### `sqlite3.Row`
+
+Accès par **indice** ou par **nom** (insensible à la casse), `keys()`, itération, `len()`, comparaison. Se convertit en dictionnaire par `dict(ligne)`.
+
+#### PRAGMAs importants
+
+| PRAGMA | Rôle |
+|---|---|
+| `foreign_keys = ON` | **Active** les clés étrangères (désactivé par défaut, **par connexion**) |
+| `journal_mode = WAL` | Journal à écriture anticipée : lecteurs et un écrivain **simultanés** ; persistant dans le fichier |
+| `synchronous = NORMAL` (avec WAL) | Compromis durabilité/vitesse (`FULL` : le plus sûr) |
+| `busy_timeout = ms` | Attente des verrous (équivalent du paramètre `timeout`) |
+| `user_version = n` | Numéro de version de schéma stocké dans le fichier (migrations manuelles) |
+| `table_info(table)`, `table_list`, `index_list(table)`, `foreign_key_list(table)` | Introspection du schéma |
+| `integrity_check`, `foreign_key_check` | Vérifications |
+| `optimize` | Maintenance des statistiques (à l'ouverture/fermeture) |
+| `cache_size`, `temp_store`, `mmap_size`, `page_size`, `secure_delete` | Réglages |
+
+### Explication individuelle de chaque API
+
+#### Connexion avec réglages recommandés
+
+```python
+import sqlite3
+
+
+def ouvrir(chemin):
+    c = sqlite3.connect(chemin, timeout=10)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA foreign_keys = ON")           # à refaire pour CHAQUE connexion
+    c.execute("PRAGMA journal_mode = WAL")          # persistant ; ignoré pour :memory:
+    c.execute("PRAGMA synchronous = NORMAL")
+    return c
+
+
+c = ouvrir(":memory:")
+print(c.execute("PRAGMA foreign_keys").fetchone()[0])        # 1
+```
+
+#### Transactions : historique, `with` et PEP 249
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE compte (nom TEXT PRIMARY KEY, solde INTEGER NOT NULL CHECK (solde >= 0))")
+c.executemany("INSERT INTO compte VALUES (?, ?)", [("alice", 100), ("bob", 50)])
+c.commit()
+
+
+def virement(connexion, source, cible, montant):
+    with connexion:                                          # commit si OK, rollback si exception
+        connexion.execute("UPDATE compte SET solde = solde - ? WHERE nom = ?", (montant, source))
+        connexion.execute("UPDATE compte SET solde = solde + ? WHERE nom = ?", (montant, cible))
+
+
+virement(c, "alice", "bob", 30)
+try:
+    virement(c, "alice", "bob", 500)                         # viole CHECK : tout est annulé
+except sqlite3.IntegrityError as e:
+    print("annulé :", e)
+print(c.execute("SELECT * FROM compte ORDER BY nom").fetchall())      # [('alice', 70), ('bob', 80)]
+```
+
+Mode **PEP 249** (Python 3.12 et suivants) :
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:", autocommit=False)            # une transaction est toujours ouverte
+c.execute("CREATE TABLE t (x INTEGER)")
+c.execute("INSERT INTO t VALUES (1)")
+c.rollback()                                                 # annule aussi le CREATE (DDL transactionnel)
+print(c.execute("SELECT name FROM sqlite_master").fetchall())  # []
+c.close()
+```
+
+Le DDL est **transactionnel** dans SQLite (rare chez les SGBD) : un `CREATE TABLE` peut être annulé.
+
+#### `row_factory`
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE p (id INTEGER PRIMARY KEY, nom TEXT, age INTEGER)")
+c.execute("INSERT INTO p (nom, age) VALUES ('Ada', 36)")
+
+c.row_factory = sqlite3.Row
+ligne = c.execute("SELECT * FROM p").fetchone()
+print(ligne["nom"], ligne[2], ligne.keys(), dict(ligne))     # Ada 36 ['id', 'nom', 'age'] {...}
+
+c.row_factory = lambda curseur, l: {d[0]: v for d, v in zip(curseur.description, l)}
+print(c.execute("SELECT * FROM p").fetchall())               # liste de dictionnaires
+```
+
+#### Adaptateurs et convertisseurs (dates)
+
+```python
+import datetime as dt
+import sqlite3
+
+sqlite3.register_adapter(dt.datetime, lambda d: d.isoformat(" "))
+sqlite3.register_converter("TIMESTAMP", lambda b: dt.datetime.fromisoformat(b.decode()))
+
+c = sqlite3.connect(":memory:", detect_types=sqlite3.PARSE_DECLTYPES)
+c.execute("CREATE TABLE evt (quand TIMESTAMP)")
+c.execute("INSERT INTO evt VALUES (?)", (dt.datetime(2026, 11, 30, 14, 5),))
+valeur = c.execute("SELECT quand FROM evt").fetchone()[0]
+print(type(valeur).__name__, valeur)                         # datetime 2026-11-30 14:05:00
+```
+
+Sans ces enregistrements, Python 3.12 émet un `DeprecationWarning` pour les adaptateurs par défaut. Stocker les dates **en UTC** (avec fuseau explicite) pour éviter les ambiguïtés.
+
+#### Fonctions, agrégats et collations en Python
+
+```python
+import re
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.create_function("regexp", 2, lambda motif, texte: bool(re.search(motif, texte or "")), deterministic=True)
+c.execute("CREATE TABLE m (t TEXT)")
+c.executemany("INSERT INTO m VALUES (?)", [("alpha-01",), ("beta",), ("gamma-22",)])
+print(c.execute("SELECT t FROM m WHERE t REGEXP ?", (r"-\d+$",)).fetchall())     # opérateur REGEXP
+
+
+class Mediane:
+    def __init__(self):
+        self.valeurs = []
+
+    def step(self, v):
+        if v is not None:
+            self.valeurs.append(v)
+
+    def finalize(self):
+        v = sorted(self.valeurs)
+        n = len(v)
+        return None if n == 0 else (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2)
+
+
+c.create_aggregate("mediane", 1, Mediane)
+c.execute("CREATE TABLE n (x REAL)")
+c.executemany("INSERT INTO n VALUES (?)", [(1,), (3,), (10,), (2,)])
+print(c.execute("SELECT mediane(x) FROM n").fetchone())      # (2.5,)
+
+c.create_collation("sans_casse", lambda a, b: (a.lower() > b.lower()) - (a.lower() < b.lower()))
+print(c.execute("SELECT t FROM m ORDER BY t COLLATE sans_casse").fetchall())
+```
+
+L'opérateur SQL `REGEXP` **n'existe pas** par défaut : il appelle la fonction `regexp(motif, texte)` que l'on définit.
+
+#### Sauvegarde en ligne et export
+
+```python
+import sqlite3
+
+source = sqlite3.connect(":memory:")
+source.execute("CREATE TABLE t (x)")
+source.executemany("INSERT INTO t VALUES (?)", [(i,) for i in range(5)])
+source.commit()
+
+copie = sqlite3.connect(":memory:")
+source.backup(copie)                                         # copie cohérente même si la base est utilisée
+print(copie.execute("SELECT count(*) FROM t").fetchone())    # (5,)
+
+for ligne in list(source.iterdump())[:3]:                    # script SQL de reconstruction
+    print(ligne)
+```
+
+Pour une sauvegarde **sur disque** : `source.backup(sqlite3.connect("sauvegarde.db"))`. Copier simplement le fichier d'une base **en cours d'utilisation** (surtout en mode WAL) peut produire une copie **incohérente**.
+
+#### Contrôle des opérations : `set_authorizer`
+
+```python
+import sqlite3
+
+
+def autorisation(action, arg1, arg2, base, declencheur):
+    if action in (sqlite3.SQLITE_DROP_TABLE, sqlite3.SQLITE_DELETE, sqlite3.SQLITE_ATTACH):
+        return sqlite3.SQLITE_DENY
+    return sqlite3.SQLITE_OK
+
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE t (x)")
+c.set_authorizer(autorisation)
+try:
+    c.execute("DROP TABLE t")
+except sqlite3.DatabaseError as e:
+    print("refusé :", e)
+```
+
+Utile pour exécuter des requêtes en **lecture seule** fournies par un utilisateur (avec `mode=ro` et des limites).
+
+#### Base en lecture seule par URI
+
+```python
+import sqlite3
+import tempfile
+from pathlib import Path
+
+chemin = Path(tempfile.mkdtemp()) / "demo.db"
+with sqlite3.connect(chemin) as c:
+    c.execute("CREATE TABLE t (x)")
+lecture = sqlite3.connect(f"file:{chemin}?mode=ro", uri=True)
+try:
+    lecture.execute("INSERT INTO t VALUES (1)")
+except sqlite3.OperationalError as e:
+    print("lecture seule :", e)
+```
+
+### Exemples pratiques
+
+#### 1. Catalogue avec clés étrangères, index et jointure
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.row_factory = sqlite3.Row
+c.executescript("""
+PRAGMA foreign_keys = ON;
+CREATE TABLE auteur (id INTEGER PRIMARY KEY, nom TEXT NOT NULL UNIQUE);
+CREATE TABLE livre (
+    id INTEGER PRIMARY KEY,
+    titre TEXT NOT NULL,
+    annee INTEGER CHECK (annee BETWEEN 1400 AND 2100),
+    auteur_id INTEGER NOT NULL REFERENCES auteur(id) ON DELETE RESTRICT
+) STRICT;
+CREATE INDEX idx_livre_auteur ON livre(auteur_id);
+""")
+c.execute("PRAGMA foreign_keys = ON")
+with c:
+    c.executemany("INSERT INTO auteur (nom) VALUES (?)", [("Herbert",), ("Gibson",)])
+    c.executemany("INSERT INTO livre (titre, annee, auteur_id) VALUES (?, ?, ?)",
+                  [("Dune", 1965, 1), ("Neuromancien", 1984, 2), ("Les Enfants de Dune", 1976, 1)])
+try:
+    c.execute("INSERT INTO livre (titre, annee, auteur_id) VALUES ('X', 2000, 99)")
+except sqlite3.IntegrityError as e:
+    print("refusé :", e)                                    # FOREIGN KEY constraint failed
+for l in c.execute("""SELECT a.nom, count(*) AS n, min(l.annee) AS premiere
+                      FROM livre l JOIN auteur a ON a.id = l.auteur_id
+                      GROUP BY a.id ORDER BY n DESC"""):
+    print(dict(l))
+```
+
+Remarque : `PRAGMA foreign_keys` est **sans effet à l'intérieur d'une transaction** ; `executescript` valide d'abord la transaction en cours, mais le plus sûr reste de l'exécuter par `execute`, hors de toute transaction, juste après l'ouverture de la connexion.
+
+#### 2. Écritures concurrentes : un écrivain à la fois
+
+```python
+import sqlite3
+import tempfile
+import threading
+from pathlib import Path
+
+chemin = Path(tempfile.mkdtemp()) / "concurrent.db"
+init = sqlite3.connect(chemin)
+init.execute("PRAGMA journal_mode = WAL")
+init.execute("CREATE TABLE journal (fil INTEGER, n INTEGER)")
+init.commit()
+init.close()
+
+
+def ecrire(numero):
+    c = sqlite3.connect(chemin, timeout=15)                  # UNE connexion par thread
+    for i in range(50):
+        with c:
+            c.execute("INSERT INTO journal VALUES (?, ?)", (numero, i))
+    c.close()
+
+
+ts = [threading.Thread(target=ecrire, args=(k,)) for k in range(4)]
+for t in ts:
+    t.start()
+for t in ts:
+    t.join()
+c = sqlite3.connect(chemin)
+print(c.execute("SELECT count(*) FROM journal").fetchone())  # (200,)
+```
+
+Chaque thread utilise **sa propre connexion** ; `timeout` laisse attendre le verrou d'écriture. En mode **WAL**, les lectures ne bloquent pas l'écrivain.
+
+#### 3. Transaction `BEGIN IMMEDIATE` pour éviter les conflits de promotion de verrou
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:", isolation_level=None)       # on gère BEGIN / COMMIT soi-même
+c.execute("CREATE TABLE stock (ref TEXT PRIMARY KEY, qte INTEGER)")
+c.execute("INSERT INTO stock VALUES ('A', 10)")
+
+c.execute("BEGIN IMMEDIATE")                                 # prend le verrou d'écriture dès le début
+try:
+    (qte,) = c.execute("SELECT qte FROM stock WHERE ref = 'A'").fetchone()
+    if qte < 3:
+        raise ValueError("stock insuffisant")
+    c.execute("UPDATE stock SET qte = qte - 3 WHERE ref = 'A'")
+    c.execute("COMMIT")
+except Exception:
+    c.execute("ROLLBACK")
+    raise
+print(c.execute("SELECT qte FROM stock").fetchone())         # (7,)
+```
+
+Un cycle **lire puis écrire** en mode `DEFERRED` peut échouer avec `database is locked` quand deux connexions tentent de passer de lecteur à écrivain ; `BEGIN IMMEDIATE` l'évite.
+
+#### 4. Recherche plein texte et JSON (si compilés)
+
+```python
+import json
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+options = {r[0] for r in c.execute("PRAGMA compile_options")}
+if "ENABLE_FTS5" in options:
+    c.execute("CREATE VIRTUAL TABLE doc USING fts5(titre, corps)")
+    c.executemany("INSERT INTO doc VALUES (?, ?)",
+                  [("SQLite", "moteur embarqué rapide"), ("PostgreSQL", "serveur transactionnel robuste")])
+    print(c.execute("SELECT titre FROM doc WHERE doc MATCH 'embarqué'").fetchall())
+else:
+    print("FTS5 indisponible dans cette compilation de SQLite")
+
+c.execute("CREATE TABLE evt (donnees TEXT)")
+c.execute("INSERT INTO evt VALUES (?)", (json.dumps({"type": "connexion", "ip": "192.0.2.7"}),))
+print(c.execute("SELECT json_extract(donnees, '$.ip') FROM evt WHERE json_extract(donnees, '$.type') = 'connexion'").fetchall())
+```
+
+#### 5. Import CSV par lots dans une transaction
+
+```python
+import csv
+import io
+import sqlite3
+
+SOURCE = "nom,age\nAda,36\nAlan,41\nGrace,85\n"
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE p (nom TEXT, age INTEGER)")
+lecteur = csv.DictReader(io.StringIO(SOURCE))
+with c:
+    c.executemany("INSERT INTO p VALUES (:nom, :age)", lecteur)     # paramètres nommés
+print(c.execute("SELECT count(*), avg(age) FROM p").fetchone())
+```
+
+### Cas d'utilisation réels
+
+Applications locales et utilitaires (configuration, historique), caches et files de travail d'un seul processus, jeux de données d'analyse portables, tests (base en mémoire), sites à faible trafic, formats de fichiers applicatifs (un fichier = un document), collecte de logs, stockage de métadonnées de scripts d'administration.
+
+### Spécificités Windows
+
+- Chemins avec antislash : `Path` ou chaînes brutes ; éviter les répertoires **protégés** (`C:\Program Files`) et **synchronisés** (OneDrive, Dropbox) : les verrous et le journal peuvent être perturbés (corruption possible avec la synchronisation de fichiers ouverts).
+- Les antivirus peuvent **verrouiller brièvement** le fichier : prévoir `timeout` et des nouvelles tentatives.
+- Fichiers ouverts non supprimables : fermer toutes les connexions avant `os.remove` (sinon `PermissionError`).
+
+### Spécificités Linux
+
+- Droits et propriétaire du fichier (`chmod 600`) ; le **répertoire** doit être inscriptible (fichiers `-wal`, `-shm`, `-journal` créés à côté).
+- **Systèmes de fichiers réseau** (NFS, SMB) : verrouillage peu fiable ; **ne pas** utiliser SQLite (et surtout le mode **WAL**, qui exige une mémoire partagée locale) sur NFS.
+- `/dev/shm` ou `tmpfs` pour des bases temporaires rapides.
+- Outil `sqlite3` en ligne de commande, `python -m sqlite3 base.db` (3.12) pour un interpréteur interactif.
+
+### Sécurité
+
+1. **Requêtes paramétrées** ; liste blanche pour les identifiants (voir DB-API).
+2. **Droits du fichier** : propriétaire et mode restrictifs ; la base contient **toutes** les données.
+3. **Chiffrement** : SQLite standard ne chiffre pas ; options : **SQLCipher** (`sqlcipher3`), chiffrement du volume (LUKS, BitLocker), chiffrement des champs sensibles.
+4. **Requêtes de tiers** : ouvrir en `mode=ro`, utiliser `set_authorizer`, `set_progress_handler` (limite de temps) et les limites `SQLITE_LIMIT_*` ; désactiver `enable_load_extension` (exécution de code natif).
+5. **`ATTACH DATABASE`** accepte un chemin : interdire cette instruction aux entrées non fiables (lecture/création de fichiers arbitraires).
+6. **Sauvegarde** : `backup()` ou `VACUUM INTO 'copie.db'` ; ne pas copier un fichier WAL actif.
+7. **Suppression sécurisée** : `PRAGMA secure_delete = ON` et `VACUUM` pour effacer les données supprimées du fichier.
+
+### Performance
+
+- **Une transaction pour un lot** (`with c:` autour de `executemany`) : un `INSERT` par transaction est jusqu'à **des centaines de fois** plus lent (une synchronisation disque par validation).
+- **WAL** + `synchronous = NORMAL` : lectures concurrentes et écritures rapides.
+- **Index** adaptés ; `EXPLAIN QUERY PLAN` ; `PRAGMA optimize` ; `ANALYZE`.
+- `PRAGMA cache_size`, `mmap_size`, `temp_store = MEMORY` pour de gros traitements.
+- `cached_statements` (cache de requêtes préparées) : réutiliser le **même texte SQL**.
+- Éviter `fetchall()` sur de gros résultats ; itérer sur le curseur.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Serveur multi-utilisateurs | PostgreSQL (`psycopg`), MariaDB/MySQL |
+| Analytique sur fichiers (CSV, Parquet) | DuckDB |
+| Mapping objet-relationnel | SQLAlchemy (SQLite pris en charge), Peewee |
+| Stockage clé-valeur simple | `shelve`, `dbm`, Redis |
+| Accès asynchrone | `aiosqlite` |
+| Base distribuée compatible SQLite | libSQL/Turso, rqlite, LiteFS |
+| Chiffrement | SQLCipher |
+
+### Comparaisons
+
+| Critère | SQLite | PostgreSQL | MariaDB/MySQL | DuckDB |
+|---|---|---|---|---|
+| Architecture | Embarqué (fichier) | Serveur | Serveur | Embarqué (analytique) |
+| Écritures simultanées | **Un écrivain** | Nombreux | Nombreux | Un écrivain |
+| Installation | **Aucune** | Serveur | Serveur | Paquet |
+| Typage | Dynamique (STRICT possible) | **Strict** | Strict | Strict |
+| Usage idéal | Local, prototype, tests | Applications multi-utilisateurs | Applications Web | Analyse de données |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/sqlite3.html · https://www.sqlite.org/docs.html · https://www.sqlite.org/lang.html · https://www.sqlite.org/wal.html · https://www.sqlite.org/isolation.html · https://www.sqlite.org/pragma.html · https://www.sqlite.org/fts5.html · https://www.sqlite.org/json1.html · https://www.sqlite.org/howtocorrupt.html
+
+## Modules `dbm` et `shelve` : stockage clé-valeur local
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.python.org/3/library/dbm.html). **Exemples exécutés sous Linux avec Python 3.12** .
+
+### Présentation
+
+`dbm` donne accès à des **bases clé-valeur** persistantes dans des fichiers locaux (via GDBM, NDBM ou une implémentation Python pure `dbm.dumb`). `shelve` s'appuie sur `dbm` pour stocker de **vrais objets Python** : un `Shelf` se comporte comme un **dictionnaire persistant** dont les valeurs sont sérialisées par [`pickle`](#module-pickle--sérialisation-dobjets-python). Ces modules conviennent à de **petits besoins** (cache sur disque, état d'un script, mémorisation de résultats) quand une vraie base ([`sqlite3`](#module-sqlite3--base-de-données-embarquée)) serait superflue.
+
+```mermaid
+flowchart LR
+    A[Script Python : dict] -->|shelve : pickle| S[Shelf]
+    S -->|dbm| F[(Fichier .db / .dat / .dir)]
+    A -->|dbm : bytes| F
+```
+
+### Objectif
+
+Conserver des données d'un lancement à l'autre sans base de données, avec une syntaxe de dictionnaire ; connaître les **limites** (pas de transactions, pas de concurrence, `pickle` non sûr).
+
+### Installation
+
+Aucune (stdlib). Les implémentations disponibles dépendent de la plateforme : `dbm.gnu` (Linux, si GDBM est compilé), `dbm.ndbm`, `dbm.dumb` (toujours présent), `dbm.sqlite3` (Python 3.13 et suivants, **défaut** dans les versions récentes *(à vérifier)*).
+
+### Importation
+
+```python
+import dbm
+import shelve
+```
+
+### Architecture et fonctionnement
+
+`dbm.open(fichier, flag="r", mode=0o666)` choisit le **premier** backend disponible (ou celui déjà utilisé par un fichier existant : `dbm.whichdb(fichier)`).
+
+| `flag` | Sens |
+|---|---|
+| `"r"` | Lecture seule, la base **doit exister** |
+| `"w"` | Lecture-écriture, la base doit exister |
+| `"c"` | Lecture-écriture, **crée** si absente |
+| `"n"` | Lecture-écriture, **crée toujours** une base vide (écrase) |
+
+Clés et valeurs de `dbm` sont des **octets** (les `str` sont encodés en UTF-8). `shelve.open(fichier, flag="c", protocol=None, writeback=False)` : **clés `str`**, valeurs = objets picklables. Avec `writeback=False` (défaut), modifier un objet **mutable** lu depuis le shelf (`s["liste"].append(1)`) **ne persiste pas** ; avec `writeback=True`, les entrées lues sont mises en cache et réécrites à `sync()`/`close()` (plus de mémoire, fermeture plus lente).
+
+Les noms de fichiers varient selon le backend : `base.db`, ou `base.dat`/`base.dir`/`base.bak` pour `dbm.dumb`.
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `dbm.open(fichier, flag, mode)` | Ouvre une base (gestionnaire de contexte) |
+| `dbm.whichdb(fichier)` | Nom du backend ou `None`/`""` |
+| `dbm.error` | Tuple d'exceptions des backends (`OSError` en plus) |
+| Objet base | `d[clé]`, `d[clé] = v`, `del d[clé]`, `clé in d`, `d.keys()`, `d.get(clé, défaut)`, `d.setdefault`, `d.close()`, `d.sync()` (selon backend) |
+| `shelve.open(fichier, flag, protocol, writeback)` | Ouvre un `Shelf` (gestionnaire de contexte) |
+| `Shelf.sync()`, `Shelf.close()`, `Shelf.keys()`, `Shelf.items()` | Écriture sur disque, fermeture |
+| `shelve.Shelf`, `BsdDbShelf`, `DbfilenameShelf` | Classes de base |
+
+### Explication individuelle de chaque API
+
+#### `dbm`
+
+```python
+import dbm
+import tempfile
+from pathlib import Path
+
+chemin = str(Path(tempfile.mkdtemp()) / "cache")
+with dbm.open(chemin, "c") as d:
+    d["alpha"] = "1"                              # str encodé en UTF-8
+    d[b"beta"] = b"deux"
+    print(d["alpha"], d.get("absent"), "alpha" in d)      # b'1' None True
+    print(sorted(d.keys()))
+print(dbm.whichdb(chemin))                        # nom du backend (dbm.gnu, dbm.sqlite3, dbm.dumb…)
+with dbm.open(chemin, "r") as d:
+    print(len(d))
+```
+
+Les valeurs reviennent en **`bytes`** : décoder (`.decode()`) ou sérialiser en JSON.
+
+#### `shelve` : le dictionnaire persistant
+
+```python
+import shelve
+import tempfile
+from pathlib import Path
+
+chemin = str(Path(tempfile.mkdtemp()) / "etat")
+with shelve.open(chemin) as s:
+    s["config"] = {"intervalle": 30, "serveurs": ["a", "b"]}
+    s["compteur"] = 0
+
+with shelve.open(chemin) as s:                    # nouvelle ouverture : les données ont persisté
+    s["compteur"] += 1
+    print(s["config"], s["compteur"])
+```
+
+#### Piège des objets mutables
+
+```python
+import shelve
+import tempfile
+from pathlib import Path
+
+chemin = str(Path(tempfile.mkdtemp()) / "piege")
+with shelve.open(chemin) as s:
+    s["liste"] = [1]
+with shelve.open(chemin) as s:
+    s["liste"].append(2)                          # modifie une COPIE : non enregistré
+with shelve.open(chemin) as s:
+    print(s["liste"])                             # [1]
+with shelve.open(chemin) as s:
+    liste = s["liste"]
+    liste.append(2)
+    s["liste"] = liste                            # réaffecter : enregistré
+with shelve.open(chemin, writeback=True) as s:    # ou writeback=True (écrit à la fermeture)
+    s["liste"].append(3)
+with shelve.open(chemin) as s:
+    print(s["liste"])                             # [1, 2, 3]
+```
+
+### Exemples pratiques
+
+#### 1. Mémoïsation sur disque d'un calcul coûteux
+
+```python
+import functools
+import hashlib
+import shelve
+import tempfile
+import time
+from pathlib import Path
+
+CACHE = str(Path(tempfile.mkdtemp()) / "memo")
+
+
+def memoise_disque(f):
+    @functools.wraps(f)
+    def enveloppe(*args):
+        cle = hashlib.sha256(repr((f.__name__, args)).encode()).hexdigest()
+        with shelve.open(CACHE) as cache:
+            if cle not in cache:
+                cache[cle] = f(*args)
+            return cache[cle]
+    return enveloppe
+
+
+@memoise_disque
+def lourd(n):
+    time.sleep(0.2)
+    return sum(i * i for i in range(n))
+
+
+t = time.perf_counter(); lourd(100000); premier = time.perf_counter() - t
+t = time.perf_counter(); lourd(100000); second = time.perf_counter() - t
+print(f"1er appel {premier:.2f} s, 2e appel {second:.3f} s")
+```
+
+#### 2. Reprise d'un traitement : mémoriser l'avancement
+
+```python
+import shelve
+import tempfile
+from pathlib import Path
+
+chemin = str(Path(tempfile.mkdtemp()) / "avancement")
+elements = [f"fichier-{i}" for i in range(6)]
+
+with shelve.open(chemin) as s:
+    deja = s.setdefault("traites", [])
+    for e in elements:
+        if e in deja:
+            continue
+        # ... traitement de e ...
+        deja.append(e)
+        s["traites"] = deja                       # réaffectation explicite : persiste immédiatement
+        if len(deja) == 3:
+            break                                 # simule une interruption
+with shelve.open(chemin) as s:
+    print("déjà traités :", s["traites"])
+```
+
+### Cas d'utilisation réels
+
+Caches de scripts, mémorisation de résultats, état d'un outil en ligne de commande, petites bases de configuration, jeux de données de test, prototypes.
+
+### Spécificités Windows
+
+Pas de GDBM : généralement `dbm.dumb` ou `dbm.sqlite3` (3.13+) ; plusieurs fichiers (`.dat`, `.dir`, `.bak`) à déplacer **ensemble** ; sensibilité aux antivirus et aux verrous de fichiers.
+
+### Spécificités Linux
+
+`dbm.gnu` (si `libgdbm` est présent) offre verrouillage de fichier (un seul écrivain) et de meilleures performances ; formats **non compatibles** entre backends : un fichier créé avec `dbm.gnu` ne s'ouvre pas avec `dbm.dumb`.
+
+### Sécurité
+
+1. **`pickle`** : ouvrir un `shelve` d'origine **non fiable** exécute du code arbitraire (désérialisation). Ne partager et ne lire que des fichiers que **vous** avez produits ; sinon utiliser JSON, `sqlite3`.
+2. **Droits** du fichier restrictifs (`0o600`) : les données sont lisibles en clair.
+3. Pas de chiffrement ni de contrôle d'intégrité.
+4. Pas de verrouillage garanti : deux processus en écriture peuvent **corrompre** la base.
+
+### Performance
+
+- Adapté à des centaines ou milliers d'entrées ; au-delà, préférer SQLite.
+- `writeback=True` consomme de la mémoire et ralentit `close()`.
+- Une ouverture par opération est coûteuse : garder le shelf ouvert pendant un traitement, le fermer ensuite.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Base structurée, requêtes, transactions | [`sqlite3`](#module-sqlite3--base-de-données-embarquée) |
+| Cache sur disque robuste, multi-processus | `diskcache` |
+| Clé-valeur embarqué haute performance | LMDB (`lmdb`), RocksDB |
+| Cache réseau partagé | [Redis](#module-redis--redis-clé-valeur-en-mémoire) |
+| Sérialisation lisible et sûre | `json`, `tomllib`, `csv` |
+
+### Comparaisons
+
+| Critère | `dbm` | `shelve` | `sqlite3` | `json` |
+|---|---|---|---|---|
+| Valeurs | `bytes` | Objets Python (`pickle`) | Types SQL | Types JSON |
+| Requêtes | Clé seule | Clé seule | **SQL** | Aucune |
+| Concurrence | Limitée | Limitée | **Bonne (WAL)** | Aucune |
+| Sécurité (données non fiables) | Sûr | **Dangereux** | Sûr | Sûr |
+
+### Références officielles
+
+**Références** : https://docs.python.org/3/library/dbm.html · https://docs.python.org/3/library/shelve.html · https://docs.python.org/3/library/pickle.html#restricting-globals
+
+## Module `psycopg` : PostgreSQL
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://www.psycopg.org/psycopg3/docs/). **Exemples exécutés sous Linux avec Python 3.12** contre un **serveur PostgreSQL 16 réel** (psycopg 3, psycopg_pool).
+
+### Présentation
+
+**PostgreSQL** est un SGBD relationnel **serveur**, réputé pour sa robustesse, son respect du standard SQL, ses types riches (JSONB, tableaux, intervalles, géométrie, UUID) et ses extensions (PostGIS, pgvector, TimescaleDB). **`psycopg`** (version 3, paquet PyPI `psycopg`, importé `import psycopg`) en est le connecteur Python de référence : conforme à la [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql), mais avec des fonctions modernes : paramètres **liés côté serveur**, requêtes préparées automatiques, mode **pipeline**, `COPY` natif, curseurs côté serveur, **API asynchrone** (`AsyncConnection`), fabriques de lignes (`dict_row`, `class_row`), et un module `sql` pour composer du SQL dynamique **sans risque**. L'ancien connecteur **`psycopg2`** reste très répandu ; son API est proche mais plusieurs comportements diffèrent (voir Comparaisons).
+
+```mermaid
+flowchart LR
+    A[Application Python] -->|psycopg : protocole libpq| P[(Serveur PostgreSQL)]
+    A -->|psycopg_pool| Q[Pool de connexions]
+    Q --> P
+    A -->|AsyncConnection| P
+```
+
+### Objectif
+
+Se connecter (avec TLS), exécuter des requêtes **paramétrées**, gérer **transactions** et **erreurs typées**, importer/exporter en masse (`COPY`), composer du **SQL dynamique** sûr, mutualiser les connexions (**pool**), utiliser `JSONB`, `LISTEN/NOTIFY` et le mode asynchrone.
+
+### Installation
+
+```bash
+pip install "psycopg[binary]"          # inclut la bibliothèque libpq précompilée (développement, déploiements simples)
+pip install "psycopg[binary,pool]"     # + psycopg_pool
+```
+
+Variantes : `psycopg[c]` (extension C, exige un compilateur et `libpq-dev`), `psycopg` seul (implémentation Python pure, exige la `libpq` du système). En production, le paquet `psycopg-binary` doit rester **à jour** (il embarque OpenSSL et libpq). Serveur : PostgreSQL 12 à 17 pris en charge *(à vérifier selon la version)*.
+
+### Importation
+
+```python
+import psycopg
+from psycopg import sql
+from psycopg.rows import dict_row, namedtuple_row, class_row
+from psycopg.types.json import Jsonb
+```
+
+### Architecture et fonctionnement
+
+#### Chaîne de connexion
+
+Deux formes équivalentes : **conninfo** `"host=127.0.0.1 port=5432 dbname=app user=app password=… sslmode=verify-full"` ou **URI** `postgresql://app:…@hote:5432/app?sslmode=verify-full`. Les **variables d'environnement** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGSSLMODE`, `PGSSLROOTCERT` et le fichier **`~/.pgpass`** (Windows : `%APPDATA%\postgresql\pgpass.conf`, droits restreints) évitent d'écrire un mot de passe dans le code.
+
+| `sslmode` | Effet |
+|---|---|
+| `disable` | Jamais de TLS |
+| `prefer` (défaut) | TLS si possible, sans vérification : **non sûr** |
+| `require` | TLS obligatoire, certificat **non vérifié** |
+| `verify-ca` | Vérifie l'autorité de certification |
+| `verify-full` | Vérifie l'autorité **et** le nom d'hôte : **à utiliser** hors réseau local de confiance |
+
+#### Transactions
+
+Par défaut `psycopg` ouvre une transaction au premier ordre et la garde ouverte jusqu'à `commit()`/`rollback()`. **`with psycopg.connect(...) as conn:`** valide à la sortie (ou annule sur exception) **puis ferme la connexion**. `conn.transaction()` crée un **bloc transactionnel** (ou un *savepoint* s'il est imbriqué). `autocommit=True` : chaque ordre est validé seul (nécessaire pour `CREATE DATABASE`, `VACUUM`, `LISTEN` continu).
+
+#### Paramètres
+
+Style **`%s`** (positionnel) et **`%(nom)s`** (nommé) ; `%%` pour un `%` littéral. **Les valeurs sont envoyées séparément du texte SQL** (protocole étendu) : aucune interpolation de chaînes. Les types Python sont adaptés : `int`, `float`, `Decimal`, `str`, `bytes`, `bool`, `datetime`, `date`, `time`, `timedelta`, `UUID`, `list` (tableaux), `dict` via `Jsonb`/`Json`, `ipaddress`, `Range`.
+
+#### Fabriques de lignes (`row_factory`)
+
+| Fabrique | Ligne retournée |
+|---|---|
+| `tuple_row` (défaut) | `tuple` |
+| `dict_row` | `dict` |
+| `namedtuple_row` | `namedtuple` |
+| `class_row(Classe)` | Instance (`dataclass`, `pydantic`…) |
+| `scalar_row` | Première colonne seule |
+
+#### Erreurs
+
+Les exceptions DB-API standard existent ; `psycopg.errors` expose **une classe par code SQLSTATE** : `UniqueViolation` (23505), `ForeignKeyViolation` (23503), `NotNullViolation` (23502), `CheckViolation` (23514), `SerializationFailure` (40001), `DeadlockDetected` (40P01), `UndefinedTable` (42P01), `InsufficientPrivilege` (42501), `QueryCanceled` (57014). L'attribut `diag` (`e.diag.constraint_name`, `table_name`, `message_detail`) précise la cause.
+
+### API complète et inventaire
+
+#### Module `psycopg`
+
+| API | Rôle |
+|---|---|
+| `psycopg.connect(conninfo, *, autocommit=False, row_factory=…, **options)` | Connexion synchrone |
+| `psycopg.AsyncConnection.connect(...)` | Connexion asynchrone |
+| `psycopg.sql` | `SQL`, `Identifier`, `Literal`, `Placeholder`, `Composed`, `.join()`, `.format()` |
+| `psycopg.rows` | Fabriques de lignes |
+| `psycopg.types.json` | `Json`, `Jsonb`, `set_json_dumps`, `set_json_loads` |
+| `psycopg.types.range`, `psycopg.types.array`, `psycopg.types.composite`, `psycopg.types.enum`, `psycopg.types.hstore`, `psycopg.types.net` | Types PostgreSQL |
+| `psycopg.errors` | Erreurs par SQLSTATE |
+| `psycopg.conninfo.make_conninfo`, `conninfo_to_dict` | Construire/analyser les chaînes de connexion |
+| `psycopg_pool.ConnectionPool`, `AsyncConnectionPool` | Pools (paquet `psycopg_pool`) |
+
+#### `Connection`
+
+`cursor(name=None, *, row_factory=…)`, `execute(sql, params)` (raccourci retournant un curseur), `commit()`, `rollback()`, `close()`, `transaction(savepoint_name=None, force_rollback=False)`, `pipeline()`, `notifies()` (`LISTEN/NOTIFY`), `autocommit`, `read_only`, `isolation_level`, `deferrable`, `info` (`dbname`, `host`, `server_version`, `transaction_status`), `add_notice_handler`, `cancel()`, `prepare_threshold`, `pgconn`.
+
+#### `Cursor`
+
+`execute(sql, params, *, prepare=None, binary=None)`, `executemany(sql, séquence, *, returning=False)`, `fetchone`, `fetchmany`, `fetchall`, `stream(sql, params)` (lecture en flux), `copy(sql)` (`COPY` : `write`, `write_row`, `read`, `rows`), `description`, `rowcount`, `statusmessage`, `rownumber`, `scroll`, `set_result`, itération.
+
+### Explication individuelle de chaque API
+
+#### Connexion et première requête
+
+```python
+import psycopg
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    with conn.cursor() as cur:
+        cur.execute("SELECT version(), current_user, now()")
+        version, utilisateur, maintenant = cur.fetchone()
+        print(version.split(",")[0], "|", utilisateur)
+    print(conn.execute("SELECT 1 + %s", (41,)).fetchone())       # raccourci sans curseur explicite
+# sortie du bloc : commit puis fermeture de la connexion
+```
+
+#### Création, insertion et lecture avec dictionnaires
+
+```python
+import psycopg
+from psycopg.rows import dict_row
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo", row_factory=dict_row) as conn:
+    conn.execute("DROP TABLE IF EXISTS produit")
+    conn.execute("""CREATE TABLE produit (
+        id SERIAL PRIMARY KEY, nom TEXT NOT NULL UNIQUE, prix NUMERIC(10,2) NOT NULL CHECK (prix >= 0),
+        cree TIMESTAMPTZ NOT NULL DEFAULT now())""")
+    with conn.cursor() as cur:                                # executemany existe sur le curseur, pas sur la connexion
+        cur.executemany("INSERT INTO produit (nom, prix) VALUES (%s, %s)",
+                        [("Clavier", 49.90), ("Souris", 19.00), ("Ecran", 189.50)])
+    ligne = conn.execute("INSERT INTO produit (nom, prix) VALUES (%(n)s, %(p)s) RETURNING id, nom",
+                         {"n": "Casque", "p": 79.0}).fetchone()
+    print(ligne)                                              # {'id': 4, 'nom': 'Casque'}
+    for p in conn.execute("SELECT nom, prix FROM produit WHERE prix > %s ORDER BY prix", (30,)):
+        print(p["nom"], p["prix"])
+```
+
+`RETURNING` récupère l'identifiant généré (PostgreSQL n'a pas de `lastrowid`). `NUMERIC` revient en **`Decimal`**, jamais en `float` : conserver cette précision pour l'argent.
+
+#### Transactions explicites et *savepoints*
+
+```python
+import psycopg
+
+conn = psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo")
+with conn.transaction():                                  # BEGIN ... COMMIT (ROLLBACK si exception)
+    conn.execute("UPDATE produit SET prix = prix * 1.1 WHERE nom = %s", ("Clavier",))
+    try:
+        with conn.transaction():                          # imbriquée : SAVEPOINT
+            conn.execute("UPDATE produit SET prix = -1 WHERE nom = %s", ("Souris",))   # viole CHECK
+    except psycopg.errors.CheckViolation as e:
+        print("sous-transaction annulée :", e.diag.constraint_name)
+print(conn.execute("SELECT nom, prix FROM produit ORDER BY id LIMIT 2").fetchall())
+conn.close()
+```
+
+#### Erreurs par code SQLSTATE
+
+```python
+import sys
+import psycopg
+from psycopg import errors
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo", autocommit=True) as conn:
+    try:
+        conn.execute("INSERT INTO produit (nom, prix) VALUES (%s, %s)", ("Clavier", 10))
+    except errors.UniqueViolation as e:
+        print("doublon :", e.diag.constraint_name, "|", e.diag.message_detail, file=sys.stderr)
+    try:
+        conn.execute("SELECT * FROM table_inconnue")
+    except errors.UndefinedTable as e:
+        print("table inconnue :", e.sqlstate, file=sys.stderr)
+```
+
+#### SQL dynamique sûr : `psycopg.sql`
+
+Les **identifiants** (tables, colonnes) ne peuvent pas être des paramètres : les composer avec `sql.Identifier` (guillemets et échappement corrects) :
+
+```python
+import psycopg
+from psycopg import sql
+
+TABLES_AUTORISEES = {"produit"}
+
+def lire(conn, table, colonne_tri, limite):
+    if table not in TABLES_AUTORISEES:
+        raise ValueError("table non autorisée")             # liste blanche : défense en profondeur
+    requete = sql.SQL("SELECT * FROM {table} ORDER BY {tri} LIMIT {n}").format(
+        table=sql.Identifier(table), tri=sql.Identifier(colonne_tri), n=sql.Placeholder())
+    return conn.execute(requete, (limite,)).fetchall()
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    print(lire(conn, "produit", "prix", 2))
+    print(sql.SQL("SELECT {}").format(sql.Identifier("a;--b")).as_string(conn))     # "a;--b" correctement échappé
+```
+
+#### JSONB
+
+```python
+import psycopg
+from psycopg.types.json import Jsonb
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    conn.execute("DROP TABLE IF EXISTS evenement")
+    conn.execute("CREATE TABLE evenement (id SERIAL PRIMARY KEY, donnees JSONB NOT NULL)")
+    conn.execute("INSERT INTO evenement (donnees) VALUES (%s)", (Jsonb({"type": "connexion", "ip": "192.0.2.7", "ok": True}),))
+    conn.execute("CREATE INDEX idx_evt_donnees ON evenement USING GIN (donnees)")
+    print(conn.execute("SELECT donnees->>'ip' FROM evenement WHERE donnees @> %s", (Jsonb({"type": "connexion"}),)).fetchall())
+```
+
+L'opérateur `@>` (contient) exploite l'index **GIN**. Un `dict` Python se lit directement en retour (colonne `JSONB` → `dict`).
+
+#### `COPY` : import et export en masse
+
+```python
+import io
+import psycopg
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    conn.execute("DROP TABLE IF EXISTS mesure")
+    conn.execute("CREATE TABLE mesure (capteur TEXT, valeur DOUBLE PRECISION)")
+    with conn.cursor() as cur:
+        with cur.copy("COPY mesure (capteur, valeur) FROM STDIN") as copie:
+            for i in range(10000):
+                copie.write_row((f"c{i % 5}", i * 0.1))        # flux binaire/texte : très rapide
+    print(conn.execute("SELECT count(*) FROM mesure").fetchone())
+    with conn.cursor() as cur, cur.copy("COPY (SELECT capteur, avg(valeur) FROM mesure GROUP BY 1 ORDER BY 1) TO STDOUT WITH (FORMAT csv)") as copie:
+        print(b"".join(bytes(d) for d in copie).decode().strip().splitlines()[0])
+```
+
+`COPY` est **10 à 100 fois plus rapide** que des `INSERT` répétés pour de gros volumes.
+
+#### Curseur côté serveur et lecture en flux
+
+```python
+import psycopg
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    with conn.cursor(name="gros") as cur:                     # curseur nommé : les lignes restent sur le serveur
+        cur.itersize = 2000
+        cur.execute("SELECT generate_series(1, 100000) AS n")
+        total = sum(n for (n,) in cur)
+    print(total)
+    for (n,) in conn.cursor().stream("SELECT generate_series(1, 3)"):   # stream() : flux sans tout charger
+        print(n, end=" ")
+    print()
+```
+
+#### Pool de connexions
+
+```python
+from psycopg_pool import ConnectionPool
+
+with ConnectionPool("host=127.0.0.1 dbname=demo user=demo password=demo", min_size=1, max_size=4, timeout=10) as pool:
+    with pool.connection() as conn:                           # emprunt ; commit/rollback et restitution à la sortie
+        print(conn.execute("SELECT 1").fetchone())
+    print(pool.get_stats()["pool_size"])
+```
+
+Une connexion PostgreSQL coûte plusieurs millisecondes et de la mémoire côté serveur (un processus par connexion) : un **pool** est indispensable pour une application de longue durée. Pour de très nombreux clients : **PgBouncer** en amont.
+
+#### Mode asynchrone
+
+```python
+import asyncio
+import psycopg
+
+
+async def principal():
+    async with await psycopg.AsyncConnection.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+        async with conn.cursor() as cur:
+            await cur.execute("SELECT 42 AS reponse")
+            print(await cur.fetchone())
+
+
+asyncio.run(principal())
+```
+
+#### `LISTEN` / `NOTIFY`
+
+```python
+import psycopg
+
+ecoute = psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo", autocommit=True)
+ecoute.execute("LISTEN alertes")
+envoi = psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo", autocommit=True)
+envoi.execute("SELECT pg_notify('alertes', %s)", ("disque plein",))
+for notification in ecoute.notifies(timeout=2, stop_after=1):
+    print(notification.channel, notification.payload)
+ecoute.close()
+envoi.close()
+```
+
+### Exemples pratiques
+
+#### 1. Accès aux données avec classes (`dataclass`)
+
+```python
+from dataclasses import dataclass
+from decimal import Decimal
+
+import psycopg
+from psycopg.rows import class_row
+
+
+@dataclass
+class Produit:
+    id: int
+    nom: str
+    prix: Decimal
+
+
+def produits_chers(conn, seuil):
+    with conn.cursor(row_factory=class_row(Produit)) as cur:
+        cur.execute("SELECT id, nom, prix FROM produit WHERE prix > %s ORDER BY prix DESC", (seuil,))
+        return cur.fetchall()
+
+
+with psycopg.connect("host=127.0.0.1 dbname=demo user=demo password=demo") as conn:
+    for p in produits_chers(conn, 30):
+        print(p)
+```
+
+#### 2. Verrouillage optimiste et nouvelle tentative sur conflit de sérialisation
+
+```python
+import time
+
+import psycopg
+from psycopg import errors
+
+DSN = "host=127.0.0.1 dbname=demo user=demo password=demo"
+
+
+def transaction_serialisable(operation, essais=5):
+    """Rejoue la transaction si PostgreSQL signale un conflit (SERIALIZABLE) ou un interblocage."""
+    for tentative in range(1, essais + 1):
+        try:
+            with psycopg.connect(DSN) as conn:
+                conn.isolation_level = psycopg.IsolationLevel.SERIALIZABLE
+                return operation(conn)
+        except (errors.SerializationFailure, errors.DeadlockDetected):
+            if tentative == essais:
+                raise
+            time.sleep(0.05 * tentative)
+
+
+def augmenter(conn):
+    conn.execute("UPDATE produit SET prix = prix + 1 WHERE nom = %s", ("Clavier",))
+    return conn.execute("SELECT prix FROM produit WHERE nom = %s", ("Clavier",)).fetchone()
+
+
+print(transaction_serialisable(augmenter))
+```
+
+Seule une opération **entièrement rejouable** (sans effet externe : courrier, appel réseau) peut être relancée ainsi.
+
+#### 3. Compte applicatif à privilèges minimaux
+
+Ordres à exécuter **une seule fois** avec un compte administrateur (par exemple `sudo -u postgres psql` sous Linux) :
+
+```sql
+CREATE ROLE appli LOGIN PASSWORD '********';              -- mot de passe fort, jamais écrit dans le code
+GRANT CONNECT ON DATABASE demo TO appli;
+GRANT USAGE ON SCHEMA public TO appli;
+GRANT SELECT, INSERT, UPDATE ON produit TO appli;
+GRANT USAGE, SELECT ON SEQUENCE produit_id_seq TO appli;
+ALTER ROLE appli SET statement_timeout = '10s';           -- plafond de durée des requêtes
+```
+
+L'application n'obtient **ni** `DELETE`, **ni** `DROP`, **ni** droits sur les autres tables ; elle se connecte ensuite avec ce rôle (`user=appli`).
+
+### Cas d'utilisation réels
+
+Applications Web (Django, FastAPI, Flask via SQLAlchemy), entrepôts de données et ETL, systèmes transactionnels (commandes, comptabilité), données géospatiales (PostGIS), recherche vectorielle (`pgvector`), files de messages (`LISTEN/NOTIFY`, `SKIP LOCKED`), journaux d'audit en JSONB.
+
+### Spécificités Windows
+
+- Installation du serveur par l'installateur EDB ou Chocolatey/winget ; service Windows `postgresql-x64-NN`. `psycopg[binary]` inclut la `libpq` : aucune DLL à installer.
+- Authentification : mot de passe (SCRAM-SHA-256) ; **SSPI/GSS** pour l'authentification intégrée ; le fichier de mots de passe est `%APPDATA%\postgresql\pgpass.conf`.
+- Chemins de certificats : `sslrootcert=C:\\certs\\ca.pem` (échapper ou chaîne brute) ; magasin Windows non utilisé automatiquement.
+
+### Spécificités Linux
+
+- Paquets `postgresql` (Debian/Ubuntu : `pg_lsclusters`, `pg_ctlcluster`, service `postgresql@16-main`) ou `postgresql-server` (RHEL : `postgresql-setup --initdb`).
+- **Socket Unix** : `host=/var/run/postgresql` ; authentification **`peer`** (compte système = rôle) sans mot de passe ; fichiers `pg_hba.conf` (règles d'accès) et `postgresql.conf` (`listen_addresses`, `max_connections`).
+- Sauvegardes : `pg_dump`, `pg_basebackup`, archivage WAL ; services par `systemctl` (voir [systemd](#services-journaux-et-planification--systemd-journald-syslog-et-cron)).
+
+### Sécurité
+
+1. **Paramètres liés** (`%s`) pour toute valeur ; `sql.Identifier`/`sql.SQL` pour les identifiants ; **jamais** de f-string dans `execute`. `psycopg` refuse d'ailleurs un `str` non littéral dans certains cas avec les typages stricts (`LiteralString`).
+2. **TLS** : `sslmode=verify-full` + `sslrootcert` ; serveur : `ssl = on`, `hostssl` dans `pg_hba.conf`, `scram-sha-256` (pas `md5`, ni `trust`).
+3. **Moindre privilège** : rôle applicatif sans `SUPERUSER`/`CREATEDB`, droits par table, `REVOKE ALL ON SCHEMA public FROM PUBLIC`, **sécurité au niveau des lignes** (*Row Level Security*) pour le multi-locataire.
+4. **Secrets** : `~/.pgpass`, variables d'environnement, gestionnaire de secrets ; masquer le DSN dans les journaux (`conn.info.dsn` contient le mot de passe masqué mais les chaînes d'origine non).
+5. **Pare-feu** : n'exposer le port 5432 qu'aux hôtes nécessaires ; `listen_addresses` restreint.
+6. **Injection de second ordre** : des données stockées puis réutilisées pour construire du SQL ; mêmes règles à la relecture.
+7. `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout` par rôle : limitent déni de service et verrous oubliés.
+
+### Performance
+
+- **Pool** de connexions et requêtes **préparées** (automatiques après `prepare_threshold`, 5 par défaut ; `prepare=True` pour forcer).
+- **`COPY`** pour l'import massif ; `executemany` bénéficie du **mode pipeline** (`conn.pipeline()`) : moins d'allers-retours réseau.
+- **Index** adaptés (B-tree, GIN pour JSONB/texte, GiST, BRIN), `EXPLAIN (ANALYZE, BUFFERS)`, `pg_stat_statements`.
+- **Curseurs nommés** ou `stream()` pour de gros résultats ; sélectionner les colonnes utiles.
+- `VACUUM`/`ANALYZE` (autovacuum), statistiques à jour.
+- Éviter les transactions **longues** et *idle in transaction* (retiennent les verrous et le nettoyage).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| ORM / constructeur de requêtes | SQLAlchemy (`postgresql+psycopg://`), Django ORM, Peewee |
+| Performance asynchrone maximale | `asyncpg` |
+| Ancien code | `psycopg2` |
+| Pool externe | PgBouncer, Pgpool-II |
+| Migrations | Alembic, Django migrations, Flyway, Sqitch |
+| Autres bases | MariaDB/MySQL (PyMySQL), SQLite (`sqlite3`), DuckDB |
+| Recherche vectorielle | `pgvector` (extension) + `pgvector-python` |
+
+### Comparaisons
+
+| Critère | `psycopg` 3 | `psycopg2` | `asyncpg` |
+|---|---|---|---|
+| Paramètres | **Liés côté serveur** | Interpolés côté client | Liés côté serveur (`$1`) |
+| Async | **Oui** | Non | **Oui** (uniquement) |
+| `COPY` | API `copy()` | `copy_from/to` | `copy_*` |
+| Pool | `psycopg_pool` | `psycopg2.pool` | Intégré |
+| Types adaptés | Plus riches, extensible | Standard | Rapides, binaires |
+| `with conn:` | Valide puis **ferme** | Valide, **ne ferme pas** | — |
+| Conformité DB-API | **Oui** | Oui | Non (API propre) |
+
+### Références officielles
+
+**Références** : https://www.psycopg.org/psycopg3/docs/ · https://www.psycopg.org/psycopg3/docs/basic/usage.html · https://www.psycopg.org/psycopg3/docs/api/sql.html · https://www.psycopg.org/psycopg3/docs/advanced/pool.html · https://www.postgresql.org/docs/current/ · https://www.postgresql.org/docs/current/libpq-ssl.html · https://www.postgresql.org/docs/current/auth-pg-hba-conf.html
+
+## Module `PyMySQL` : MySQL et MariaDB
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://pymysql.readthedocs.io/). **Exemples exécutés sous Linux avec Python 3.12** contre un **serveur MariaDB 10.11 réel** ; les différences avec MySQL 8 (authentification, `JSON`) sont signalées.
+
+### Présentation
+
+**MySQL** (Oracle) et **MariaDB** (son dérivé communautaire) sont des SGBD relationnels serveurs très répandus, notamment pour les applications Web (WordPress, Drupal, Laravel, Django). **PyMySQL** (`pip install pymysql`, `import pymysql`) est un connecteur **en Python pur**, conforme à la [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql), sans dépendance de compilation : le choix le plus simple pour des scripts et des applications. D'autres connecteurs existent (voir Alternatives) ; leurs API sont très proches, seul le nom de module et quelques options changent.
+
+```mermaid
+flowchart LR
+    A[Application Python] -->|PyMySQL : protocole MySQL| M[(MySQL / MariaDB)]
+    A -->|socket Unix ou TCP| M
+    M --> I[Moteur InnoDB : transactions, clés étrangères]
+```
+
+### Objectif
+
+Se connecter (TCP, socket Unix, TLS), exécuter des requêtes **paramétrées**, gérer transactions et erreurs, lire de gros volumes en **flux**, insérer par lots, éviter les pièges classiques (**encodage `utf8mb4`**, **autocommit**, connexions inactives fermées par le serveur, **injection**).
+
+### Installation
+
+```bash
+pip install pymysql
+pip install "pymysql[rsa]"          # ou : pip install cryptography  (authentification caching_sha2_password / sha256_password de MySQL 8)
+```
+
+MariaDB utilise le plus souvent `mysql_native_password` ou `ed25519` (module `PyMySQL` : `ed25519` exige `PyNaCl`) *(à vérifier selon la version du serveur)*.
+
+### Importation
+
+```python
+import pymysql
+import pymysql.cursors
+from pymysql import err
+```
+
+### Architecture et fonctionnement
+
+#### Connexion
+
+`pymysql.connect(host="localhost", user=None, password="", database=None, port=3306, unix_socket=None, charset="utf8mb4", cursorclass=Cursor, autocommit=False, connect_timeout=10, read_timeout=None, write_timeout=None, ssl=None, ssl_ca=None, ssl_cert=None, ssl_key=None, ssl_verify_cert=None, ssl_verify_identity=None, init_command=None, sql_mode=None, client_flag=0, local_infile=False, …)`
+
+| Option | Rôle |
+|---|---|
+| `charset="utf8mb4"` | **Jeu de caractères complet** (caractères hors du plan multilingue de base : symboles, idéogrammes rares) ; `utf8` de MySQL n'est que du 3 octets |
+| `autocommit` | `False` par défaut : transaction implicite à valider par `commit()` |
+| `cursorclass` | `Cursor`, `DictCursor`, `SSCursor`, `SSDictCursor` |
+| `unix_socket` | Connexion par socket (Linux) |
+| `ssl_ca`, `ssl_verify_cert`, `ssl_verify_identity` | **TLS** avec vérification du certificat et du nom d'hôte |
+| `read_timeout`, `write_timeout`, `connect_timeout` | Délais réseau |
+| `init_command` | Ordre exécuté à la connexion (`SET time_zone = '+00:00'`) |
+| `local_infile` | Autorise `LOAD DATA LOCAL INFILE` : **laisser à `False`** (voir Sécurité) |
+
+#### Curseurs
+
+| Classe | Ligne retournée | Mémoire |
+|---|---|---|
+| `Cursor` | `tuple` | Tout le résultat chargé |
+| `DictCursor` | `dict` | Tout chargé |
+| `SSCursor` | `tuple` | **Flux** (*server-side*), lecture ligne à ligne |
+| `SSDictCursor` | `dict` | Flux |
+
+Avec `SSCursor`, le résultat doit être lu **entièrement** (ou le curseur fermé) avant toute autre requête sur la même connexion.
+
+#### Style de paramètres
+
+`format` (`%s`) et `pyformat` (`%(nom)s`) ; `%%` pour un `%` littéral. **PyMySQL échappe et interpole les valeurs côté client** (le texte final est envoyé au serveur) : l'échappement est sûr tant que `charset` est correct et que les valeurs passent **par les paramètres**. `cursor.mogrify(sql, args)` montre la requête finale (débogage uniquement).
+
+#### Transactions et moteurs
+
+Seul **InnoDB** (défaut) est transactionnel et gère les clés étrangères ; `MyISAM` ignore `rollback`. Les ordres **DDL** (`CREATE`, `ALTER`, `DROP`) provoquent une **validation implicite** : pas de DDL transactionnel (contrairement à PostgreSQL et SQLite).
+
+#### Erreurs (codes MySQL dans `e.args[0]`)
+
+| Exception | Codes courants |
+|---|---|
+| `pymysql.err.IntegrityError` | 1062 doublon, 1452 clé étrangère (enfant), 1451 clé étrangère (parent), 1048 `NOT NULL` |
+| `pymysql.err.OperationalError` | 1045 accès refusé, 1049 base inconnue, 2003 connexion impossible, 2006/2013 connexion perdue, 1205 délai de verrou dépassé, **1213 interblocage** (à rejouer) |
+| `pymysql.err.ProgrammingError` | 1064 syntaxe, 1146 table inexistante, 1054 colonne inconnue |
+| `pymysql.err.DataError` | 1264 valeur hors limites, 1292 date invalide |
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `pymysql.connect(...)` | Connexion |
+| `Connection.cursor(cursor=None)` | Curseur (gestionnaire de contexte : ferme le curseur) |
+| `Connection.commit()`, `rollback()`, `begin()`, `autocommit(bool)`, `close()` | Transaction et fermeture |
+| `Connection.ping(reconnect=True)` | Vérifie (et rétablit) la connexion |
+| `Connection.select_db(nom)`, `Connection.insert_id()`, `Connection.escape(valeur)`, `Connection.escape_string(texte)`, `Connection.open` | Divers |
+| `with connexion:` | **Ferme** la connexion à la sortie (PyMySQL ≥ 1.0) ; ne valide pas automatiquement |
+| `Cursor.execute(sql, args=None)` | Exécute ; retourne le nombre de lignes |
+| `Cursor.executemany(sql, séquence)` | Répète ; **fusionne** les `INSERT … VALUES` en un seul ordre multi-lignes |
+| `Cursor.callproc(nom, args)` | Procédure stockée |
+| `Cursor.fetchone()`, `fetchmany(n)`, `fetchall()`, `scroll()` | Lecture |
+| `Cursor.lastrowid`, `rowcount`, `description`, `rownumber`, `mogrify(sql, args)` | Informations |
+| `pymysql.converters` | `escape_string`, convertisseurs de types |
+| `pymysql.install_as_MySQLdb()` | Alias de compatibilité `MySQLdb` (utile pour Django) |
+
+### Explication individuelle de chaque API
+
+#### Connexion, création et lecture
+
+```python
+import pymysql
+from pymysql.cursors import DictCursor
+
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo",
+                       charset="utf8mb4", cursorclass=DictCursor, autocommit=False)
+try:
+    with conn.cursor() as cur:
+        cur.execute("DROP TABLE IF EXISTS client")
+        cur.execute("""CREATE TABLE client (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            email VARCHAR(190) NOT NULL UNIQUE,
+            nom VARCHAR(100) NOT NULL,
+            cree TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4""")
+        cur.executemany("INSERT INTO client (email, nom) VALUES (%s, %s)",
+                        [("ada@exemple.fr", "Ada"), ("alan@exemple.fr", "Alan"), ("grace@exemple.fr", "Grâce Hopper")])
+        print("dernier id :", cur.lastrowid)                      # id de la 1re ligne insérée par un executemany fusionné
+    conn.commit()
+    with conn.cursor() as cur:
+        cur.execute("SELECT id, email, nom FROM client WHERE nom LIKE %s ORDER BY id", ("%a%",))
+        for ligne in cur.fetchall():
+            print(ligne)
+finally:
+    conn.close()
+```
+
+Le paramètre d'un `LIKE` est la **valeur entière** (`"%a%"`) : ne jamais écrire `LIKE '%%s%'` avec une interpolation.
+
+#### Transaction et annulation
+
+```python
+import pymysql
+
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+try:
+    with conn.cursor() as cur:
+        cur.execute("INSERT INTO client (email, nom) VALUES (%s, %s)", ("nouveau@exemple.fr", "Nouveau"))
+        cur.execute("INSERT INTO client (email, nom) VALUES (%s, %s)", ("ada@exemple.fr", "Doublon"))   # 1062
+    conn.commit()
+except pymysql.err.IntegrityError as e:
+    conn.rollback()                                               # annule aussi la première insertion
+    print("annulé, code", e.args[0], ":", e.args[1])
+finally:
+    conn.close()
+with pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo") as c, c.cursor() as cur:
+    cur.execute("SELECT count(*) FROM client")
+    print(cur.fetchone())                                         # (3,)
+```
+
+#### Valeurs multiples : `IN` et insertion par lots
+
+```python
+import pymysql
+
+ids = [1, 2, 99]
+marqueurs = ", ".join(["%s"] * len(ids))                         # %s, %s, %s : jamais les valeurs elles-mêmes
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+with conn, conn.cursor() as cur:
+    cur.execute(f"SELECT id, nom FROM client WHERE id IN ({marqueurs}) ORDER BY id", ids)
+    print(cur.fetchall())
+```
+
+Seule la **liste de marqueurs** (générée par le programme) est interpolée ; les valeurs restent des paramètres.
+
+#### Lecture en flux (`SSCursor`)
+
+```python
+import pymysql
+from pymysql.cursors import SSCursor
+
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", cursorclass=SSCursor)
+with conn, conn.cursor() as cur:
+    cur.execute("SELECT seq FROM seq_1_to_100000")               # table virtuelle de MariaDB (moteur Sequence)
+    total = 0
+    for (n,) in cur:                                              # lignes lues au fil de l'eau, mémoire constante
+        total += n
+    print(total)
+```
+
+`seq_1_to_N` est propre à **MariaDB** ; sur MySQL, utiliser une table réelle ou une expression de table récursive.
+
+#### Insertion ou mise à jour (`UPSERT`)
+
+```python
+import pymysql
+
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+with conn.cursor() as cur:
+    cur.execute("""INSERT INTO client (email, nom) VALUES (%s, %s)
+                   ON DUPLICATE KEY UPDATE nom = VALUES(nom)""", ("ada@exemple.fr", "Ada Lovelace"))
+    print("lignes affectées :", cur.rowcount)                     # 1 = insérée, 2 = mise à jour, 0 = inchangée
+conn.commit()
+conn.close()
+```
+
+#### Verrous de lignes pour une file de travail
+
+```python
+import pymysql
+
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+with conn.cursor() as cur:
+    cur.execute("SELECT id, email FROM client ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED")   # MySQL 8, MariaDB 10.6+
+    print(cur.fetchone())
+conn.rollback()
+conn.close()
+```
+
+`FOR UPDATE` verrouille les lignes lues jusqu'à la fin de la transaction ; `SKIP LOCKED` permet à plusieurs travailleurs de se partager une file sans s'attendre.
+
+### Exemples pratiques
+
+#### 1. Gestionnaire de connexion avec reconnexion et nouvelle tentative sur interblocage
+
+```python
+import time
+
+import pymysql
+
+PARAMETRES = dict(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+CODES_TRANSITOIRES = {1205, 1213, 2006, 2013}                      # délai de verrou, interblocage, connexion perdue
+
+
+def transaction(operation, essais=4):
+    """Exécute operation(curseur) dans une transaction ; rejoue sur erreur transitoire."""
+    for tentative in range(1, essais + 1):
+        conn = pymysql.connect(**PARAMETRES)
+        try:
+            with conn.cursor() as cur:
+                resultat = operation(cur)
+            conn.commit()
+            return resultat
+        except pymysql.err.OperationalError as e:
+            conn.rollback()
+            if e.args[0] not in CODES_TRANSITOIRES or tentative == essais:
+                raise
+            time.sleep(0.1 * tentative)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+def renommer(cur):
+    cur.execute("UPDATE client SET nom = %s WHERE email = %s", ("Ada L.", "ada@exemple.fr"))
+    return cur.rowcount
+
+
+print(transaction(renommer))
+```
+
+#### 2. Import CSV par lots
+
+```python
+import csv
+import io
+from itertools import islice
+
+import pymysql
+
+SOURCE = "email,nom\n" + "".join(f"u{i}@exemple.fr,Utilisateur {i}\n" for i in range(2500))
+conn = pymysql.connect(host="127.0.0.1", user="demo", password="demo", database="demo", charset="utf8mb4")
+lecteur = csv.reader(io.StringIO(SOURCE))
+next(lecteur)                                                      # en-tête
+with conn.cursor() as cur:
+    while lot := list(islice(lecteur, 1000)):                      # 1000 lignes par ordre multi-lignes
+        cur.executemany("INSERT IGNORE INTO client (email, nom) VALUES (%s, %s)", lot)
+conn.commit()
+with conn.cursor() as cur:
+    cur.execute("SELECT count(*) FROM client")
+    print(cur.fetchone())
+conn.close()
+```
+
+`INSERT IGNORE` ignore les doublons (et **aussi** d'autres erreurs de données : à utiliser en connaissance de cause).
+
+### Cas d'utilisation réels
+
+Sites et applications Web (LAMP), outils d'administration et de rapport, migrations depuis/vers MySQL, import/export de données, applications Django, Laravel ou WordPress pilotées par scripts, tableaux de bord alimentés par des requêtes SQL.
+
+### Spécificités Windows
+
+Installation du serveur par l'installateur MySQL ou MariaDB (service `MySQL80`, `MariaDB`) ou via XAMPP/WAMP (**développement uniquement**). Connexion TCP `127.0.0.1:3306` (le **tube nommé** n'est pas pris en charge par PyMySQL). Sensibilité à la **casse** des noms de tables : sous Windows, `lower_case_table_names=1` ; sous Linux, les noms de tables **sont sensibles à la casse** (piège de portabilité).
+
+### Spécificités Linux
+
+- Paquets `mysql-server` / `mariadb-server` ; service `mysql`/`mariadb` ; socket **`/run/mysqld/mysqld.sock`** (`unix_socket=`).
+- Authentification par **socket Unix** (`unix_socket` / `auth_socket`) pour le compte `root` local : pas de mot de passe réseau.
+- Sécurisation initiale : `mysql_secure_installation` ; configuration dans `/etc/mysql/` (`bind-address`, `skip-networking`, `max_connections`).
+- Journaux : `/var/log/mysql/` ; sauvegardes : `mysqldump`, `mariadb-backup`, `mysqlbackup`.
+
+### Sécurité
+
+1. **Paramètres** pour toutes les valeurs ; liste blanche pour les identifiants ; jamais de concaténation.
+2. **`charset="utf8mb4"`** explicite : un jeu de caractères mal accordé est une source historique d'**injection par échappement** (caractères multi-octets).
+3. **TLS** : `ssl_ca=…`, `ssl_verify_cert=True`, `ssl_verify_identity=True` ; serveur : `require_secure_transport=ON` pour les comptes distants.
+4. **Moindre privilège** : `CREATE USER 'appli'@'10.0.%' …; GRANT SELECT, INSERT, UPDATE ON demo.* TO …` ; jamais `root` dans l'application ; `GRANT … ON *.*` à proscrire.
+5. **`local_infile`** désactivé (côté client **et** serveur `local_infile=0`) : un serveur malveillant peut demander la lecture de fichiers du client.
+6. **Mots de passe** hors du code ; fichier d'options `~/.my.cnf` (droits `600`) lu par `read_default_file=`.
+7. `sql_mode` strict (`STRICT_TRANS_TABLES`, `ONLY_FULL_GROUP_BY`) : évite les troncatures silencieuses de données.
+8. Ne jamais exposer le port 3306 à Internet ; `bind-address=127.0.0.1` ou réseau privé.
+
+### Performance
+
+- **`executemany`** (fusionne les `INSERT`), validations par lots ; **index** adaptés ; `EXPLAIN` ; pas de `SELECT *`.
+- **Pool** de connexions (SQLAlchemy `QueuePool`, `DBUtils`) ; `pool_pre_ping` pour détecter les connexions coupées (`wait_timeout` du serveur, 8 h par défaut).
+- `SSCursor` ou pagination par clé pour de gros résultats.
+- InnoDB : clé primaire courte et croissante ; `innodb_buffer_pool_size` ≈ 50 à 70 % de la RAM d'un serveur dédié.
+- Éviter les transactions longues et les verrous inutiles ; `ping(reconnect=True)` avant une requête après une longue inactivité.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Connecteur officiel Oracle (pur Python ou extension C) | `mysql-connector-python` |
+| Connecteur C rapide (base de Django) | `mysqlclient` |
+| Connecteur officiel MariaDB (style `?`) | `mariadb` |
+| Asynchrone | `aiomysql`, `asyncmy`, SQLAlchemy asyncio |
+| ORM | SQLAlchemy (`mysql+pymysql://`), Django ORM, Peewee |
+| Autres SGBD | PostgreSQL (`psycopg`), SQLite |
+
+### Comparaisons
+
+| Critère | `PyMySQL` | `mysqlclient` | `mysql-connector-python` | `mariadb` |
+|---|---|---|---|---|
+| Implémentation | Python pur | Extension C | Python pur + C optionnel | Extension C |
+| Installation | **Très simple** | Compilation/bibliothèques | Simple | Bibliothèque C requise |
+| Vitesse | Correcte | **Rapide** | Correcte | Rapide |
+| Style de paramètres | `%s` | `%s` | `%s` | `?` |
+| Cible | MySQL, MariaDB | MySQL, MariaDB | MySQL (officiel) | MariaDB |
+
+| MySQL | MariaDB |
+|---|---|
+| Propriété d'Oracle, `caching_sha2_password` par défaut | Fondation MariaDB, `mysql_native_password`/`ed25519` |
+| Type `JSON` natif binaire | `JSON` = alias de `LONGTEXT` avec validation |
+| `SKIP LOCKED` depuis 8.0 | `SKIP LOCKED` depuis 10.6 |
+| Pas de moteur `Sequence` | Moteur `Sequence` (`seq_1_to_N`) |
+
+### Références officielles
+
+**Références** : https://pymysql.readthedocs.io/ · https://github.com/PyMySQL/PyMySQL · https://dev.mysql.com/doc/refman/8.4/en/ · https://mariadb.com/kb/en/documentation/ · https://dev.mysql.com/doc/refman/8.4/en/server-error-reference.html · https://owasp.org/www-community/attacks/SQL_Injection
+
+## Modules `pyodbc` et `oracledb` : SQL Server, Oracle et ODBC
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://python-oracledb.readthedocs.io/). **Non exécuté** (aucun serveur SQL Server ni Oracle) : syntaxe contrôlée uniquement.
+
+### Présentation
+
+**`pyodbc`** (`pip install pyodbc`) est un connecteur DB-API 2.0 s'appuyant sur **ODBC**, l'interface standard d'accès aux bases : il sert surtout à joindre **Microsoft SQL Server** et **Azure SQL** (via « ODBC Driver 18 for SQL Server »), mais aussi Access, Excel, DB2, PostgreSQL, MySQL, etc. si le pilote ODBC existe. **`oracledb`** (`pip install oracledb`) est le connecteur officiel d'**Oracle Database** ; en mode **« Thin »** (défaut), il est écrit en Python pur et **n'exige aucune installation d'Oracle Client** ; le mode « Thick » (`init_oracle_client()`) s'appuie sur les bibliothèques Oracle pour des fonctions avancées.
+
+```mermaid
+flowchart LR
+    A[Application Python] -->|pyodbc| O[Gestionnaire ODBC]
+    O --> P[Pilote ODBC SQL Server]
+    P --> S[(SQL Server / Azure SQL)]
+    A -->|oracledb Thin : TNS direct| R[(Oracle Database)]
+```
+
+Les deux respectent la [DB-API 2.0](#interface-db-api-20-pep-249--le-modèle-commun-des-connecteurs-sql) : le cycle `connect` / `cursor` / `execute` / `commit` est celui décrit plus haut ; seuls la chaîne de connexion, le style de paramètres et quelques particularités SQL changent.
+
+> **Environnement de vérification.** Aucun serveur SQL Server ni Oracle n'était disponible : les exemples de cette section ont uniquement été **contrôlés pour leur syntaxe**. Ils sont à **tester sur votre environnement**. Les points non confirmés sont marqués *(à vérifier)*.
+
+### Objectif
+
+Se connecter à SQL Server (authentification SQL ou intégrée) et à Oracle, exécuter des requêtes **paramétrées**, insérer en masse (`fast_executemany`, `executemany`), utiliser des **pools** de connexions, gérer les erreurs par code (**SQLSTATE**, codes **ORA-**).
+
+### Installation
+
+```bash
+pip install pyodbc                      # + pilote ODBC « ODBC Driver 18 for SQL Server » (Microsoft)
+pip install oracledb                    # mode Thin : rien d'autre
+```
+
+- **Windows** : installateur MSI du pilote ODBC Microsoft ; `pyodbc.drivers()` liste les pilotes disponibles.
+- **Linux** : paquet `msodbcsql18` (dépôt `packages.microsoft.com`) + `unixodbc` ; vérifier avec `odbcinst -q -d`.
+
+### Importation
+
+```python
+import pyodbc
+import oracledb
+```
+
+### Architecture et fonctionnement
+
+#### `pyodbc` : chaîne de connexion SQL Server
+
+```text
+DRIVER={ODBC Driver 18 for SQL Server};SERVER=hote,1433;DATABASE=base;UID=appli;PWD=…;Encrypt=yes;TrustServerCertificate=no;Connection Timeout=10
+```
+
+| Mot-clé | Rôle |
+|---|---|
+| `SERVER=hôte,port` | Hôte (**virgule** avant le port, pas deux-points) ou `hôte\\instance` |
+| `Encrypt=yes` | **TLS** : **activé par défaut** depuis le pilote 18 |
+| `TrustServerCertificate=yes` | Accepte tout certificat : **développement uniquement** |
+| `Trusted_Connection=yes` | Authentification **intégrée** Windows (ou Kerberos sous Linux avec `kinit`) |
+| `Authentication=ActiveDirectoryPassword` / `ActiveDirectoryMsi` / `ActiveDirectoryInteractive` | Authentification Microsoft Entra ID (Azure SQL) |
+| `MultiSubnetFailover=Yes`, `ApplicationIntent=ReadOnly` | Groupes de disponibilité |
+
+Paramètres : style **`qmark`** (`?`). `pyodbc.connect(chaîne, autocommit=False, timeout=…)` ; `connexion.timeout` limite l'exécution des requêtes. `cursor.fast_executemany = True` accélère fortement `executemany` (envoi en lot).
+
+#### `oracledb` : connexion
+
+`oracledb.connect(user="appli", password="…", dsn="hote:1521/service")` (syntaxe *Easy Connect*) ; `dsn` peut aussi être un alias TNS, un descripteur complet ou un **wallet** (Oracle Autonomous Database : `config_dir`, `wallet_location`, `wallet_password`). Paramètres de liaison : **`:nom`** (nommés) ou **`:1`** (positionnels). Les identifiants non entre guillemets sont **en majuscules**.
+
+`oracledb.create_pool(user, password, dsn, min=2, max=10, increment=1)` puis `pool.acquire()` (gestionnaire de contexte) : **pool** natif.
+
+#### Erreurs
+
+| Connecteur | Où lire le code |
+|---|---|
+| `pyodbc.Error` et sous-classes (`ProgrammingError`, `IntegrityError`, `OperationalError`, `DataError`, `InterfaceError`) | `e.args[0]` = **SQLSTATE** (`'23000'` violation d'intégrité, `'28000'` échec de connexion, `'08001'` connexion impossible, `'42S02'` table inconnue, `'40001'` interblocage) ; `e.args[1]` : message du serveur (SQL Server : numéro d'erreur dans le texte, 2627/2601 doublon, 547 clé étrangère, 1205 interblocage) |
+| `oracledb.DatabaseError`, `IntegrityError`, `OperationalError`, `ProgrammingError` | `e.args[0].code` (numéro **ORA-**) : 1 doublon (ORA-00001), 942 table inconnue, 1017 identifiants invalides, 2291 clé étrangère, 60 interblocage |
+
+### API complète et inventaire
+
+| Connecteur | API principales |
+|---|---|
+| `pyodbc` | `connect`, `drivers()`, `dataSources()`, `pooling` (bool, activé par défaut), `Connection.cursor/commit/rollback/close/autocommit/timeout/setdecoding/setencoding/add_output_converter`, `Cursor.execute/executemany/fetchone/fetchmany/fetchall/skip/nextset/description/rowcount/fast_executemany/tables/columns/primaryKeys/procedures`, `Row` (accès par attribut ou indice), exceptions DB-API |
+| `oracledb` | `connect`, `create_pool`, `makedsn`, `init_oracle_client` (Thick), `Connection.cursor/commit/rollback/ping/autocommit/call_timeout/stmtcachesize`, `Cursor.execute/executemany(batcherrors=True, arraydmlrowcounts=True)/fetch*/callproc/callfunc/var/arraysize/prefetchrows/rowfactory/description`, LOB (`CLOB`, `BLOB`), `DB_TYPE_*`, `oracledb.defaults` |
+
+### Explication individuelle de chaque API
+
+#### `pyodbc` : connexion, requête, insertion rapide
+
+```python
+import os
+
+import pyodbc
+
+chaine = (
+    "DRIVER={ODBC Driver 18 for SQL Server};"
+    f"SERVER={os.environ['SQL_HOTE']},1433;DATABASE={os.environ['SQL_BASE']};"
+    f"UID={os.environ['SQL_UTILISATEUR']};PWD={os.environ['SQL_MOT_DE_PASSE']};"
+    "Encrypt=yes;TrustServerCertificate=no;Connection Timeout=10"
+)
+with pyodbc.connect(chaine, autocommit=False, timeout=30) as conn:
+    curseur = conn.cursor()
+    curseur.execute("SELECT TOP (?) name, create_date FROM sys.databases ORDER BY name", (5,))
+    for ligne in curseur:
+        print(ligne.name, ligne.create_date)                    # accès par nom d'attribut
+
+    curseur.execute("IF OBJECT_ID('dbo.mesure') IS NOT NULL DROP TABLE dbo.mesure; "
+                    "CREATE TABLE dbo.mesure (capteur NVARCHAR(20) NOT NULL, valeur FLOAT NOT NULL)")
+    curseur.fast_executemany = True                              # envoi en lot : x10 à x100
+    curseur.executemany("INSERT INTO dbo.mesure (capteur, valeur) VALUES (?, ?)",
+                        [(f"c{i % 5}", i * 0.5) for i in range(10000)])
+    conn.commit()
+```
+
+Avec `with pyodbc.connect(...) as conn` : à la sortie, la transaction est **validée** (ou annulée en cas d'exception) ; la connexion n'est **pas** fermée (appeler `conn.close()`). Les mots de passe viennent de l'**environnement** (ou d'un coffre), jamais du code.
+
+#### `pyodbc` : erreurs par SQLSTATE
+
+```python
+import sys
+
+import pyodbc
+
+try:
+    with pyodbc.connect("DRIVER={ODBC Driver 18 for SQL Server};SERVER=hote,1433;UID=x;PWD=y;Connection Timeout=3") as conn:
+        pass
+except pyodbc.Error as e:
+    sqlstate = e.args[0]
+    if sqlstate == "28000":
+        print("identifiants refusés", file=sys.stderr)
+    elif sqlstate in ("08001", "HYT00"):
+        print("serveur injoignable ou délai dépassé", file=sys.stderr)
+    else:
+        print("erreur", sqlstate, e.args[1], file=sys.stderr)
+```
+
+#### `pyodbc` : procédure stockée
+
+```python
+import pyodbc
+
+with pyodbc.connect("DSN=MaSource;UID=appli;PWD=…") as conn:           # DSN configuré dans ODBC (exemple)
+    ligne = conn.cursor().execute("{CALL dbo.ventes_par_pays (?)}", ("FR",)).fetchone()
+```
+
+#### `oracledb` : connexion et requête
+
+```python
+import os
+
+import oracledb
+
+with oracledb.connect(user=os.environ["ORA_UTILISATEUR"], password=os.environ["ORA_MOT_DE_PASSE"],
+                      dsn=os.environ["ORA_DSN"]) as conn:           # ex. "hote:1521/SERVICE"
+    with conn.cursor() as cur:
+        cur.execute("SELECT employee_id, last_name FROM employees WHERE department_id = :dept "
+                    "ORDER BY employee_id FETCH FIRST :n ROWS ONLY", {"dept": 50, "n": 5})
+        for identifiant, nom in cur:
+            print(identifiant, nom)
+```
+
+Oracle n'a pas de `LIMIT` : `FETCH FIRST n ROWS ONLY` (12c et suivants) ; `ROWNUM` dans les anciennes versions.
+
+#### `oracledb` : insertion en lot avec traitement des erreurs ligne à ligne
+
+```python
+import oracledb
+
+
+def charger(conn, lignes):
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO client (id, email) VALUES (:1, :2)", lignes, batcherrors=True)
+        erreurs = [(e.offset, e.message) for e in cur.getbatcherrors()]      # lignes rejetées (doublons, etc.)
+    conn.commit()
+    return erreurs
+```
+
+#### `oracledb` : pool
+
+```python
+import oracledb
+
+pool = oracledb.create_pool(user="appli", password="…", dsn="hote:1521/SERVICE", min=2, max=10, increment=1)
+with pool.acquire() as conn:
+    with conn.cursor() as cur:
+        cur.execute("SELECT sysdate FROM dual")
+        print(cur.fetchone())
+pool.close()
+```
+
+### Exemples pratiques
+
+#### 1. Lecture en dictionnaires, indépendante du connecteur
+
+```python
+def lignes_en_dictionnaires(curseur):
+    """Fonctionne avec pyodbc, oracledb, sqlite3, psycopg... (DB-API : curseur.description)."""
+    colonnes = [d[0].lower() for d in curseur.description]
+    return [dict(zip(colonnes, ligne)) for ligne in curseur.fetchall()]
+```
+
+#### 2. Requête avec liste de valeurs (`IN`) sous SQL Server
+
+```python
+def clients_par_id(conn, identifiants):
+    marqueurs = ", ".join("?" * len(identifiants))
+    curseur = conn.cursor()
+    curseur.execute(f"SELECT id, nom FROM dbo.client WHERE id IN ({marqueurs})", identifiants)    # seuls les « ? » sont construits
+    return curseur.fetchall()
+```
+
+SQL Server limite à **2 100** paramètres par requête : découper les très longues listes ou utiliser un paramètre de type table (TVP) / table temporaire.
+
+### Cas d'utilisation réels
+
+Applications d'entreprise sur SQL Server (ERP, BI, intégrations .NET), Azure SQL, scripts d'administration et d'ETL, migration vers PostgreSQL, rapports sur Oracle, passerelles entre SGBD.
+
+### Spécificités Windows
+
+- Pilote ODBC par **MSI** ; **authentification intégrée** (`Trusted_Connection=yes`) avec le compte Windows de l'application (compte de service pour une tâche planifiée) ; sources ODBC (DSN) système et utilisateur dans l'« Administrateur de sources de données ODBC ».
+- `pyodbc.drivers()` : vérifier le nom exact du pilote installé (`ODBC Driver 17`/`18`).
+- Pour `oracledb` Thick : Oracle Instant Client dans le `PATH` ou `init_oracle_client(lib_dir=r"C:\oracle\instantclient")`.
+
+### Spécificités Linux
+
+- Installer `unixodbc` + `msodbcsql18` ; fichiers `/etc/odbcinst.ini` (pilotes) et `/etc/odbc.ini` (DSN) ; erreur courante « **Can't open lib** … » = pilote absent.
+- Authentification **Kerberos** : `kinit utilisateur@DOMAINE`, `Trusted_Connection=yes`.
+- Certificats : `Encrypt=yes` exige que l'autorité de certification soit approuvée par le système (`/etc/ssl/certs`).
+- Conteneurs : installer le pilote dans l'image ; `oracledb` Thin évite Instant Client.
+
+### Sécurité
+
+1. **Paramètres liés** (`?`, `:nom`) pour toutes les valeurs ; identifiants SQL par **liste blanche** (voir DB-API).
+2. **TLS vérifié** : `Encrypt=yes` **et** `TrustServerCertificate=no` ; `TrustServerCertificate=yes` seulement en développement (sinon attaque de l'homme du milieu).
+3. **Secrets** : variables d'environnement, coffre de secrets, identité managée (Azure `ActiveDirectoryMsi`) ; ne pas journaliser la chaîne de connexion.
+4. **Moindre privilège** : jamais `sa`/`SYS` dans l'application ; comptes distincts pour lecture et écriture ; schémas dédiés.
+5. **Authentification intégrée** plutôt que mots de passe quand c'est possible ; rotation des secrets.
+6. **Procédures stockées** et `EXEC(chaîne)` : le SQL dynamique **dans** la procédure reste exposé à l'injection (`sp_executesql` avec paramètres).
+7. **Données sensibles** : colonnes chiffrées (Always Encrypted, TDE), masquage dynamique, journalisation d'audit.
+
+### Performance
+
+- `fast_executemany = True` (pyodbc) ; `executemany` avec `arraysize` (oracledb) ; **lots** et transactions courtes.
+- **Pool** de connexions (`pyodbc.pooling` du gestionnaire ODBC, `oracledb.create_pool`) ; SQLAlchemy pour un pool applicatif.
+- `cursor.arraysize` / `prefetchrows` (oracledb) : réduire les allers-retours pour de gros résultats.
+- Index et plans d'exécution (`SET STATISTICS IO ON`, plan réel SSMS ; Oracle `EXPLAIN PLAN`/AWR).
+- Éviter les conversions implicites de type (`NVARCHAR` contre `VARCHAR`) qui empêchent l'usage d'index ; typer les paramètres cohéremment.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| SQL Server sans ODBC (FreeTDS) | `pymssql` |
+| Connecteur Microsoft récent | `mssql-python` *(à vérifier)* |
+| Asynchrone | `aioodbc`, `oracledb` (API asynchrone), SQLAlchemy asyncio |
+| ORM | SQLAlchemy (`mssql+pyodbc`, `oracle+oracledb`) |
+| Migrer vers un SGBD libre | PostgreSQL (`psycopg`), MariaDB (`PyMySQL`) |
+| Ancien connecteur Oracle | `cx_Oracle` (remplacé par `oracledb`) |
+
+### Comparaisons
+
+| Critère | `pyodbc` | `pymssql` | `oracledb` |
+|---|---|---|---|
+| SGBD | Tous (ODBC), surtout SQL Server | SQL Server | Oracle |
+| Pilote externe | **ODBC requis** | FreeTDS inclus | Aucun (Thin) |
+| Paramètres | `?` | `%s` | `:nom` / `:1` |
+| Authentification intégrée | **Oui** | Limitée | Selon configuration |
+| Maintenance | Active | Active | **Active (Oracle)** |
+
+### Références officielles
+
+**Références** : https://github.com/mkleehammer/pyodbc/wiki · https://learn.microsoft.com/sql/connect/odbc/microsoft-odbc-driver-for-sql-server · https://learn.microsoft.com/sql/connect/odbc/linux-mac/installing-the-microsoft-odbc-driver-for-sql-server · https://python-oracledb.readthedocs.io/ · https://docs.oracle.com/en/database/oracle/oracle-database/ · https://peps.python.org/pep-0249/
+
+## Module `SQLAlchemy` : Core et ORM
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://docs.sqlalchemy.org/en/20/). **Exemples exécutés sous Linux avec Python 3.12** (SQLAlchemy 2.0) sur SQLite et sur un **PostgreSQL 16 réel**.
+
+### Présentation
+
+**SQLAlchemy** (`pip install sqlalchemy`, version 2.x) est la boîte à outils SQL de référence en Python. Elle propose deux niveaux utilisables séparément ou ensemble :
+
+- **Core** : moteur (`Engine`), pool de connexions, **constructeur de requêtes SQL** (`select`, `insert`, `update`, `delete`) indépendant du SGBD, description du schéma (`Table`, `MetaData`), exécution de SQL brut sécurisé (`text()`) ;
+- **ORM** (*Object-Relational Mapper*) : classes Python **mappées** sur des tables, **session** qui suit les objets (unité de travail), relations, chargement paresseux ou anticipé.
+
+Elle s'appuie sur un connecteur DB-API ([`sqlite3`](#module-sqlite3--base-de-données-embarquée), [`psycopg`](#module-psycopg--postgresql), [`PyMySQL`](#module-pymysql--mysql-et-mariadb), `pyodbc`, `oracledb`…) et fonctionne en mode **synchrone** et **asynchrone**.
+
+```mermaid
+flowchart TD
+    A[Code applicatif] --> O[ORM : classes, Session]
+    A --> C[Core : select / insert / text]
+    O --> C
+    C --> E[Engine + pool de connexions]
+    E --> D[Connecteur DB-API]
+    D --> B[(SGBD : SQLite, PostgreSQL, MariaDB, SQL Server, Oracle)]
+```
+
+### Objectif
+
+Écrire des accès aux données **portables** et **sûrs** (paramètres liés automatiquement), modéliser un schéma en classes, gérer **sessions et transactions**, éviter les requêtes **N+1**, configurer le **pool**, faire des **migrations** (voir [Alembic](#module-alembic--migrations-de-schéma)), utiliser l'**asynchrone**.
+
+### Installation
+
+```bash
+pip install sqlalchemy                       # + un connecteur : psycopg[binary], pymysql, pyodbc, oracledb…
+pip install "sqlalchemy[asyncio]"            # support asynchrone (greenlet)
+```
+
+Version testée ici : SQLAlchemy 2.0.x. La syntaxe **2.0** (`select()`, `Session.execute`, `Mapped[...]`) est la référence ; l'ancienne API « 1.x » (`session.query(...)`) fonctionne mais est **dépréciée**.
+
+### Importation
+
+```python
+from sqlalchemy import create_engine, select, insert, update, delete, text, func
+from sqlalchemy import ForeignKey, String, Integer, Numeric, DateTime, MetaData, Table, Column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, Session, sessionmaker
+from sqlalchemy.orm import selectinload, joinedload
+```
+
+### Architecture et fonctionnement
+
+#### URL de connexion
+
+Forme : `dialecte+pilote://utilisateur:motdepasse@hôte:port/base?options`.
+
+| SGBD | URL |
+|---|---|
+| SQLite (fichier) | `sqlite:///chemin/relatif.db` ; absolu : `sqlite:////chemin/absolu.db` ; mémoire : `sqlite://` |
+| PostgreSQL | `postgresql+psycopg://app:…@hote/base` ; `postgresql+asyncpg://…` |
+| MariaDB / MySQL | `mysql+pymysql://app:…@hote/base?charset=utf8mb4` |
+| SQL Server | `mssql+pyodbc://…?driver=ODBC+Driver+18+for+SQL+Server` |
+| Oracle | `oracle+oracledb://…` |
+
+Construire l'URL avec **`sqlalchemy.URL.create(...)`** (les caractères spéciaux d'un mot de passe sont échappés) et masquer le mot de passe dans les journaux (`engine.url.render_as_string(hide_password=True)`).
+
+#### Moteur et pool
+
+`create_engine(url, echo=False, pool_size=5, max_overflow=10, pool_timeout=30, pool_recycle=-1, pool_pre_ping=False, future=True, isolation_level=…, connect_args={…})`. Le **pool** (`QueuePool` par défaut pour les SGBD serveur) réutilise les connexions ; `pool_pre_ping=True` vérifie la connexion à l'emprunt (indispensable si le serveur ferme les connexions inactives) ; `pool_recycle` les renouvelle après N secondes.
+
+#### Core et ORM : transactions
+
+| Style | Syntaxe |
+|---|---|
+| Core, valider à la sortie | `with engine.begin() as conn:` (commit/rollback automatique) |
+| Core, explicite | `with engine.connect() as conn: … conn.commit()` (**pas** de validation automatique en 2.0) |
+| ORM | `with Session(engine) as session: … session.commit()` ou `with session.begin():` |
+| ORM, fabrique | `Session = sessionmaker(engine)` puis `with Session.begin() as s:` |
+
+#### Modèle ORM
+
+```text
+class Base(DeclarativeBase): ...
+class Client(Base):
+    __tablename__ = "client"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(100))
+    commandes: Mapped[list["Commande"]] = relationship(back_populates="client")
+```
+
+`Mapped[Optional[str]]` / `Mapped[str | None]` : colonne **nullable** ; `Mapped[str]` : `NOT NULL`. **Unité de travail** : la session suit les objets chargés ; `flush()` envoie le SQL (sans valider), `commit()` valide.
+
+#### Chargement des relations
+
+| Stratégie | Effet | Usage |
+|---|---|---|
+| `lazy="select"` (défaut) | Requête à **chaque** premier accès à l'attribut | Risque **N+1** |
+| `selectinload(Classe.attribut)` | 1 requête supplémentaire `IN (…)` pour tous les parents | **Collections** (un-à-plusieurs) |
+| `joinedload(Classe.attribut)` | Jointure dans la même requête | Relations vers **un** objet (plusieurs-à-un) |
+| `raiseload("*")` | Interdit le chargement paresseux (lève une erreur) | Détecter les N+1 |
+
+#### Exceptions
+
+`sqlalchemy.exc.SQLAlchemyError` (base), `IntegrityError`, `OperationalError`, `ProgrammingError`, `DataError`, `DBAPIError` (enveloppes des erreurs DB-API ; l'erreur d'origine : `e.orig`), `NoResultFound`, `MultipleResultsFound` (`scalar_one()`), `InvalidRequestError`, `PendingRollbackError` (session à `rollback()` après erreur), `DetachedInstanceError` (accès paresseux hors session), `StatementError`.
+
+### API complète et inventaire
+
+| Domaine | API |
+|---|---|
+| Moteur | `create_engine`, `Engine.connect()`, `Engine.begin()`, `Engine.dispose()`, `URL.create`, `inspect(engine)` |
+| Requêtes Core | `select`, `insert`, `update`, `delete`, `text`, `bindparam`, `func`, `and_`, `or_`, `not_`, `case`, `cast`, `literal`, `exists`, `union`, `join`, `outerjoin`, `.where`, `.order_by`, `.limit`, `.offset`, `.group_by`, `.having`, `.distinct`, `.returning`, `.values`, `.scalar_subquery`, `.cte` |
+| Résultats | `Result.all()`, `.first()`, `.one()`, `.one_or_none()`, `.scalars()`, `.scalar_one()`, `.mappings()`, `.fetchmany()`, `.partitions()`, `.rowcount`, `.inserted_primary_key` |
+| Schéma | `MetaData`, `Table`, `Column`, types (`Integer`, `String`, `Text`, `Numeric`, `Boolean`, `DateTime`, `Date`, `JSON`, `LargeBinary`, `Enum`, `Uuid`), `ForeignKey`, `Index`, `UniqueConstraint`, `CheckConstraint`, `metadata.create_all(engine)`, `drop_all` |
+| ORM | `DeclarativeBase`, `Mapped`, `mapped_column`, `relationship`, `Session`, `sessionmaker`, `scoped_session`, `session.add`, `add_all`, `get`, `execute`, `scalars`, `delete`, `merge`, `flush`, `commit`, `rollback`, `refresh`, `expire`, `begin`, `begin_nested` (savepoint), `selectinload`, `joinedload`, `contains_eager`, `with_loader_criteria`, `aliased`, `hybrid_property`, `column_property`, `validates`, `event.listens_for` |
+| Asynchrone | `create_async_engine`, `AsyncSession`, `async_sessionmaker`, `AsyncEngine.begin()`, `await session.execute(…)` |
+| Introspection | `inspect(engine).get_table_names()`, `.get_columns(t)`, `.get_foreign_keys(t)`, `.get_indexes(t)`, `MetaData.reflect(engine)` |
+
+### Explication individuelle de chaque API
+
+#### Moteur et exécution de SQL brut (paramètres liés)
+
+```python
+from sqlalchemy import create_engine, text
+
+engine = create_engine("sqlite://", echo=False)              # base SQLite en mémoire
+with engine.begin() as conn:                                  # begin() : valide à la sortie
+    conn.execute(text("CREATE TABLE note (id INTEGER PRIMARY KEY, titre TEXT, tags TEXT)"))
+    conn.execute(text("INSERT INTO note (titre, tags) VALUES (:t, :g)"),
+                 [{"t": "SQL", "g": "db"}, {"t": "Python", "g": "code"}])   # executemany avec liste de dicts
+with engine.connect() as conn:
+    saisie = "x' OR '1'='1"
+    lignes = conn.execute(text("SELECT * FROM note WHERE titre = :t"), {"t": saisie}).all()   # paramètre lié : sûr
+    print(lignes)                                             # []
+    print(conn.execute(text("SELECT count(*) FROM note")).scalar_one())    # 2
+```
+
+`text()` accepte des paramètres **nommés** `:nom` (convertis dans le style du connecteur). **Interdit** : `text(f"... {saisie}")`.
+
+#### Core : schéma et requêtes construites
+
+```python
+from sqlalchemy import (Column, ForeignKey, Integer, MetaData, Numeric, String, Table,
+                        create_engine, func, insert, select, update, delete)
+
+engine = create_engine("sqlite://")
+meta = MetaData()
+client = Table("client", meta, Column("id", Integer, primary_key=True), Column("nom", String(80), nullable=False))
+commande = Table("commande", meta,
+                 Column("id", Integer, primary_key=True),
+                 Column("client_id", ForeignKey("client.id"), nullable=False),
+                 Column("montant", Numeric(10, 2), nullable=False))
+meta.create_all(engine)
+
+with engine.begin() as conn:
+    conn.execute(insert(client), [{"nom": "Ada"}, {"nom": "Alan"}])
+    conn.execute(insert(commande), [{"client_id": 1, "montant": 120.50}, {"client_id": 1, "montant": 30},
+                                    {"client_id": 2, "montant": 75}])
+    conn.execute(update(commande).where(commande.c.montant < 50).values(montant=commande.c.montant + 5))
+    requete = (select(client.c.nom, func.count(commande.c.id).label("n"), func.sum(commande.c.montant).label("total"))
+               .join(commande, commande.c.client_id == client.c.id)
+               .group_by(client.c.id).order_by(func.sum(commande.c.montant).desc()))
+    for ligne in conn.execute(requete):
+        print(ligne.nom, ligne.n, ligne.total)
+    print(requete)                                            # le SQL généré (avec marqueurs liés)
+```
+
+La **même** requête fonctionne sur SQLite, PostgreSQL, MariaDB, SQL Server… : SQLAlchemy génère le SQL du dialecte.
+
+#### ORM : modèle, session, relations
+
+```python
+from decimal import Decimal
+
+from sqlalchemy import ForeignKey, Numeric, String, create_engine, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, relationship
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Client(Base):
+    __tablename__ = "client"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(80))
+    email: Mapped[str | None] = mapped_column(String(120), unique=True)
+    commandes: Mapped[list["Commande"]] = relationship(back_populates="client", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"Client({self.nom!r})"
+
+
+class Commande(Base):
+    __tablename__ = "commande"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    client_id: Mapped[int] = mapped_column(ForeignKey("client.id"))
+    montant: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+    client: Mapped[Client] = relationship(back_populates="commandes")
+
+
+engine = create_engine("sqlite://")
+Base.metadata.create_all(engine)
+
+with Session(engine) as session:
+    ada = Client(nom="Ada", email="ada@exemple.fr", commandes=[Commande(montant=Decimal("120.50")), Commande(montant=Decimal("30"))])
+    session.add(ada)                                          # l'objet est suivi ; le SQL part au flush/commit
+    session.add(Client(nom="Alan"))
+    session.commit()
+
+    tous = session.scalars(select(Client).order_by(Client.nom)).all()
+    print(tous, [len(c.commandes) for c in tous])            # accès paresseux : une requête par client
+    client = session.get(Client, 1)                           # lecture par clé primaire (cache de la session)
+    client.nom = "Ada Lovelace"                               # modification suivie
+    session.commit()                                          # UPDATE émis automatiquement
+```
+
+Après `commit()`, les attributs des objets sont **expirés** (rechargés au prochain accès) : lire les valeurs **avant** de fermer la session, ou utiliser `expire_on_commit=False`.
+
+#### Éviter le problème N+1
+
+```python
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
+
+with Session(engine) as session:
+    # 1 requête pour les clients + 1 requête IN (...) pour toutes leurs commandes
+    clients = session.scalars(select(Client).options(selectinload(Client.commandes))).all()
+    print({c.nom: sum(cmd.montant for cmd in c.commandes) for c in clients})
+```
+
+Surveiller avec `create_engine(..., echo=True)` : une requête répétée par objet signale un N+1.
+
+#### Erreurs et transactions
+
+```python
+import sys
+from sqlalchemy.exc import IntegrityError
+
+with Session(engine) as session:
+    session.add(Client(nom="Doublon", email="ada@exemple.fr"))     # e-mail déjà pris
+    try:
+        session.commit()
+    except IntegrityError as e:
+        session.rollback()                                    # obligatoire : la session est « cassée » jusqu'au rollback
+        print("e-mail déjà utilisé :", type(e.orig).__name__, file=sys.stderr)
+```
+
+#### Savepoints et transactions imbriquées
+
+```python
+with Session(engine) as session, session.begin():              # transaction : commit à la sortie du bloc
+    session.add(Client(nom="Grace"))
+    try:
+        with session.begin_nested():                           # SAVEPOINT
+            session.add(Client(nom="Erreur", email="ada@exemple.fr"))
+            session.flush()                                    # déclenche la violation d'unicité
+    except Exception:
+        print("sous-transaction annulée ; Grace reste ajoutée")
+```
+
+#### Introspection et réflexion
+
+```python
+from sqlalchemy import inspect
+
+insp = inspect(engine)
+print(insp.get_table_names())
+print([(c["name"], str(c["type"]), c["nullable"]) for c in insp.get_columns("client")])
+```
+
+#### Asynchrone
+
+```python
+import asyncio
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+
+async def principal():
+    engine = create_async_engine("postgresql+psycopg://demo:demo@127.0.0.1/demo")
+    Session = async_sessionmaker(engine, expire_on_commit=False)
+    async with Session() as session:
+        resultat = await session.execute(text("SELECT 40 + 2"))
+        print(resultat.scalar_one())
+    await engine.dispose()
+
+
+asyncio.run(principal())
+```
+
+En mode asynchrone, le **chargement paresseux est interdit** (pas d'E/S implicite) : utiliser `selectinload`/`joinedload` ou `await session.refresh(obj, [...])`. Pilotes asynchrones : `postgresql+asyncpg`, `postgresql+psycopg` (async), `mysql+aiomysql`, `sqlite+aiosqlite`.
+
+### Exemples pratiques
+
+#### 1. Dépôt (*repository*) avec session par opération
+
+```python
+from contextlib import contextmanager
+from decimal import Decimal
+
+from sqlalchemy import ForeignKey, Numeric, String, create_engine, func, select
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+class Produit(Base):
+    __tablename__ = "produit"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nom: Mapped[str] = mapped_column(String(80), unique=True)
+    prix: Mapped[Decimal] = mapped_column(Numeric(10, 2))
+
+
+engine = create_engine("postgresql+psycopg://demo:demo@127.0.0.1/demo", pool_pre_ping=True, pool_size=5)
+SessionLocal = sessionmaker(engine, expire_on_commit=False)
+Base.metadata.drop_all(engine)
+Base.metadata.create_all(engine)
+
+
+@contextmanager
+def session_scope():
+    """Une transaction par opération : commit si tout va bien, rollback sinon, session toujours fermée."""
+    with SessionLocal() as session:
+        try:
+            yield session
+            session.commit()
+        except Exception:
+            session.rollback()
+            raise
+
+
+def creer(nom, prix):
+    with session_scope() as s:
+        p = Produit(nom=nom, prix=Decimal(prix))
+        s.add(p)
+        s.flush()                                              # obtient l'id généré
+        return p.id
+
+
+def prix_moyen():
+    with session_scope() as s:
+        return s.scalar(select(func.avg(Produit.prix)))
+
+
+creer("Clavier", "49.90")
+creer("Souris", "19.00")
+print(prix_moyen())                                            # Decimal('34.4500...')
+engine.dispose()
+```
+
+#### 2. Pagination par clé (*keyset*) et filtres dynamiques sûrs
+
+Suite de l'exemple 1 : réutilise le modèle `Produit`.
+
+```python
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
+
+engine = create_engine("postgresql+psycopg://demo:demo@127.0.0.1/demo")
+with Session(engine) as s:
+    for i in range(30):
+        s.add(Produit(nom=f"article-{i:02d}", prix=i + 1))
+    s.commit()
+
+
+def page(session, apres_id=0, taille=10, prix_min=None):
+    requete = select(Produit).where(Produit.id > apres_id)    # keyset : stable et rapide sur gros volumes
+    if prix_min is not None:
+        requete = requete.where(Produit.prix >= prix_min)      # filtre ajouté seulement si demandé, valeur liée
+    return session.scalars(requete.order_by(Produit.id).limit(taille)).all()
+
+
+with Session(engine) as s:
+    p1 = page(s)
+    p2 = page(s, apres_id=p1[-1].id, prix_min=15)
+    print([p.nom for p in p1][:3], "...", [p.nom for p in p2][:3])
+engine.dispose()
+```
+
+`OFFSET 100000` oblige le moteur à lire et jeter 100 000 lignes ; la pagination par **clé** reprend **après** le dernier identifiant vu.
+
+#### 3. Opérations en masse efficaces
+
+Suite de l'exemple 1 : réutilise le modèle `Produit`.
+
+```python
+from sqlalchemy import create_engine, delete, insert, update
+from sqlalchemy.orm import Session
+
+engine = create_engine("postgresql+psycopg://demo:demo@127.0.0.1/demo")
+with Session(engine) as s, s.begin():
+    s.execute(insert(Produit), [{"nom": f"lot-{i}", "prix": 5} for i in range(1000)])      # insertion en masse (executemany)
+    resultat = s.execute(update(Produit).where(Produit.nom.like("lot-%")).values(prix=Produit.prix * 2))
+    print("modifiées :", resultat.rowcount)
+    print("supprimées :", s.execute(delete(Produit).where(Produit.nom.like("lot-%"))).rowcount)
+engine.dispose()
+```
+
+Les requêtes **`update`/`delete` ORM-enabled** agissent en SQL en une seule requête, sans charger les objets.
+
+#### 4. Ne pas écrire un mot de passe dans l'URL
+
+```python
+import os
+
+from sqlalchemy import URL, create_engine
+
+url = URL.create("postgresql+psycopg", username="demo", password=os.environ.get("DB_PASSWORD", "demo"),
+                 host="127.0.0.1", port=5432, database="demo")
+engine = create_engine(url)
+print(url.render_as_string(hide_password=True))               # postgresql+psycopg://demo:***@127.0.0.1:5432/demo
+engine.dispose()
+```
+
+### Cas d'utilisation réels
+
+Applications Web (FastAPI, Flask, Pyramid), API REST, services de données, outils d'administration multi-SGBD, ETL, tests (SQLite en mémoire puis PostgreSQL en intégration), couche d'accès partagée par plusieurs applications, bibliothèques qui doivent supporter plusieurs bases (pandas `to_sql`, Airflow, Superset, Alembic).
+
+### Spécificités Windows
+
+Pilotes ODBC pour SQL Server (`mssql+pyodbc`) avec « ODBC Driver 18 for SQL Server », authentification intégrée (`Trusted_Connection=yes`) ; chemins SQLite avec `sqlite:///C:\\chemin\\base.db` (ou `pathlib.Path(...).as_posix()`). Attention aux **threads** : SQLite et `check_same_thread` (SQLAlchemy utilise un `SingletonThreadPool`/`QueuePool` adapté).
+
+### Spécificités Linux
+
+Connexion par **socket Unix** : `postgresql+psycopg://app@/base?host=/var/run/postgresql` ; `mysql+pymysql://app@/base?unix_socket=/run/mysqld/mysqld.sock`. Limites de descripteurs (`ulimit -n`) à relever pour un pool important (voir [`resource`](#module-resource--limites-et-consommation-de-ressources)). `pool_pre_ping` utile derrière un pare-feu qui coupe les connexions inactives.
+
+### Sécurité
+
+1. **Paramètres liés** : Core et ORM les génèrent automatiquement ; **ne jamais** passer de chaîne formatée à `text()` ni à `.where("...")`. Pour les noms dynamiques : `table.c[nom]` avec **liste blanche**, ou `column(nom)` après validation.
+2. **Mots de passe** : variables d'environnement, `URL.create`, coffre de secrets ; `hide_password=True` pour l'affichage ; `echo=True` **à proscrire en production** (journalise le SQL et parfois des valeurs).
+3. **Moindre privilège** du compte de connexion ; comptes distincts pour la lecture et l'écriture, migrations avec un compte séparé.
+4. **Données en masse** : ne pas désérialiser des filtres JSON arbitraires en conditions SQLAlchemy sans validation (champs et opérateurs autorisés).
+5. **TLS** vers la base (`connect_args={"sslmode": "verify-full", "sslrootcert": "..."}`).
+6. **Journalisation** des erreurs sans les valeurs liées sensibles (`hide_parameters=True` dans `create_engine`).
+7. **Assignation de masse** (`Model(**donnees_utilisateur)`) : filtrer les champs autorisés (évite de modifier `est_admin`, `id`…).
+
+### Performance
+
+- **Pool** dimensionné (`pool_size`, `max_overflow`) ; `engine` **unique** par processus (créé une fois) ; `engine.dispose()` après un `fork` (`multiprocessing`) pour ne pas partager de connexions.
+- **`selectinload`/`joinedload`** contre le N+1 ; `load_only(...)` pour ne charger que certaines colonnes ; `yield_per()`/`stream_results` pour de gros volumes.
+- **Insertions en masse** : `session.execute(insert(Modele), liste_de_dicts)` (mode « insertmanyvalues » en 2.0, très rapide) ou `COPY` côté PostgreSQL ; éviter `session.add` dans une boucle de millions d'objets.
+- **Sessions courtes** : une session par requête/opération ; ne pas la garder pendant de longues attentes (une transaction ouverte retient des verrous).
+- **Index** déclarés dans le modèle (`index=True`, `Index(...)`) ; `echo=True` temporaire et `EXPLAIN` pour analyser.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| ORM intégré à un framework | Django ORM |
+| ORM léger | Peewee, Pony ORM, Tortoise ORM (asynchrone) |
+| Modèles typés + validation | SQLModel (SQLAlchemy + Pydantic) |
+| Constructeur de requêtes seul | `pypika`, SQLAlchemy Core |
+| SQL brut typé | `psycopg`, `asyncpg`, `aiosql` |
+| Migrations | Alembic, Django migrations, Flyway |
+
+### Comparaisons
+
+| Critère | SQLAlchemy Core | SQLAlchemy ORM | SQL brut (DB-API) |
+|---|---|---|---|
+| Niveau d'abstraction | Moyen (expressions SQL) | **Élevé** (objets) | Aucun |
+| Portabilité entre SGBD | **Bonne** | **Bonne** | Faible |
+| Performance brute | **Très bonne** | Bonne (surcoût de suivi des objets) | **Maximale** |
+| Courbe d'apprentissage | Moyenne | **Longue** | Courte |
+| Idéal pour | Rapports, ETL, requêtes complexes | Applications métier, CRUD | Scripts simples, optimisation fine |
+
+| Chargement | Requêtes pour N parents | Remarque |
+|---|---|---|
+| Paresseux (défaut) | 1 + N | Pratique, risqué |
+| `selectinload` | 2 | **Recommandé** pour collections |
+| `joinedload` | 1 | Lignes dupliquées pour collections |
+
+### Références officielles
+
+**Références** : https://docs.sqlalchemy.org/en/20/ · https://docs.sqlalchemy.org/en/20/tutorial/index.html · https://docs.sqlalchemy.org/en/20/orm/queryguide/relationships.html · https://docs.sqlalchemy.org/en/20/core/pooling.html · https://docs.sqlalchemy.org/en/20/orm/extensions/asyncio.html · https://docs.sqlalchemy.org/en/20/changelog/migration_20.html
+
+## Module `alembic` : migrations de schéma
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://alembic.sqlalchemy.org/). **Exemples exécutés sous Linux avec Python 3.12** (Alembic 1.20) : session de migrations réelle sur SQLite, index concurrent testé sur PostgreSQL.
+
+### Présentation
+
+Un schéma de base de données **évolue** avec l'application (nouvelles tables, colonnes, index, contraintes). **Alembic** est l'outil de **migrations** de l'écosystème SQLAlchemy : chaque changement est un **script Python versionné** (une *révision*) qui sait **monter** (`upgrade`) et **redescendre** (`downgrade`). L'état courant de la base est mémorisé dans une table **`alembic_version`**. Les migrations sont **sauvegardées dans Git** avec le code et appliquées de la même façon en développement, en test et en production.
+
+```mermaid
+flowchart LR
+    M[Modèles SQLAlchemy : metadata] -->|alembic revision --autogenerate| R[Script de révision]
+    R -->|alembic upgrade head| D[(Base de données)]
+    D --> V[Table alembic_version : révision courante]
+    R -->|alembic downgrade -1| D
+```
+
+### Objectif
+
+Créer un dépôt de migrations, **générer** des révisions (automatiquement à partir des modèles ou à la main), les **appliquer** et les **annuler**, produire du **SQL hors ligne** (revue par un administrateur), gérer branches et fusions, migrer un schéma **SQLite** (qui exige le mode `batch`), automatiser en CI/CD.
+
+### Installation
+
+```bash
+pip install alembic            # dépend de SQLAlchemy
+```
+
+Version utilisée pour les exemples : Alembic 1.20.
+
+### Importation
+
+```python
+from alembic import op                    # dans les scripts de migration
+import sqlalchemy as sa
+from alembic.config import Config         # usage programmatique
+from alembic import command
+```
+
+### Architecture et fonctionnement
+
+#### Structure du dépôt
+
+```text
+projet/
+├── alembic.ini                    # configuration (URL de base, journalisation)
+├── modeles.py                     # modèles SQLAlchemy (metadata)
+└── migrations/
+    ├── env.py                     # exécute les migrations (lit la metadata et l'URL)
+    ├── script.py.mako             # modèle des nouveaux scripts
+    └── versions/
+        ├── 4862e5ef80ef_creation_table_client.py
+        └── f34c0d901224_ajout_colonne_actif.py
+```
+
+Chaque script contient `revision` (identifiant), `down_revision` (parent), `upgrade()` et `downgrade()`. Les révisions forment une **chaîne** (ou un graphe avec branches) ; **`head`** désigne la dernière révision.
+
+#### Commandes essentielles
+
+| Commande | Rôle |
+|---|---|
+| `alembic init migrations` | Crée l'arborescence (`-t async` pour un modèle asynchrone) |
+| `alembic revision -m "texte"` | Révision **vide** à écrire à la main |
+| `alembic revision --autogenerate -m "texte"` | Révision **comparant** la base à `target_metadata` |
+| `alembic upgrade head` / `+1` / `<id>` | Applique jusqu'à la dernière / de 1 / jusqu'à une révision |
+| `alembic downgrade -1` / `<id>` / `base` | Annule la dernière / jusqu'à une révision / tout |
+| `alembic current` | Révision de la base |
+| `alembic history --verbose` | Chaîne des révisions |
+| `alembic heads`, `branches`, `merge <id1> <id2>` | Branches : plusieurs *heads* à fusionner |
+| `alembic check` | Détecte les **changements de modèle non migrés** (échec si une migration manque) |
+| `alembic stamp <id>` | Marque la base à une révision **sans exécuter** de migration |
+| `alembic upgrade <a>:<b> --sql` | **Mode hors ligne** : écrit le SQL au lieu de l'exécuter |
+| `alembic -x clé=valeur …` | Arguments personnalisés lus dans `env.py` |
+
+#### `env.py` : les deux points à régler
+
+1. **`target_metadata = Base.metadata`** (importer les modèles) : indispensable à `--autogenerate`.
+2. **L'URL de la base** : `alembic.ini` (`sqlalchemy.url`) pour le développement ; en production la lire de l'**environnement** (`config.set_main_option("sqlalchemy.url", os.environ["DATABASE_URL"])`) : **ne jamais valider de mot de passe** dans `alembic.ini`.
+
+#### Ce que l'auto-génération détecte (et ne détecte pas)
+
+| Détecté | Non détecté ou fragile |
+|---|---|
+| Tables et colonnes ajoutées/supprimées | **Renommage** d'une table ou colonne (vu comme suppression + ajout : **perte de données** si appliqué tel quel) |
+| Changements de nullabilité, d'index, de contraintes uniques, de clés étrangères | Changement de type dans certains cas (`compare_type=True`), défauts serveur (`compare_server_default=True`) |
+| Types (avec `compare_type=True`, **actif par défaut depuis 1.12**) | Contraintes `CHECK` anonymes, vues, procédures, triggers, énumérations selon SGBD |
+
+**Toujours relire** une révision générée avant de l'appliquer : c'est un **brouillon**.
+
+### API complète et inventaire
+
+#### Opérations dans les scripts (`alembic.op`)
+
+| Opération | Rôle |
+|---|---|
+| `create_table(nom, *colonnes)`, `drop_table(nom)`, `rename_table(a, b)` | Tables |
+| `add_column(table, colonne)`, `drop_column(table, nom)`, `alter_column(table, col, nullable=, type_=, server_default=, new_column_name=, existing_type=…)` | Colonnes |
+| `create_index(nom, table, [cols], unique=)`, `drop_index(nom, table_name=)` | Index |
+| `create_unique_constraint`, `create_foreign_key`, `create_check_constraint`, `create_primary_key`, `drop_constraint(nom, table, type_=)` | Contraintes |
+| `execute(sql_ou_expression)` | SQL libre (`sa.text(...)`) |
+| `bulk_insert(table, lignes)` | Insertion de données de référence |
+| `get_bind()` | Connexion courante (migrations de **données**) |
+| `batch_alter_table(table)` | Mode **batch** : reconstruit la table (« move and copy ») pour les SGBD sans `ALTER` complet (**SQLite**) |
+| `f(nom)` | Marque un nom comme **déjà final** (convention de nommage) |
+| `create_table_comment`, `create_schema`, `drop_schema`, `inline_literal` | Divers |
+
+#### Usage programmatique
+
+`Config("alembic.ini")` ; `command.init`, `revision`, `upgrade`, `downgrade`, `current`, `history`, `heads`, `stamp`, `check`, `merge`, `branches`, `show`. Utile dans des tests et au démarrage d'une application.
+
+### Explication individuelle de chaque API
+
+#### Mise en place et première révision (session réelle)
+
+```bash
+pip install alembic sqlalchemy
+alembic init migrations
+# 1) alembic.ini : sqlalchemy.url = sqlite:///app.db
+# 2) migrations/env.py : remplacer  target_metadata = None  par :
+#        import sys, os; sys.path.insert(0, os.getcwd())
+#        from modeles import Base
+#        target_metadata = Base.metadata
+alembic revision --autogenerate -m "creation table client"
+```
+
+Résultat :
+
+```text
+INFO  [alembic.autogenerate.compare.tables] Detected added table 'client'
+Generating .../migrations/versions/4862e5ef80ef_creation_table_client.py ...  done
+```
+
+Contenu généré (extrait) :
+
+```python
+def upgrade() -> None:
+    op.create_table('client',
+        sa.Column('id', sa.Integer(), nullable=False),
+        sa.Column('nom', sa.String(length=80), nullable=False),
+        sa.Column('email', sa.String(length=120), nullable=False),
+        sa.PrimaryKeyConstraint('id', name=op.f('pk_client')),
+        sa.UniqueConstraint('email', name=op.f('uq_client_email'))
+    )
+
+
+def downgrade() -> None:
+    op.drop_table('client')
+```
+
+#### Appliquer, vérifier, annuler
+
+```bash
+alembic upgrade head
+# INFO  [alembic.runtime.migration] Running upgrade  -> 4862e5ef80ef, creation table client
+alembic current
+# 4862e5ef80ef (head)
+```
+
+Après une modification du modèle (ajout d'un champ `actif` avec valeur par défaut) :
+
+```bash
+alembic revision --autogenerate -m "ajout colonne actif"
+# Detected added column 'client.actif'
+alembic upgrade head
+alembic check
+# No new upgrade operations detected.
+alembic downgrade -1
+```
+
+La révision générée : `op.add_column('client', sa.Column('actif', sa.Boolean(), server_default='1', nullable=False))`. Une colonne `NOT NULL` ajoutée à une table **déjà remplie** exige une **valeur par défaut serveur** (`server_default`) ou une migration en plusieurs temps (ajout nullable, remplissage, passage en `NOT NULL`).
+
+#### Convention de nommage des contraintes
+
+```python
+from sqlalchemy import MetaData
+from sqlalchemy.orm import DeclarativeBase
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention={
+        "ix": "ix_%(column_0_label)s",
+        "uq": "uq_%(table_name)s_%(column_0_name)s",
+        "ck": "ck_%(table_name)s_%(constraint_name)s",
+        "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+        "pk": "pk_%(table_name)s",
+    })
+```
+
+Sans noms **explicites**, les contraintes ont des noms propres au SGBD et `drop_constraint` devient impossible à écrire de façon portable : définir la convention **dès le début**. C'est ce qui produit `pk_client` et `uq_client_email` ci-dessus.
+
+#### Mode batch pour SQLite
+
+```python
+def upgrade() -> None:
+    with op.batch_alter_table("client") as batch:
+        batch.alter_column("email", existing_type=sa.String(120), nullable=True)
+
+
+def downgrade() -> None:
+    with op.batch_alter_table("client") as batch:
+        batch.alter_column("email", existing_type=sa.String(120), nullable=False)
+```
+
+SQLite ne sait modifier ni la nullabilité ni le type d'une colonne : le mode **batch** crée une nouvelle table, copie les données, supprime l'ancienne et renomme. Dans `env.py`, `context.configure(..., render_as_batch=True)` génère automatiquement ce mode pour SQLite.
+
+#### Migration de données (avec précaution)
+
+```python
+import sqlalchemy as sa
+from alembic import op
+
+
+def upgrade() -> None:
+    client = sa.table("client", sa.column("id", sa.Integer), sa.column("nom", sa.String))
+    op.execute(client.update().where(client.c.nom == sa.null()).values(nom="inconnu"))
+```
+
+Utiliser des **tables légères** (`sa.table`) plutôt que les **modèles de l'application** : le modèle évolue, la migration doit rester **figée** dans le temps.
+
+#### Usage programmatique (tests, démarrage)
+
+```python
+from alembic import command
+from alembic.config import Config
+
+cfg = Config("alembic.ini")
+cfg.set_main_option("sqlalchemy.url", "sqlite:///test.db")      # surcharge pour l'environnement courant
+command.upgrade(cfg, "head")
+command.downgrade(cfg, "-1")
+command.current(cfg)
+```
+
+Exécuter les migrations **automatiquement au démarrage de l'application** est risqué en production (plusieurs instances en concurrence) : préférer une **étape de déploiement dédiée**.
+
+#### Hors ligne : produire le SQL
+
+```bash
+alembic upgrade 4862e5ef80ef:f34c0d901224 --sql > migration.sql
+```
+
+Le SQL est écrit sur la sortie sans se connecter à la base : utile pour une **revue par un administrateur** ou une exécution contrôlée.
+
+### Exemples pratiques
+
+#### 1. Migration en trois temps : ajouter une colonne obligatoire à une table remplie
+
+```python
+import sqlalchemy as sa
+from alembic import op
+
+
+def upgrade() -> None:
+    op.add_column("client", sa.Column("pays", sa.String(2), nullable=True))          # 1) nullable
+    client = sa.table("client", sa.column("pays", sa.String))
+    op.execute(client.update().values(pays="FR"))                                      # 2) remplissage
+    with op.batch_alter_table("client") as batch:                                      # 3) passage en NOT NULL
+        batch.alter_column("pays", existing_type=sa.String(2), nullable=False)
+
+
+def downgrade() -> None:
+    with op.batch_alter_table("client") as batch:
+        batch.drop_column("pays")
+```
+
+(`batch_alter_table` convient aussi aux SGBD serveurs ; sur PostgreSQL, `op.alter_column` suffit.)
+
+#### 2. Création d'un index sans verrouiller la table (PostgreSQL)
+
+```python
+from alembic import op
+
+
+def upgrade() -> None:
+    with op.get_context().autocommit_block():                 # sort de la transaction : requis par CONCURRENTLY
+        op.create_index("ix_client_nom", "client", ["nom"], postgresql_concurrently=True, if_not_exists=True)
+
+
+def downgrade() -> None:
+    with op.get_context().autocommit_block():
+        op.drop_index("ix_client_nom", table_name="client", postgresql_concurrently=True, if_exists=True)
+```
+
+#### 3. Contrôle en intégration continue
+
+```bash
+alembic upgrade head       # la chaîne de migrations s'applique sur une base vide
+alembic check              # le modèle ne contient pas de changement non migré
+alembic downgrade base     # (facultatif) toutes les migrations sont réversibles
+```
+
+### Cas d'utilisation réels
+
+Applications FastAPI/Flask/Pyramid avec SQLAlchemy, déploiements continus avec évolution de schéma, équipes où plusieurs développeurs créent des migrations en parallèle (branches à fusionner), projets qui doivent supporter plusieurs SGBD, environnements de test reconstruits à chaque exécution.
+
+### Spécificités Windows
+
+Commande `alembic` dans `Scripts\` du `venv` (ou `python -m alembic`) ; chemins dans `alembic.ini` avec `/` ou `\\` ; fins de ligne : garder des scripts de migration en **LF** (`.gitattributes`) pour éviter des différences parasites.
+
+### Spécificités Linux
+
+Utilisation en tâche de déploiement (`systemd`, conteneur d'initialisation, `Makefile`) ; verrou consultatif PostgreSQL (`pg_advisory_lock`) dans `env.py` pour empêcher deux déploiements simultanés ; compte de base **dédié aux migrations** (droits DDL), distinct du compte applicatif.
+
+### Sécurité
+
+1. **Secrets** : URL de base lue de l'environnement, jamais commitée ; `alembic.ini` sans mot de passe.
+2. **Moindre privilège** : l'application n'a **pas** les droits DDL ; seul le compte de migration les a.
+3. **Relire** chaque révision générée ; **tester sur une copie** des données de production avant déploiement ; **sauvegarder** avant une migration destructive.
+4. **Opérations destructrices** (`drop_table`, `drop_column`) : séparer en deux déploiements (d'abord cesser d'utiliser, ensuite supprimer).
+5. **Ne pas** exécuter de SQL construit avec des entrées externes dans une migration (`op.execute(f"…")`) : elles s'exécutent avec des droits élevés ; utiliser `sa.text` avec paramètres.
+6. **Intégrité de la chaîne** : ne pas modifier une révision déjà appliquée ailleurs ; en créer une nouvelle.
+
+### Performance
+
+- `CREATE INDEX CONCURRENTLY` (PostgreSQL) et `ALGORITHM=INPLACE, LOCK=NONE` (MySQL/MariaDB) pour éviter de bloquer la table.
+- Migrations de données en **lots** (par plages d'identifiants) pour éviter de longues transactions.
+- Sur de très grosses tables, `ALTER TABLE` peut **réécrire** toute la table : mesurer sur une copie, planifier une fenêtre de maintenance.
+- Mode batch SQLite : copie complète de la table (acceptable en développement).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Framework Django | Migrations Django (`makemigrations`, `migrate`) |
+| SQL pur versionné, tous langages | Flyway, Liquibase, Sqitch, dbmate, golang-migrate |
+| Gestion déclarative de schéma | Atlas, `pgschema`, Prisma Migrate |
+| Migrations simples sans ORM | `yoyo-migrations`, `sqlite-utils`, `PRAGMA user_version` |
+| Version minimale pour SQLite | Script Python comparant `PRAGMA user_version` |
+
+### Comparaisons
+
+| Critère | Alembic | Migrations Django | Flyway / Liquibase |
+|---|---|---|---|
+| Langage des migrations | Python (+ SQL) | Python | SQL (ou XML/YAML) |
+| Génération automatique | **Oui** (SQLAlchemy) | **Oui** (modèles Django) | Non (Liquibase : diff) |
+| Dépendance à un ORM | SQLAlchemy | Django | Aucune |
+| Hors ligne (`--sql`) | **Oui** | `sqlmigrate` | **Oui** |
+| Annulation | `downgrade` | `migrate <app> <n>` | Limitée (selon édition) |
+
+### Références officielles
+
+**Références** : https://alembic.sqlalchemy.org/en/latest/ · https://alembic.sqlalchemy.org/en/latest/tutorial.html · https://alembic.sqlalchemy.org/en/latest/autogenerate.html · https://alembic.sqlalchemy.org/en/latest/batch.html · https://alembic.sqlalchemy.org/en/latest/naming.html · https://alembic.sqlalchemy.org/en/latest/cookbook.html
+
+## Module `duckdb` : base analytique embarquée
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://duckdb.org/docs/). **Exemples exécutés sous Linux avec Python 3.12** (DuckDB 2.0, pandas 3). Les extensions réseau (`httpfs`, `postgres`, `sqlite`) n'ont pas été testées.
+
+### Présentation
+
+**DuckDB** est un moteur SQL **analytique embarqué** (« le SQLite de l'analyse de données ») : il s'exécute **dans le processus Python**, sans serveur, et traite très vite de gros volumes en **colonnes** (agrégations, jointures, fonctions de fenêtre) avec un moteur **vectorisé** et **parallèle**. Il lit directement des **fichiers CSV, JSON et Parquet**, interroge des **DataFrames pandas/Polars et tables Arrow** sans copie, et écrit en Parquet. Il n'est **pas** conçu pour de nombreuses petites transactions concurrentes (rôle d'une base transactionnelle comme PostgreSQL ou SQLite).
+
+```mermaid
+flowchart LR
+    F[Fichiers CSV / JSON / Parquet] --> D[DuckDB dans le processus Python]
+    P[DataFrame pandas / Polars / Arrow] --> D
+    D -->|SQL| R[Résultats : tuples, DataFrame, Arrow, NumPy]
+    D -->|COPY ... TO| O[Parquet, CSV]
+    D --- B[(Fichier .duckdb facultatif)]
+```
+
+### Objectif
+
+Analyser des fichiers de données **sans chargement préalable**, exécuter du SQL analytique sur des DataFrames, convertir (CSV vers Parquet), réaliser des **ETL** légers, interroger des journaux volumineux, préparer des jeux de données pour l'apprentissage automatique.
+
+### Installation
+
+```bash
+pip install duckdb
+pip install pandas pyarrow        # facultatifs : échanges avec DataFrames et Arrow
+```
+
+Les **extensions** (`httpfs` pour S3/HTTP, `postgres`, `sqlite`, `mysql`, `spatial`…) se téléchargent au premier usage (`INSTALL x; LOAD x;`) et exigent un accès réseau ; `json` et `parquet` sont **intégrées**. Version utilisée : DuckDB 2.0 *(à vérifier selon la version)*.
+
+### Importation
+
+```python
+import duckdb
+```
+
+### Architecture et fonctionnement
+
+#### Connexions
+
+| Appel | Effet |
+|---|---|
+| `duckdb.sql("SELECT …")` | Utilise la connexion **par défaut** (base en mémoire, partagée par le module) |
+| `duckdb.connect()` / `connect(":memory:")` | Base **en mémoire** privée |
+| `duckdb.connect("analyse.duckdb")` | Base **persistante** dans un fichier (un seul processus en écriture) |
+| `duckdb.connect("analyse.duckdb", read_only=True)` | Lecture seule (plusieurs processus possibles) |
+| `con.cursor()` | Curseur indépendant sur la même base (pour les **threads**) |
+
+Un fichier DuckDB admet **un processus écrivain** (ou plusieurs lecteurs en lecture seule), pas de verrouillage multi-processus en écriture.
+
+#### Deux interfaces : SQL et « relationnelle »
+
+- **SQL** : `con.execute("SELECT …", [paramètres]).fetchall()`.
+- **Relationnelle** (chaînage paresseux) : `con.sql("SELECT * FROM 'donnees.csv'").filter("age > 30").aggregate("pays, avg(age)").order("pays").df()` ; les opérations ne s'exécutent qu'au résultat.
+
+#### Lecture et écriture de fichiers
+
+| Besoin | SQL | API Python |
+|---|---|---|
+| CSV (types et séparateur détectés) | `SELECT * FROM read_csv('f.csv')` ou `FROM 'f.csv'` | `con.read_csv('f.csv')` |
+| Plusieurs fichiers | `read_csv('logs/*.csv')`, `read_parquet('part/*.parquet')` | |
+| Parquet | `read_parquet('f.parquet')` | `con.read_parquet(...)` |
+| JSON, JSON lignes | `read_json_auto('f.json')` | |
+| Export | `COPY (SELECT …) TO 'sortie.parquet' (FORMAT parquet)` ; `TO 'sortie.csv' (HEADER, DELIMITER ',')` | `rel.write_parquet(...)`, `rel.write_csv(...)` |
+
+#### Échanges avec pandas, Polars, Arrow
+
+Un `DataFrame` visible dans la portée Python peut être **référencé par son nom** dans le SQL (*replacement scan*) ; `con.register("vue", df)` l'enregistre explicitement. Résultats : `.df()`/`.fetchdf()` (pandas), `.pl()` (Polars), `.arrow()`/`.fetch_arrow_table()` (Arrow), `.fetchnumpy()`, `.fetchall()` (tuples), `.fetchone()`.
+
+#### Paramètres
+
+`?` positionnel : `con.execute("SELECT * FROM t WHERE x > ?", [10])` ; nommés `$nom` : `con.execute("… WHERE x > $min", {"min": 10})`. **Les valeurs sont liées**, pas interpolées.
+
+#### Exceptions
+
+`duckdb.Error` (base), `duckdb.CatalogException` (table/colonne inconnue), `duckdb.BinderException`, `duckdb.ParserException` (syntaxe), `duckdb.ConversionException`, `duckdb.IOException` (fichier), `duckdb.ConstraintException`, `duckdb.InvalidInputException`, `duckdb.OutOfMemoryException`, `duckdb.TransactionException`.
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `duckdb.connect(database=':memory:', read_only=False, config={})` | Connexion |
+| `con.execute(sql, paramètres)`, `con.executemany(sql, liste)` | Exécution |
+| `con.sql(sql)` | **Relation** (requête paresseuse) |
+| `con.table(nom)`, `con.view(nom)` | Relations sur table/vue |
+| `con.read_csv`, `read_parquet`, `read_json`, `from_df`, `from_arrow` | Sources de données |
+| `con.register(nom, objet)`, `con.unregister(nom)` | Expose un DataFrame/Arrow/relation comme vue |
+| `con.fetchall`, `fetchone`, `fetchmany`, `fetchdf`, `df`, `pl`, `arrow`, `fetchnumpy` | Résultats |
+| `con.commit`, `rollback`, `begin`, `close` | Transactions (ACID, instantané) |
+| `con.install_extension(nom)`, `load_extension(nom)` | Extensions |
+| `con.create_function(nom, f, parametres, retour)` | Fonction Python utilisable en SQL (UDF) |
+| Relation : `filter`, `project`, `aggregate`, `order`, `limit`, `join`, `distinct`, `union`, `except_`, `intersect`, `describe`, `columns`, `types`, `show`, `explain`, `write_csv`, `write_parquet`, `to_view`, `to_table` | Opérations chaînées |
+
+SQL spécifique : `SUMMARIZE table`, `DESCRIBE`, `PIVOT`/`UNPIVOT`, `SELECT * EXCLUDE (col)`, `SELECT * REPLACE (expr AS col)`, `GROUP BY ALL`, `ORDER BY ALL`, `QUALIFY`, `ASOF JOIN`, `UNNEST`, `LIST`/`STRUCT`/`MAP`, `SAMPLE`, `COPY`, `ATTACH`, `EXPORT/IMPORT DATABASE`, fonctions de fenêtre.
+
+### Explication individuelle de chaque API
+
+#### Première requête et résultat
+
+```python
+import duckdb
+
+con = duckdb.connect()                                       # base en mémoire
+print(con.execute("SELECT 42 AS reponse, 'bonjour' AS texte").fetchall())      # [(42, 'bonjour')]
+print(con.sql("SELECT range AS n FROM range(5) WHERE n % 2 = 0").fetchall())   # [(0,), (2,), (4,)]
+print(duckdb.__version__)
+```
+
+#### Interroger un fichier CSV sans le charger
+
+```python
+import csv
+import tempfile
+from pathlib import Path
+
+import duckdb
+
+dossier = Path(tempfile.mkdtemp())
+with open(dossier / "ventes.csv", "w", newline="", encoding="utf-8") as f:
+    w = csv.writer(f)
+    w.writerow(["date", "pays", "produit", "montant"])
+    for i in range(1000):
+        w.writerow([f"2026-0{1 + i % 9}-{1 + i % 28:02d}", ["FR", "DE", "ES", "IT"][i % 4], f"P{i % 7}", round(10 + (i * 7) % 90 + 0.5, 2)])
+
+con = duckdb.connect()
+print(con.sql(f"DESCRIBE SELECT * FROM '{dossier / 'ventes.csv'}'").fetchall()[:4])       # types détectés
+requete = f"""
+    SELECT pays, count(*) AS n, round(sum(montant), 2) AS total, round(avg(montant), 2) AS moyenne
+    FROM read_csv('{dossier / 'ventes.csv'}')
+    GROUP BY ALL ORDER BY total DESC
+"""
+for ligne in con.execute(requete).fetchall():
+    print(ligne)
+```
+
+Ici le chemin est inséré dans le texte SQL parce qu'il vient du **programme** (pas d'une entrée externe). Un chemin fourni par un utilisateur doit être **validé** (liste de répertoires autorisés) : DuckDB peut lire n'importe quel fichier accessible au processus (voir Sécurité).
+
+#### Conversion CSV vers Parquet
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute(f"COPY (SELECT * FROM read_csv('{dossier / 'ventes.csv'}')) TO '{dossier / 'ventes.parquet'}' (FORMAT parquet, COMPRESSION zstd)")
+print((dossier / "ventes.csv").stat().st_size, "->", (dossier / "ventes.parquet").stat().st_size, "octets")
+print(con.execute(f"SELECT count(*) FROM read_parquet('{dossier / 'ventes.parquet'}')").fetchone())
+```
+
+(Suite de l'exemple précédent : réutilise `dossier`.) Le Parquet est **colonnaire et compressé** : plus petit et bien plus rapide à interroger que le CSV.
+
+#### Paramètres liés et API relationnelle
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute("CREATE TABLE t AS SELECT range AS id, range * 1.5 AS valeur FROM range(100)")
+print(con.execute("SELECT count(*) FROM t WHERE valeur > ?", [100]).fetchall())          # [(33,)]
+print(con.execute("SELECT count(*) FROM t WHERE valeur > $min", {"min": 100}).fetchall())
+
+rel = con.table("t").filter("valeur > 100").aggregate("count(*) AS n, max(valeur) AS maxi")
+print(rel.fetchall())                                         # [(33, Decimal('148.5'))]
+rel.show()
+```
+
+Une connexion ne gère qu'**un résultat en cours** : après `execute(...)`, lire le résultat **en entier** (`fetchall()`, `.df()`…) avant d'utiliser la même connexion pour une relation ; `fetchone()` laisse le résultat ouvert (erreur « unfinished result »). Pour des lectures imbriquées ou multi-threads : `con.cursor()` donne un curseur indépendant.
+
+#### pandas et Arrow sans copie
+
+```python
+import duckdb
+import pandas as pd
+
+df = pd.DataFrame({"pays": ["FR", "FR", "DE", "ES"], "montant": [10.0, 20.0, 5.0, 7.5]})
+resultat = duckdb.sql("SELECT pays, sum(montant) AS total FROM df GROUP BY pays ORDER BY total DESC").df()    # « df » trouvé par nom
+print(resultat)
+
+con = duckdb.connect()
+con.register("ventes", df)
+print(con.execute("SELECT count(*) FROM ventes").fetchone())
+print(con.execute("SELECT pays, montant FROM ventes").fetchnumpy())             # dictionnaire de tableaux NumPy
+```
+
+Le *replacement scan* est pratique en notebook ; dans un programme, préférer `register` (explicite) pour éviter les surprises de portée.
+
+#### Fonctions de fenêtre, `QUALIFY`, `PIVOT`
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute("""CREATE TABLE ventes AS
+    SELECT * FROM (VALUES ('FR','2026-01',100),('FR','2026-02',140),('DE','2026-01',90),('DE','2026-02',80)) v(pays, mois, montant)""")
+print(con.execute("""
+    SELECT pays, mois, montant,
+           montant - lag(montant) OVER (PARTITION BY pays ORDER BY mois) AS evolution
+    FROM ventes ORDER BY pays, mois""").fetchall())
+print(con.execute("""
+    SELECT * FROM ventes QUALIFY row_number() OVER (PARTITION BY pays ORDER BY montant DESC) = 1""").fetchall())
+print(con.execute("PIVOT ventes ON mois USING sum(montant) GROUP BY pays ORDER BY pays").fetchall())
+```
+
+#### Base persistante et transactions
+
+```python
+import duckdb
+import tempfile
+from pathlib import Path
+
+chemin = Path(tempfile.mkdtemp()) / "analyse.duckdb"
+con = duckdb.connect(str(chemin))
+con.execute("CREATE TABLE evt (ts TIMESTAMP, niveau VARCHAR)")
+con.begin()
+con.execute("INSERT INTO evt VALUES (now(), 'ERREUR')")
+con.rollback()                                               # annulé
+con.execute("INSERT INTO evt VALUES (now(), 'INFO')")
+print(con.execute("SELECT count(*) FROM evt").fetchone())    # (1,)
+con.close()
+lecture = duckdb.connect(str(chemin), read_only=True)
+print(lecture.execute("SELECT niveau FROM evt").fetchall())
+```
+
+#### Fonction Python utilisable en SQL (UDF)
+
+Les types se donnent par leur nom SQL (`"VARCHAR"`, `"BIGINT"`, `"DOUBLE"`) ; les objets de type du module ont changé de nom entre versions (`duckdb.typing` puis `duckdb.sqltypes` en 2.0 : *à vérifier*).
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.create_function("masquer", lambda s: s[:2] + "***" if s else s, ["VARCHAR"], "VARCHAR")
+print(con.execute("SELECT masquer('alice@exemple.fr')").fetchone())                # ('al***',)
+```
+
+#### Réglages de ressources
+
+```python
+import duckdb
+
+con = duckdb.connect(config={"threads": 2, "memory_limit": "512MB"})
+print(con.execute("SELECT current_setting('threads'), current_setting('memory_limit')").fetchall())
+con.execute("SET temp_directory = '/tmp/duckdb_tmp'")        # débordement sur disque pour les gros tris/jointures
+```
+
+### Exemples pratiques
+
+#### 1. Analyse de journaux d'accès volumineux
+
+```python
+import duckdb
+
+con = duckdb.connect()
+con.execute("""
+    CREATE TABLE acces AS
+    SELECT '192.0.2.' || (range % 50) AS ip,
+           CASE WHEN range % 17 = 0 THEN 500 WHEN range % 5 = 0 THEN 404 ELSE 200 END AS statut,
+           (range % 1000) * 10 AS octets
+    FROM range(1000000)""")
+print(con.execute("""
+    SELECT ip, count(*) AS requetes,
+           count(*) FILTER (WHERE statut >= 400) AS erreurs,
+           round(100.0 * count(*) FILTER (WHERE statut >= 400) / count(*), 1) AS pct_erreurs
+    FROM acces GROUP BY ip HAVING erreurs > 0 ORDER BY pct_erreurs DESC, requetes DESC LIMIT 3""").fetchall())
+```
+
+Un million de lignes s'agrègent en une fraction de seconde. Pour de **vrais** journaux : `read_csv('acces/*.log', delim=' ', header=false, columns={...})` ou `read_json` pour des JSON lignes.
+
+#### 2. Jointure entre un fichier et un DataFrame
+
+```python
+import duckdb
+import pandas as pd
+
+referentiel = pd.DataFrame({"ip": ["192.0.2.1", "192.0.2.2"], "equipe": ["réseau", "sécurité"]})
+con = duckdb.connect()
+con.execute("CREATE TABLE evt AS SELECT '192.0.2.' || (range % 4) AS ip, range AS n FROM range(20)")
+print(con.execute("""
+    SELECT r.equipe, count(*) AS evenements
+    FROM evt e JOIN referentiel r USING (ip)
+    GROUP BY r.equipe ORDER BY 1""").fetchall())
+```
+
+#### 3. Découper un gros CSV en fichiers Parquet partitionnés
+
+```python
+import duckdb
+import tempfile
+from pathlib import Path
+
+sortie = Path(tempfile.mkdtemp()) / "ventes_parquet"
+con = duckdb.connect()
+con.execute(f"""COPY (SELECT *, strftime(date, '%Y-%m') AS mois FROM read_csv('{dossier / 'ventes.csv'}'))
+                TO '{sortie}' (FORMAT parquet, PARTITION_BY (mois))""")
+print(sorted(p.name for p in sortie.iterdir())[:3])           # mois=2026-01, mois=2026-02, ...
+print(con.execute(f"SELECT count(*) FROM read_parquet('{sortie}/**/*.parquet', hive_partitioning=true) WHERE mois = '2026-03'").fetchone())
+```
+
+(Suite de l'exemple « Interroger un fichier CSV » : réutilise `dossier`.) Les **partitions** (`mois=…`) permettent de ne lire que les fichiers nécessaires.
+
+### Cas d'utilisation réels
+
+Analyse exploratoire de fichiers sans base, notebooks (SQL + pandas), ETL et entrepôts de données locaux, analyse de journaux de sécurité et de supervision, préparation de jeux de données, rapports automatisés, tests d'applications de données, requêtes sur Parquet dans S3 (extension `httpfs`).
+
+### Spécificités Windows
+
+Roue `duckdb` pour Windows ; chemins `'C:/données/f.csv'` (barres obliques recommandées) ou chaînes brutes ; fichiers verrouillés tant qu'une connexion les utilise (fermer avant suppression) ; Excel : l'extension `excel` lit `.xlsx` *(à vérifier)*.
+
+### Spécificités Linux
+
+Bibliothèque auto-contenue (wheels `manylinux`) ; accès à S3/MinIO par `httpfs` (clés par `CREATE SECRET`) ; `temp_directory` sur un volume rapide pour les débordements ; limites mémoire explicites en conteneur (`memory_limit` ≤ limite du cgroup) ; extension `postgres` pour interroger un PostgreSQL de production en lecture (`ATTACH 'dbname=… host=…' AS pg (TYPE postgres, READ_ONLY)`).
+
+### Sécurité
+
+1. **Valeurs** : paramètres liés (`?`, `$nom`) ; **chemins et noms** : validés (liste blanche) — le SQL `read_csv(chemin)` lit tout fichier accessible au processus, `COPY … TO` en écrit.
+2. **Requêtes d'utilisateurs** : désactiver l'accès au système de fichiers et aux extensions : `SET enable_external_access = false` et `SET lock_configuration = true` (verrouille ces réglages) pour un usage de type « bac à sable ».
+3. **Extensions** : n'installer que des extensions signées de confiance ; `SET autoinstall_known_extensions = false`, `autoload_known_extensions = false` en production.
+4. **Secrets** (S3, bases distantes) : `CREATE SECRET` (stockage persistant chiffré si configuré) ; jamais en clair dans le code ou les journaux.
+5. **Fichiers `.duckdb`** : droits restrictifs ; contenu non chiffré par défaut (chiffrement de la base disponible selon version : *à vérifier*).
+6. **Données non fiables** (CSV, JSON) : fixer les types attendus (`columns={...}`) plutôt que l'auto-détection ; limiter la taille (`memory_limit`, `max_expression_depth`).
+7. **UDF Python** : s'exécutent avec les droits du processus ; ne pas évaluer de code (`eval`) à partir de données.
+
+### Performance
+
+- **Parquet** plutôt que CSV ; **partitionner** et filtrer sur les colonnes de partition ; sélectionner les colonnes utiles (lecture colonnaire).
+- Laisser DuckDB utiliser **tous les cœurs** (`threads`) ; `memory_limit` adapté ; `temp_directory` pour déborder sur disque.
+- Éviter `fetchall()` sur de gros résultats : `.df()`, `.arrow()`, `COPY … TO` ou traitement par lots (`fetchmany`).
+- Les insertions **ligne à ligne** (`INSERT` répétés) sont lentes : charger par fichier, DataFrame (`CREATE TABLE t AS SELECT * FROM df`) ou `INSERT … SELECT`.
+- `EXPLAIN ANALYZE` pour comprendre une requête lente ; `SUMMARIZE t` pour profiler les colonnes.
+- Un fichier de base unique et **un seul écrivain** : pour de la concurrence en écriture, utiliser un SGBD serveur.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| DataFrames en mémoire/paresseux | pandas, **Polars** (`scan_csv`, `scan_parquet`) |
+| Calcul distribué | Spark (PySpark), Dask, Ray |
+| Transactions multi-utilisateurs | PostgreSQL, MariaDB |
+| Petite base transactionnelle embarquée | SQLite |
+| Entrepôt cloud | BigQuery, Snowflake, ClickHouse |
+| Moteur colonnaire embarqué Arrow | DataFusion (`datafusion`) |
+
+### Comparaisons
+
+| Critère | DuckDB | SQLite | pandas | PostgreSQL |
+|---|---|---|---|---|
+| Orientation | **Analytique (colonnes)** | Transactionnel (lignes) | Analytique (mémoire) | Transactionnel + analytique |
+| Architecture | Embarqué | Embarqué | Bibliothèque | Serveur |
+| Lit CSV/Parquet directement | **Oui** | Non | Oui (chargement complet) | Extensions (FDW) |
+| Données > mémoire | **Oui** (débordement disque) | Oui | **Non** | Oui |
+| Écritures concurrentes | Un écrivain | Un écrivain | Sans objet | **Nombreuses** |
+| Parallélisme | **Multi-cœurs** | Monocœur | Surtout monocœur | Par requête (limité) |
+
+### Références officielles
+
+**Références** : https://duckdb.org/docs/ · https://duckdb.org/docs/api/python/overview · https://duckdb.org/docs/data/csv/overview · https://duckdb.org/docs/data/parquet/overview · https://duckdb.org/docs/guides/securing_duckdb/overview · https://duckdb.org/docs/extensions/overview · https://duckdb.org/docs/sql/introduction
+
+## Module `redis` : Redis (clé-valeur en mémoire)
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://redis.io/docs/latest/). **Exemples exécutés sous Linux avec Python 3.12** contre un **serveur Redis 7 réel** (redis-py).
+
+### Présentation
+
+**Redis** est un serveur de structures de données **en mémoire** : chaînes, **hachages**, **listes**, **ensembles**, **ensembles ordonnés**, **flux** (*streams*), bitmaps, HyperLogLog, géospatial. Très rapide (latence inférieure à la milliseconde), il sert de **cache**, de **magasin de sessions**, de **file de tâches**, de **limiteur de débit**, de **verrou distribué**, de bus de messages (*pub/sub*, flux) et de classement en temps réel. Le client Python officiel est **`redis-py`** (`pip install redis`, `import redis`). Ce n'est **pas** une base SQL : pas de requêtes relationnelles, les données sont adressées par **clé**.
+
+```mermaid
+flowchart LR
+    A[Application Python] -->|redis-py : protocole RESP| R[(Serveur Redis)]
+    R --> M[Données en mémoire]
+    R -->|RDB / AOF| D[(Persistance sur disque)]
+    A -->|pipeline| R
+    A -->|pub/sub| R
+```
+
+### Objectif
+
+Se connecter (mot de passe, ACL, TLS), utiliser chaque **type de données**, poser des **expirations**, regrouper des commandes (**pipeline**, **transactions**), implémenter **cache**, **file de travail**, **limiteur de débit**, **verrou**, **pub/sub** et **flux** avec groupes de consommateurs, tout en respectant les règles de **sécurité** et de **mémoire**.
+
+### Installation
+
+```bash
+pip install redis                  # client (aide : pip install "redis[hiredis]" pour un analyseur C plus rapide)
+```
+
+Serveur : paquet `redis-server` (Linux), image Docker `redis`, Memurai (Windows) ou Redis dans WSL. Le serveur de test ici : Redis 7.0 *(à vérifier selon la version)*.
+
+### Importation
+
+```python
+import redis
+from redis.exceptions import ConnectionError, TimeoutError, ResponseError, WatchError
+```
+
+### Architecture et fonctionnement
+
+#### Connexion
+
+`redis.Redis(host="localhost", port=6379, db=0, password=None, username=None, decode_responses=False, socket_timeout=None, socket_connect_timeout=None, ssl=False, ssl_ca_certs=None, health_check_interval=0, retry=None, client_name=None)` ou `redis.from_url("redis://utilisateur:motdepasse@hote:6379/0")` (`rediss://` : TLS ; `unix:///chemin/redis.sock`).
+
+| Option | Rôle |
+|---|---|
+| `decode_responses=True` | Retourne des `str` au lieu de `bytes` |
+| `socket_timeout`, `socket_connect_timeout` | **Toujours** les définir : sans délai, un serveur injoignable bloque indéfiniment |
+| `ssl`, `ssl_ca_certs`, `ssl_cert_reqs="required"` | TLS avec vérification du certificat |
+| `health_check_interval` | Vérifie périodiquement les connexions inactives |
+| `username` + `password` | Authentification **ACL** (Redis ≥ 6) |
+
+`redis.Redis` utilise un **pool de connexions** interne, **sûr entre threads** : créer **une** instance partagée par processus. Après un `fork`, recréer la connexion.
+
+#### Types de données et usages
+
+| Type | Commandes (Python) | Usage |
+|---|---|---|
+| Chaîne | `set`, `get`, `mset`, `mget`, `incr`, `incrby`, `append`, `getset`, `setnx` | Cache, compteurs, jetons |
+| Hachage | `hset(clé, mapping=…)`, `hget`, `hgetall`, `hincrby`, `hdel`, `hkeys` | Objets (profil, session) |
+| Liste | `lpush`, `rpush`, `lpop`, `rpop`, `blpop`, `brpop`, `lrange`, `llen`, `ltrim` | Files FIFO/LIFO, historiques bornés |
+| Ensemble | `sadd`, `smembers`, `sismember`, `srem`, `sinter`, `sunion`, `scard` | Étiquettes, unicité |
+| Ensemble ordonné | `zadd(clé, {membre: score})`, `zrange(…, withscores=True)`, `zrevrange`, `zincrby`, `zrank`, `zrangebyscore`, `zrem` | Classements, planification par date |
+| Flux | `xadd`, `xread`, `xrange`, `xgroup_create`, `xreadgroup`, `xack`, `xlen`, `xautoclaim` | Journaux d'événements, files fiables |
+| Bits / HLL / géo | `setbit`, `bitcount`, `pfadd`, `pfcount`, `geoadd`, `geosearch` | Présence, cardinalité approchée, proximité |
+
+#### Expiration et éviction
+
+`set(clé, valeur, ex=secondes)`, `expire(clé, s)`, `ttl(clé)` (−1 : sans expiration, −2 : clé absente), `persist`. Si la mémoire (`maxmemory`) est pleine, la politique `maxmemory-policy` décide : `noeviction` (erreurs d'écriture), `allkeys-lru`, `volatile-lru`, `allkeys-lfu`… Pour un **cache**, utiliser `allkeys-lru` ; pour des **données à conserver**, `noeviction`.
+
+#### Persistance
+
+**RDB** (instantanés périodiques) et **AOF** (journal des écritures, `appendonly yes`, `appendfsync everysec`). Sans persistance, un redémarrage **efface** les données. Redis n'est pas par défaut une base **durable** : les écritures récentes peuvent être perdues lors d'un incident.
+
+#### Erreurs
+
+`redis.exceptions.ConnectionError` (serveur injoignable), `TimeoutError`, `AuthenticationError`, `ResponseError` (commande invalide, type incorrect `WRONGTYPE`, `OOM`, `NOAUTH`), `WatchError` (transaction optimiste en conflit), `BusyLoadingError`, `ReadOnlyError` (réplica).
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `redis.Redis`, `redis.from_url`, `redis.ConnectionPool`, `redis.asyncio.Redis` | Clients synchrone/asynchrone et pools |
+| Commandes génériques | `ping`, `info`, `dbsize`, `keys` (**éviter**), `scan_iter(match=, count=)`, `exists`, `delete`, `unlink`, `type`, `rename`, `expire`, `ttl`, `persist`, `object`, `memory_usage`, `config_get`, `client_list`, `slowlog_get` |
+| `pipeline(transaction=True)` | Envoi groupé ; transaction `MULTI/EXEC` ; `watch(clé)` pour le verrouillage optimiste |
+| `pubsub()` | `subscribe`, `psubscribe`, `get_message`, `listen`, `publish` |
+| `register_script(lua)` | Script Lua atomique (`script(keys=[…], args=[…])`) |
+| `lock(nom, timeout, blocking_timeout)` | Verrou distribué simple (`with`) |
+| `json()`, `ft()`, `ts()`, `bf()` | Modules Redis Stack (JSON, recherche, séries temporelles, Bloom) |
+
+### Explication individuelle de chaque API
+
+#### Connexion et commandes de base
+
+```python
+import redis
+
+r = redis.Redis(host="127.0.0.1", port=6379, db=0, decode_responses=True,
+                socket_timeout=2, socket_connect_timeout=2)
+print(r.ping())                                            # True
+r.set("greeting", "bonjour", ex=30)                        # expire dans 30 s
+print(r.get("greeting"), r.ttl("greeting"))
+r.set("compteur", 0)
+print(r.incr("compteur"), r.incrby("compteur", 10))        # 1 11 : atomique, sans condition de course
+print(r.get("absent"))                                     # None
+print(r.set("verrou", "x", nx=True, ex=5), r.set("verrou", "y", nx=True, ex=5))   # True None : « seulement si absente »
+```
+
+`SET … NX EX` est l'instruction atomique de base d'un verrou ou d'une déduplication. Les nombres sont stockés en texte ; `incr` convertit et incrémente **atomiquement**.
+
+#### Hachages, listes, ensembles
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+r.delete("user:1", "taches", "tags")
+r.hset("user:1", mapping={"nom": "Ada", "ville": "Londres", "visites": 0})
+r.hincrby("user:1", "visites", 1)
+print(r.hgetall("user:1"))
+
+r.rpush("taches", "a", "b", "c")                           # file FIFO : rpush + lpop
+print(r.lpop("taches"), r.lrange("taches", 0, -1), r.llen("taches"))
+
+r.sadd("tags", "python", "redis", "python")
+print(sorted(r.smembers("tags")), r.sismember("tags", "redis"))
+```
+
+#### Ensembles ordonnés : classement
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+r.delete("scores")
+r.zadd("scores", {"ada": 120, "alan": 95, "grace": 140})
+r.zincrby("scores", 30, "alan")
+print(r.zrevrange("scores", 0, 2, withscores=True))        # [('grace', 140.0), ('alan', 125.0), ('ada', 120.0)]
+print(r.zrevrank("scores", "ada"))                         # 2 (rang à partir de 0)
+```
+
+#### Parcours sûr des clés : `SCAN`
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+for i in range(5):
+    r.set(f"cache:page:{i}", "x")
+trouvees = sorted(r.scan_iter(match="cache:page:*", count=100))
+print(trouvees)
+r.delete(*trouvees)                                        # nettoyage par lots
+```
+
+`KEYS *` **bloque** le serveur tant qu'il parcourt tout l'espace de clés : **interdit en production** ; `SCAN` (via `scan_iter`) est incrémental.
+
+#### Pipeline et transaction
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+pipe = r.pipeline(transaction=True)                        # MULTI ... EXEC : atomique
+pipe.set("a", 1)
+pipe.incr("a")
+pipe.get("a")
+print(pipe.execute())                                      # [True, 2, '2']
+
+pipe = r.pipeline(transaction=False)                       # simple regroupement (moins d'allers-retours)
+for i in range(1000):
+    pipe.set(f"lot:{i}", i)
+pipe.execute()
+```
+
+#### Verrouillage optimiste (`WATCH`)
+
+```python
+import redis
+from redis.exceptions import WatchError
+
+r = redis.Redis(decode_responses=True)
+r.set("solde", 100)
+
+
+def retirer(montant):
+    with r.pipeline() as pipe:
+        while True:
+            try:
+                pipe.watch("solde")                        # surveille la clé
+                solde = int(pipe.get("solde"))
+                if solde < montant:
+                    pipe.unwatch()
+                    raise ValueError("solde insuffisant")
+                pipe.multi()                               # début de la transaction
+                pipe.set("solde", solde - montant)
+                pipe.execute()                             # WatchError si « solde » a changé entre-temps
+                return solde - montant
+            except WatchError:
+                continue                                   # conflit : relire et recommencer
+
+
+print(retirer(30))                                         # 70
+```
+
+#### Script Lua atomique (limiteur de débit)
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+LIMITEUR = r.register_script("""
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+if n > tonumber(ARGV[2]) then return 0 end
+return 1
+""")
+
+
+def autorise(client, fenetre=10, maximum=3):
+    return LIMITEUR(keys=[f"rate:{client}"], args=[fenetre, maximum]) == 1
+
+
+r.delete("rate:alice")
+print([autorise("alice") for _ in range(5)])               # [True, True, True, False, False]
+```
+
+L'exécution d'un script est **atomique** : aucune autre commande ne s'intercale. Les clés manipulées doivent être déclarées dans `keys=[…]` (compatibilité avec la répartition en grappe).
+
+#### Publication / abonnement
+
+```python
+import threading
+import time
+
+import redis
+
+r = redis.Redis(decode_responses=True)
+recu = []
+
+
+def ecouteur():
+    p = r.pubsub(ignore_subscribe_messages=True)
+    p.subscribe("alertes")
+    for message in p.listen():
+        recu.append(message["data"])
+        if message["data"] == "fin":
+            break
+
+
+t = threading.Thread(target=ecouteur)
+t.start()
+time.sleep(0.3)
+r.publish("alertes", "disque plein")
+r.publish("alertes", "fin")
+t.join()
+print(recu)                                                # ['disque plein', 'fin']
+```
+
+Pub/sub est du **« tire et oublie »** : un abonné absent perd les messages. Pour une livraison fiable : **flux** (ci-dessous).
+
+#### Flux et groupes de consommateurs
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+r.delete("evenements")
+for n in range(3):
+    r.xadd("evenements", {"type": "connexion", "n": n}, maxlen=1000, approximate=True)    # journal borné
+r.xgroup_create("evenements", "traitement", id="0", mkstream=True)
+
+for flux, messages in r.xreadgroup("traitement", "travailleur-1", {"evenements": ">"}, count=10):
+    for identifiant, champs in messages:
+        print(identifiant, champs)
+        r.xack("evenements", "traitement", identifiant)           # accusé de réception : sinon relivré
+print(r.xpending("evenements", "traitement")["pending"])          # 0
+```
+
+Les messages non acquittés restent « en attente » et peuvent être **repris** (`xautoclaim`) par un autre consommateur si le premier tombe : c'est ce qui rend les flux **fiables**.
+
+#### Verrou distribué simple
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+with r.lock("verrou:sauvegarde", timeout=10, blocking_timeout=2) as verrou:     # TimeoutError si non obtenu en 2 s
+    print("section critique, verrou détenu :", verrou.locked())
+print(r.exists("verrou:sauvegarde"))                              # 0 : libéré à la sortie
+```
+
+Ce verrou convient pour **un seul** serveur Redis. Pour des garanties fortes en environnement distribué (réplication, bascule), voir les limites de Redlock et préférer une base à transactions ou un service de coordination (etcd, ZooKeeper).
+
+#### Asynchrone
+
+```python
+import asyncio
+
+import redis.asyncio as aioredis
+
+
+async def principal():
+    r = aioredis.Redis(decode_responses=True)
+    await r.set("async:cle", "valeur")
+    print(await r.get("async:cle"))
+    await r.aclose()
+
+
+asyncio.run(principal())
+```
+
+### Exemples pratiques
+
+#### 1. Cache avec expiration (*cache-aside*)
+
+```python
+import json
+import time
+
+import redis
+
+r = redis.Redis(decode_responses=True)
+appels = {"n": 0}
+
+
+def lire_en_base(identifiant):
+    appels["n"] += 1
+    time.sleep(0.05)                                            # simule une requête lente
+    return {"id": identifiant, "nom": f"produit-{identifiant}"}
+
+
+def obtenir(identifiant, ttl=60):
+    cle = f"cache:produit:{identifiant}"
+    valeur = r.get(cle)
+    if valeur is not None:
+        return json.loads(valeur)
+    donnees = lire_en_base(identifiant)
+    r.set(cle, json.dumps(donnees), ex=ttl)                     # expiration obligatoire : le cache ne grossit pas indéfiniment
+    return donnees
+
+
+r.delete("cache:produit:7")
+obtenir(7); obtenir(7); obtenir(7)
+print("lectures en base :", appels["n"])                        # 1
+```
+
+Invalider (`delete`) la clé à chaque **modification** de la donnée source ; sinon des valeurs périmées subsistent jusqu'à l'expiration.
+
+#### 2. File de travail avec reprise (liste + file de traitement)
+
+```python
+import redis
+
+r = redis.Redis(decode_responses=True)
+r.delete("file:taches", "file:encours")
+for n in range(3):
+    r.rpush("file:taches", f"tache-{n}")
+
+while (tache := r.lmove("file:taches", "file:encours", "LEFT", "RIGHT")):     # déplace atomiquement
+    print("traitement de", tache)
+    r.lrem("file:encours", 1, tache)                                          # terminé : retire de « en cours »
+print("restantes :", r.llen("file:taches"), "| en cours :", r.llen("file:encours"))
+```
+
+Si le travailleur plante, la tâche reste dans `file:encours` et peut être **remise en file** par un superviseur : contrairement à un simple `lpop`, rien n'est perdu.
+
+#### 3. Sessions Web (hachage + expiration glissante)
+
+```python
+import secrets
+
+import redis
+
+r = redis.Redis(decode_responses=True)
+DUREE = 1800
+
+
+def creer_session(utilisateur):
+    sid = secrets.token_urlsafe(32)                            # identifiant imprévisible
+    cle = f"session:{sid}"
+    r.hset(cle, mapping={"utilisateur": utilisateur, "role": "membre"})
+    r.expire(cle, DUREE)
+    return sid
+
+
+def lire_session(sid):
+    cle = f"session:{sid}"
+    donnees = r.hgetall(cle)
+    if donnees:
+        r.expire(cle, DUREE)                                   # expiration glissante : prolongée à chaque usage
+    return donnees
+
+
+sid = creer_session("ada")
+print(lire_session(sid), r.ttl(f"session:{sid}") > 0)
+```
+
+### Cas d'utilisation réels
+
+Cache de pages et de requêtes, sessions utilisateur, files de tâches (Celery, RQ, Sidekiq-like), limitation de débit d'API, verrous, classements et compteurs temps réel, diffusion d'événements (flux, pub/sub), déduplication, géolocalisation de proximité, jetons à usage unique.
+
+### Spécificités Windows
+
+Redis n'a **pas de version officielle native** pour Windows : utiliser **WSL2**, Docker, **Memurai** (compatible Redis, commercial) ou un service distant. `redis-py` fonctionne normalement sous Windows ; sockets Unix indisponibles (utiliser TCP).
+
+### Spécificités Linux
+
+- Paquet `redis-server` ; service `redis-server` (`systemctl`) ; configuration `/etc/redis/redis.conf` (`bind`, `protected-mode`, `requirepass`/ACL, `maxmemory`, `appendonly`, `save`).
+- Socket Unix : `unixsocket /run/redis/redis-server.sock` ; `redis.Redis(unix_socket_path=…)` (plus rapide en local).
+- Réglages noyau recommandés : `vm.overcommit_memory=1`, désactiver *Transparent Huge Pages* ; limite de descripteurs (`ulimit -n`).
+- Outils : `redis-cli`, `redis-cli --bigkeys`, `MONITOR` (**coûteux**), `SLOWLOG`.
+
+### Sécurité
+
+1. **Ne jamais exposer Redis sur Internet** : `bind 127.0.0.1` (ou réseau privé), pare-feu, `protected-mode yes` ; un Redis ouvert est compromis en quelques minutes (écriture de fichiers via `CONFIG SET dir`, exécution de code).
+2. **Authentification** : ACL par utilisateur avec droits minimaux (`ACL SETUSER appli on >mot_de_passe ~cache:* +get +set +expire -@dangerous`) ; mot de passe long et aléatoire.
+3. **TLS** : `rediss://` avec `ssl_ca_certs` et vérification du certificat ; chiffrement en transit entre applications et serveur.
+4. **Commandes dangereuses** : `FLUSHALL`, `FLUSHDB`, `CONFIG`, `KEYS`, `DEBUG`, `SHUTDOWN`, `EVAL` à restreindre par ACL (`-@dangerous`) ou renommer.
+5. **Secrets dans les clés/valeurs** : Redis n'est pas chiffré au repos ; ne pas y stocker de mots de passe en clair ; durée de vie courte pour les jetons.
+6. **Injection de clés** : ne pas construire de noms de clés à partir d'entrées brutes sans validation (préfixe fixe, caractères autorisés) : un utilisateur pourrait lire ou écraser la clé d'un autre.
+7. **Données non fiables** : ne pas désérialiser avec `pickle` des valeurs lues dans Redis (exécution de code) ; préférer JSON.
+8. **Mémoire** : définir `maxmemory` et une politique d'éviction ; surveiller pour éviter un déni de service par remplissage.
+
+### Performance
+
+- **Pipeline** pour regrouper des commandes (jusqu'à des dizaines de fois plus de débit) ; `MGET`/`MSET`, `HMGET` ; scripts Lua pour des séquences atomiques.
+- Un seul **pool** partagé ; `hiredis` accélère l'analyse des réponses.
+- Éviter les très grosses valeurs (> 1 Mo) et les structures géantes (clés « énormes ») ; `UNLINK` (suppression asynchrone) plutôt que `DEL` pour de grosses clés.
+- Ne pas utiliser `KEYS`, `SMEMBERS` sur de très grands ensembles (`SSCAN`), `LRANGE 0 -1` sur de longues listes.
+- Latence réseau : serveur proche de l'application ; socket Unix en local.
+- Monothread pour l'exécution des commandes : une commande lente bloque les autres (`SLOWLOG GET`).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Cache local au processus | `functools.lru_cache`, `cachetools`, `diskcache` |
+| Cache distribué simple | Memcached (`pymemcache`) |
+| Files de messages fiables | RabbitMQ (`pika`), Kafka (`confluent-kafka`), NATS, Redis Streams |
+| Compatible Redis, multi-thread | Valkey (fork communautaire de Redis), KeyDB, Dragonfly, Garnet |
+| Base de données persistante | PostgreSQL, MongoDB |
+| Clé-valeur embarqué | `shelve`, `dbm`, SQLite, LMDB |
+| Tâches asynchrones | Celery, RQ, Dramatiq, Arq |
+
+### Comparaisons
+
+| Critère | Redis | Memcached | SQLite | PostgreSQL |
+|---|---|---|---|---|
+| Modèle | Structures de données | Clé-valeur (chaînes) | Relationnel | Relationnel |
+| Persistance | Optionnelle (RDB/AOF) | Aucune | **Oui** | **Oui** |
+| Types riches, atomicité | **Oui** | Non | SQL | SQL |
+| Latence | **Très faible** | **Très faible** | Faible (local) | Faible à moyenne |
+| Usage idéal | Cache, files, temps réel | Cache simple | Données locales | Données de référence |
+
+| Mécanisme de messagerie | Livraison | Historique |
+|---|---|---|
+| Pub/sub | Au plus une fois, **sans** mémoire | Non |
+| Liste (`LMOVE`) | Au moins une fois, par file | Jusqu'au traitement |
+| Flux + groupes | Au moins une fois, **accusés**, reprise | **Oui** (journal borné) |
+
+### Références officielles
+
+**Références** : https://redis.io/docs/latest/ · https://redis-py.readthedocs.io/ · https://redis.io/docs/latest/commands/ · https://redis.io/docs/latest/operate/oss_and_stack/management/security/ · https://redis.io/docs/latest/develop/data-types/streams/ · https://redis.io/docs/latest/develop/interact/transactions/ · https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/
+
+## Module `pymongo` : MongoDB (base documentaire)
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://pymongo.readthedocs.io/). **Simulé** avec `mongomock` (pas de serveur MongoDB réel) : voir la rubrique Installation pour le détail.
+
+### Présentation
+
+**MongoDB** est une base **NoSQL orientée documents** : les données sont des **documents** semblables à du JSON (format **BSON**), regroupés en **collections** (équivalent des tables), sans schéma imposé : deux documents d'une même collection peuvent avoir des champs différents, imbriqués (sous-documents, tableaux). **`pymongo`** (`pip install pymongo`, `import pymongo`) est le **pilote officiel** : les documents sont des **dictionnaires Python**, les requêtes des dictionnaires (`{"age": {"$gt": 30}}`). MongoDB convient aux données **hétérogènes ou hiérarchiques**, à l'évolution rapide du modèle, aux volumes importants avec **répartition** (*sharding*), aux journaux et catalogues ; une base relationnelle reste préférable quand les **jointures** et l'intégrité référentielle dominent.
+
+```mermaid
+flowchart LR
+    A[Application Python : dict] -->|pymongo : BSON| S[(Serveur MongoDB)]
+    S --> DB[Base]
+    DB --> C1[Collection clients]
+    DB --> C2[Collection commandes]
+    C1 --> D[Documents BSON : champs, tableaux, sous-documents]
+```
+
+### Objectif
+
+Se connecter (authentification, TLS, Atlas), **créer, lire, modifier, supprimer** des documents, filtrer avec les opérateurs de requête, **agréger** (pipeline), indexer (unique, TTL), gérer les **erreurs** et la **sécurité** (injection d'opérateurs, authentification activée), choisir entre documents imbriqués et références.
+
+### Installation
+
+```bash
+pip install pymongo                      # pilote synchrone officiel (inclut bson)
+pip install "pymongo[srv]"               # inutile depuis PyMongo 4 pour mongodb+srv (dnspython est une dépendance)
+pip install "pymongo[encryption]"        # chiffrement des champs côté client (facultatif)
+```
+
+Le **serveur** s'installe séparément (MongoDB Community, Docker `mongo`, MongoDB Atlas dans le nuage). Les exemples ci-dessous ont été vérifiés avec **`mongomock`** (simulateur en mémoire), **pas** avec un vrai serveur MongoDB (indisponible dans l'environnement de test) : les transactions, les *change streams* et `bulk_write` (incompatible avec la version récente de PyMongo dans le simulateur) n'ont donc pas été exécutés.
+
+### Importation
+
+```python
+import pymongo
+from pymongo import MongoClient, ASCENDING, DESCENDING, ReturnDocument
+from pymongo.errors import PyMongoError, DuplicateKeyError, ServerSelectionTimeoutError, OperationFailure
+from bson import ObjectId
+```
+
+### Architecture et fonctionnement
+
+#### Connexion
+
+```text
+mongodb://utilisateur:motdepasse@hote1:27017,hote2:27017/base?replicaSet=rs0&authSource=admin&tls=true&retryWrites=true
+mongodb+srv://utilisateur:motdepasse@cluster0.exemple.mongodb.net/base      (Atlas : DNS SRV, TLS activé)
+```
+
+`MongoClient(uri, serverSelectionTimeoutMS=5000, connectTimeoutMS=…, socketTimeoutMS=…, maxPoolSize=100, tz_aware=True, appname="…")`. **Un seul `MongoClient` par processus** (sûr entre threads, gère un **pool**) ; recréer après un `fork`. La connexion est **paresseuse** : les erreurs de connexion n'apparaissent qu'à la première opération (utiliser `client.admin.command("ping")` pour tester). Les identifiants dans l'URI doivent être **encodés** : `urllib.parse.quote_plus(mot_de_passe)`.
+
+#### Modèle de données
+
+| Concept relationnel | MongoDB |
+|---|---|
+| Base de données | Base (`client["app"]`) |
+| Table | Collection (`db["clients"]`) |
+| Ligne | Document (`dict`) |
+| Colonne | Champ |
+| Clé primaire | **`_id`** (unique ; `ObjectId` généré automatiquement si absent) |
+| Jointure | `$lookup` (agrégation) ou **imbrication** / références manuelles |
+| Index | Index (simple, composé, unique, TTL, texte, géospatial) |
+
+**Imbriquer** (adresse dans le client, lignes dans la commande) quand les données sont lues ensemble ; **référencer** (`client_id`) quand elles grossissent sans limite ou sont partagées. Un document ne dépasse pas **16 Mo**.
+
+#### Opérateurs de requête et de mise à jour
+
+| Catégorie | Opérateurs |
+|---|---|
+| Comparaison | `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte`, `$in`, `$nin` |
+| Logique | `$and`, `$or`, `$not`, `$nor` |
+| Éléments / tableaux | `$exists`, `$type`, `$all`, `$elemMatch`, `$size` |
+| Texte / expression | `$regex`, `$text`, `$expr` |
+| Mise à jour | `$set`, `$unset`, `$inc`, `$mul`, `$min`, `$max`, `$rename`, `$push`, `$pull`, `$addToSet`, `$pop`, `$currentDate` |
+| Agrégation (étapes) | `$match`, `$group`, `$project`, `$sort`, `$limit`, `$skip`, `$unwind`, `$lookup`, `$count`, `$addFields`, `$facet`, `$merge`, `$out` |
+
+#### Erreurs
+
+`pymongo.errors.PyMongoError` (base) ; `ConnectionFailure`, `ServerSelectionTimeoutError` (serveur introuvable), `NetworkTimeout`, `OperationFailure` (échec côté serveur : authentification, droits, requête invalide ; `e.code`), `DuplicateKeyError` (code 11000), `BulkWriteError` (`e.details`), `WriteError`, `WriteConcernError`, `ExecutionTimeout`, `InvalidOperation`, `bson.errors.InvalidId`.
+
+### API complète et inventaire
+
+| API | Rôle |
+|---|---|
+| `MongoClient`, `client.list_database_names()`, `client.drop_database()`, `client.start_session()`, `client.close()` | Client |
+| `db.list_collection_names()`, `db.create_collection(nom, validator=…)`, `db.command(…)` | Base |
+| `coll.insert_one(doc)`, `insert_many(docs, ordered=True)` | Création (`inserted_id`, `inserted_ids`) |
+| `coll.find(filtre, projection)`, `find_one(filtre)` | Lecture (curseur : `.sort`, `.limit`, `.skip`, `.max_time_ms`, `.batch_size`) |
+| `coll.count_documents(filtre)`, `estimated_document_count()`, `distinct(champ, filtre)` | Comptage |
+| `coll.update_one(f, maj, upsert=False)`, `update_many`, `replace_one` | Modification (`matched_count`, `modified_count`, `upserted_id`) |
+| `coll.find_one_and_update(f, maj, return_document=ReturnDocument.AFTER)`, `find_one_and_delete`, `find_one_and_replace` | Opérations atomiques avec retour |
+| `coll.delete_one(f)`, `delete_many(f)` | Suppression (`deleted_count`) |
+| `coll.bulk_write([InsertOne, UpdateOne, DeleteOne, ReplaceOne…])` | Écritures en lot |
+| `coll.aggregate(pipeline)` | Agrégation |
+| `coll.create_index(clés, unique=, expireAfterSeconds=, name=)`, `list_indexes()`, `drop_index()` | Index |
+| `coll.watch(pipeline)` | Flux de changements (jeu de réplicas requis) |
+| `session.start_transaction()`, `with_transaction(fn)` | Transactions multi-documents (jeu de réplicas requis) |
+| `bson.ObjectId`, `bson.json_util.dumps/loads`, `bson.Binary`, `bson.Decimal128` | Types BSON, sérialisation JSON étendue |
+| `pymongo.AsyncMongoClient` | Client asynchrone intégré (PyMongo ≥ 4.9) *(à vérifier)* ; **Motor** est l'ancienne solution |
+
+### Explication individuelle de chaque API
+
+#### Connexion et vérification
+
+```python
+from pymongo import MongoClient
+from pymongo.errors import ServerSelectionTimeoutError
+
+client = MongoClient("mongodb://127.0.0.1:27017", serverSelectionTimeoutMS=2000)
+try:
+    client.admin.command("ping")
+    print("connecté")
+except ServerSelectionTimeoutError as e:
+    print("serveur MongoDB injoignable :", type(e).__name__)
+db = client["boutique"]                                    # créée à la première écriture
+clients = db["clients"]
+```
+
+#### Insertion
+
+```python
+import datetime as dt
+
+from pymongo import MongoClient
+
+clients = MongoClient()["boutique"]["clients"]             # (exemple de syntaxe : un serveur est requis)
+r = clients.insert_one({"nom": "Ada", "email": "ada@exemple.fr", "age": 36,
+                        "adresse": {"ville": "Londres", "pays": "GB"},
+                        "tags": ["vip", "newsletter"], "inscrit": dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc)})
+print(r.inserted_id)                                       # ObjectId('…')
+r = clients.insert_many([{"nom": "Alan", "email": "alan@exemple.fr", "age": 41, "tags": ["newsletter"]},
+                         {"nom": "Grace", "email": "grace@exemple.fr", "age": 85, "tags": []}])
+print(len(r.inserted_ids))                                 # 2
+```
+
+Les `datetime` doivent être **conscients du fuseau** (`tzinfo=UTC`) : MongoDB stocke en UTC ; avec `tz_aware=False` (défaut), les dates reviennent **sans** fuseau.
+
+#### Lecture, filtres, projection, tri, pagination
+
+```python
+for c in clients.find({"age": {"$gte": 30}, "tags": "newsletter"},          # tableau contient « newsletter »
+                      {"_id": 0, "nom": 1, "age": 1}).sort("age", -1).limit(5):
+    print(c)
+print(clients.find_one({"email": "ada@exemple.fr"})["adresse"]["ville"])
+print(clients.count_documents({"adresse.pays": "GB"}))                       # notation pointée pour les sous-documents
+print(clients.distinct("tags"))
+```
+
+`find` retourne un **curseur** paresseux ; `list(curseur)` charge tout. La projection `{"champ": 1}` limite les champs transmis ; **ne pas mélanger** inclusions et exclusions (hors `_id`).
+
+#### Mise à jour
+
+```python
+r = clients.update_one({"email": "alan@exemple.fr"}, {"$set": {"ville": "Cambridge"}, "$inc": {"age": 1}})
+print(r.matched_count, r.modified_count)                   # 1 1
+clients.update_one({"email": "nouveau@exemple.fr"}, {"$setOnInsert": {"nom": "Nouveau"}, "$set": {"age": 20}}, upsert=True)
+clients.update_many({"tags": "newsletter"}, {"$addToSet": {"tags": "promo"}})
+from pymongo import ReturnDocument
+apres = clients.find_one_and_update({"email": "ada@exemple.fr"}, {"$inc": {"age": 1}}, return_document=ReturnDocument.AFTER)
+print(apres["age"])                                        # lecture et modification atomiques
+```
+
+**Toujours** utiliser un opérateur (`$set`…) avec `update_*` : un document sans opérateur est refusé par `update_one` (il **remplacerait** tout le document avec `replace_one`).
+
+#### Suppression
+
+```python
+print(clients.delete_one({"email": "nouveau@exemple.fr"}).deleted_count)       # 1
+print(clients.delete_many({"age": {"$lt": 18}}).deleted_count)                 # 0
+```
+
+`delete_many({})` **vide la collection** : relire le filtre avant d'exécuter.
+
+#### Index et unicité
+
+```python
+from pymongo import ASCENDING
+from pymongo.errors import DuplicateKeyError
+
+clients.create_index([("email", ASCENDING)], unique=True, name="uniq_email")
+try:
+    clients.insert_one({"nom": "Doublon", "email": "ada@exemple.fr"})
+except DuplicateKeyError as e:
+    print("e-mail déjà pris, code", e.code)                      # 11000 ; e.details contient « keyValue » avec un vrai serveur
+
+db["sessions"].create_index("expire_le", expireAfterSeconds=0)                 # index TTL : suppression automatique
+```
+
+Un index **TTL** supprime les documents quand le champ date (UTC) est passé ; la purge a lieu environ **chaque minute**.
+
+#### Agrégation
+
+```python
+pipeline = [
+    {"$match": {"age": {"$gte": 18}}},
+    {"$unwind": {"path": "$tags", "preserveNullAndEmptyArrays": False}},
+    {"$group": {"_id": "$tags", "n": {"$sum": 1}, "age_moyen": {"$avg": "$age"}}},
+    {"$sort": {"n": -1}},
+    {"$limit": 5},
+]
+for ligne in clients.aggregate(pipeline):
+    print(ligne)
+```
+
+Placer **`$match` et `$sort`** en début de pipeline (index utilisables) ; `$lookup` (jointure) coûte cher et ne remplace pas un bon modèle de données.
+
+#### Écritures en lot
+
+```python
+from pymongo import InsertOne, UpdateOne, DeleteOne
+
+resultat = clients.bulk_write([
+    InsertOne({"nom": "Linus", "email": "linus@exemple.fr", "age": 55}),
+    UpdateOne({"email": "grace@exemple.fr"}, {"$set": {"vip": True}}),
+    DeleteOne({"email": "linus@exemple.fr"}),
+], ordered=True)
+print(resultat.inserted_count, resultat.modified_count, resultat.deleted_count)
+```
+
+#### Transactions (jeu de réplicas requis)
+
+```python
+from pymongo import MongoClient
+
+client = MongoClient("mongodb://hote1,hote2,hote3/?replicaSet=rs0")
+def virement(session):
+    comptes = client["banque"]["comptes"]
+    comptes.update_one({"_id": "A"}, {"$inc": {"solde": -50}}, session=session)
+    comptes.update_one({"_id": "B"}, {"$inc": {"solde": 50}}, session=session)
+
+with client.start_session() as session:
+    session.with_transaction(virement)                      # rejoue automatiquement sur erreur transitoire
+```
+
+Un **serveur autonome** ne supporte pas les transactions multi-documents. Une écriture sur **un seul document** est toujours atomique : un bon modèle (imbrication) évite souvent d'en avoir besoin.
+
+#### Types BSON et JSON
+
+```python
+from bson import ObjectId, json_util
+
+oid = ObjectId()
+print(oid.generation_time, ObjectId.is_valid(str(oid)))
+document = {"_id": oid, "quand": __import__("datetime").datetime.now(__import__("datetime").timezone.utc)}
+texte = json_util.dumps(document)                          # JSON étendu : {"$oid": …}, {"$date": …}
+print(json_util.loads(texte)["_id"] == oid)                # True
+```
+
+`json.dumps` échoue sur `ObjectId` et `datetime` : utiliser `bson.json_util` ou convertir (`str(oid)`).
+
+### Exemples pratiques
+
+#### 1. Dépôt (*repository*) avec validation et index
+
+```python
+from datetime import datetime, timezone
+
+from pymongo import ASCENDING, MongoClient, ReturnDocument
+from pymongo.errors import DuplicateKeyError
+
+
+class DepotClients:
+    CHAMPS_MODIFIABLES = {"nom", "age", "tags"}
+
+    def __init__(self, base):
+        self.col = base["clients"]
+        self.col.create_index([("email", ASCENDING)], unique=True)
+
+    def creer(self, email, nom, age):
+        doc = {"email": email.strip().lower(), "nom": nom, "age": int(age), "tags": [], "cree": datetime.now(timezone.utc)}
+        try:
+            return str(self.col.insert_one(doc).inserted_id)
+        except DuplicateKeyError:
+            raise ValueError("e-mail déjà utilisé") from None
+
+    def modifier(self, email, **champs):
+        interdits = set(champs) - self.CHAMPS_MODIFIABLES
+        if interdits:
+            raise ValueError(f"champs non modifiables : {sorted(interdits)}")     # liste blanche
+        return self.col.find_one_and_update({"email": email.strip().lower()}, {"$set": champs}, return_document=ReturnDocument.AFTER)
+
+
+import mongomock
+depot = DepotClients(mongomock.MongoClient()["boutique"])      # remplacer par MongoClient(...)["boutique"] en production
+depot.creer("Ada@Exemple.fr", "Ada", 36)
+print(depot.modifier("ada@exemple.fr", age=37)["age"])
+try:
+    depot.creer("ada@exemple.fr", "Autre", 20)
+except ValueError as e:
+    print(e)
+```
+
+#### 2. Se prémunir de l'injection d'opérateurs
+
+```python
+import json
+
+# Corps de requête JSON reçu d'un client non fiable :
+requete = json.loads('{"email": "ada@exemple.fr", "mot_de_passe": {"$ne": null}}')
+
+# MAUVAIS : le dictionnaire est transmis tel quel -> {"$ne": null} est interprété comme un opérateur
+# utilisateur = db["utilisateurs"].find_one(requete)          # contourne le contrôle du mot de passe !
+
+
+def texte_uniquement(valeur, nom):
+    if not isinstance(valeur, str):
+        raise ValueError(f"{nom} doit être une chaîne")
+    return valeur
+
+
+email = texte_uniquement(requete["email"], "email")
+try:
+    mot_de_passe = texte_uniquement(requete["mot_de_passe"], "mot_de_passe")
+except ValueError as e:
+    print("refusé :", e)
+```
+
+Les opérateurs commencent par **`$`** ; une entrée utilisateur **ne doit jamais** pouvoir fournir un dictionnaire là où une valeur simple est attendue. Valider les **types** (schéma `pydantic`, `jsonschema`) avant de construire la requête, et ne comparer un mot de passe que **haché** (`argon2`, `bcrypt`), jamais en clair dans la requête.
+
+#### 3. Fenêtre glissante avec index TTL (jetons expirants)
+
+```python
+from datetime import datetime, timedelta, timezone
+
+from pymongo import MongoClient
+
+jetons = MongoClient()["app"]["jetons"]                     # (syntaxe : un serveur est requis)
+jetons.create_index("expire_le", expireAfterSeconds=0)
+jetons.insert_one({"_id": "abc123", "utilisateur": "ada",
+                   "expire_le": datetime.now(timezone.utc) + timedelta(minutes=15)})
+```
+
+### Cas d'utilisation réels
+
+Catalogues produits, profils utilisateurs, gestion de contenus (CMS), journaux et événements, données IoT, systèmes avec schémas évolutifs, prototypage rapide, agrégation de données hétérogènes, bases géospatiales (index `2dsphere`).
+
+### Spécificités Windows
+
+Installation par l'installateur MSI (service Windows `MongoDB`) ; données dans `C:\Program Files\MongoDB\Server\<v>\data` ; configuration `mongod.cfg` ; connexion `mongodb://127.0.0.1:27017`. Les URI `mongodb+srv://` exigent un résolveur DNS fonctionnel.
+
+### Spécificités Linux
+
+Dépôt officiel MongoDB (non inclus dans les dépôts Ubuntu récents) ou Docker ; service `mongod` (`systemctl`) ; configuration `/etc/mongod.conf` (`net.bindIp`, `security.authorization: enabled`, `storage.dbPath`) ; journaux `/var/log/mongodb/mongod.log` ; limites système (`ulimit -n`, désactivation des *Transparent Huge Pages*) ; sauvegardes `mongodump`/`mongorestore`.
+
+### Sécurité
+
+1. **Activer l'authentification** (`security.authorization: enabled`) : par défaut, une installation manuelle **n'exige pas de mot de passe** ; créer d'abord un administrateur, puis des comptes applicatifs aux **rôles minimaux** (`readWrite` sur une base).
+2. **Ne pas exposer** le port 27017 : `bindIp: 127.0.0.1` ou réseau privé, pare-feu, VPN ; des milliers de bases ouvertes ont été rançonnées.
+3. **TLS** : `tls=true` avec certificat vérifié ; chiffrement au repos (WiredTiger, KMS) selon l'édition.
+4. **Injection d'opérateurs** : valider les types (chaînes, entiers) des entrées ; rejeter les clés commençant par `$` ou contenant `.` ; ne jamais passer un corps JSON brut à `find`.
+5. **JavaScript côté serveur** (`$where`, `mapReduce`, `$function`) : **désactiver** (`security.javascriptEnabled: false`) ; ne pas construire de code JavaScript avec des entrées.
+6. **Secrets** : identifiants dans l'environnement ou un coffre ; `quote_plus` sur les identifiants de l'URI ; ne pas journaliser l'URI complète.
+7. **Validation de schéma** côté serveur (`$jsonSchema` via `create_collection(validator=…)`) : garde-fou contre des documents malformés.
+8. **Sauvegardes** testées et chiffrées ; **journal d'audit** (édition Enterprise/Atlas) pour les opérations sensibles.
+
+### Performance
+
+- **Index** sur les champs filtrés et triés ; index composés dans l'ordre **égalité, tri, intervalle** ; `explain("executionStats")` ; éviter les analyses de collection (`COLLSCAN`).
+- **Projection** : ne lire que les champs utiles ; `batch_size`, itération du curseur pour de gros résultats.
+- **Écritures en lot** (`insert_many`, `bulk_write`) ; `ordered=False` pour paralléliser.
+- Un **seul** `MongoClient` ; `maxPoolSize` adapté.
+- **Pagination par clé** (`_id > dernier`) plutôt que `skip` élevé.
+- Documents de taille **raisonnable** ; ne pas laisser un tableau croître sans borne (`$push` avec `$slice`, ou collection séparée).
+- `$lookup` en cascade et agrégations non indexées : coûteux ; dénormaliser ce qui est lu ensemble.
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Asynchrone | `pymongo.AsyncMongoClient` (ou Motor) |
+| Mapping objets-documents | `mongoengine`, `beanie` (asynchrone, Pydantic), `odmantic` |
+| Compatibilité MongoDB sur PostgreSQL/autre | FerretDB, Amazon DocumentDB, Azure Cosmos DB (API MongoDB) |
+| Documents dans une base relationnelle | PostgreSQL `JSONB` (`psycopg`), SQLite JSON |
+| Base de documents embarquée | TinyDB, `shelve`, SQLite |
+| Recherche plein texte | Elasticsearch/OpenSearch, MongoDB Atlas Search |
+
+### Comparaisons
+
+| Critère | MongoDB | PostgreSQL | Redis |
+|---|---|---|---|
+| Modèle | Documents | Relationnel (+ JSONB) | Clé-valeur / structures |
+| Schéma | Flexible (validation facultative) | Strict | Aucun |
+| Jointures | Limitées (`$lookup`) | **Natives** | Non |
+| Transactions | Multi-documents (réplicas) | **Complètes** | Limitées |
+| Mise à l'échelle horizontale | **Sharding intégré** | Extensions (Citus) | Grappe |
+| Usage idéal | Données hiérarchiques, évolutives | Données relationnelles, intégrité | Cache, temps réel |
+
+### Références officielles
+
+**Références** : https://pymongo.readthedocs.io/ · https://www.mongodb.com/docs/drivers/pymongo/ · https://www.mongodb.com/docs/manual/ · https://www.mongodb.com/docs/manual/administration/security-checklist/ · https://www.mongodb.com/docs/manual/core/aggregation-pipeline/ · https://www.mongodb.com/docs/manual/core/data-model-design/ · https://github.com/mongomock/mongomock
+
+## Concepts transverses : transactions, index, modélisation, sauvegardes et choix d'une base
+
+> **Note de vérification.** Rédigé à partir de la documentation officielle (https://www.postgresql.org/docs/current/). **Exemples exécutés sous Linux avec Python 3.12** sur SQLite et sur **PostgreSQL 16** (sauvegarde).
+
+### Présentation
+
+Quel que soit le SGBD ou le connecteur, les mêmes notions décident de la **justesse**, de la **vitesse** et de la **sûreté** d'une application de données : **transactions** (propriétés ACID, niveaux d'isolation), **index**, **modélisation** (normalisation), **requêtes efficaces** (problème N+1), **versionnement du schéma**, **sauvegardes**, **choix du bon moteur**. Cette section les rassemble avec des exemples exécutables sur SQLite (disponible partout) et PostgreSQL.
+
+### Objectif
+
+Comprendre ce que garantit une transaction, mesurer l'effet d'un index, reconnaître et corriger une requête N+1, modéliser sans redondance, automatiser des sauvegardes testées, choisir entre SQLite, PostgreSQL, MariaDB, DuckDB, Redis et MongoDB.
+
+### Installation
+
+Aucune pour les exemples SQLite ; l'exemple de sauvegarde PostgreSQL utilise les outils clients `pg_dump`/`pg_restore` (paquet `postgresql-client`).
+
+### Importation
+
+```python
+import sqlite3
+import subprocess
+import time
+```
+
+### Architecture et fonctionnement
+
+#### Propriétés ACID
+
+| Lettre | Garantie | Mécanisme |
+|---|---|---|
+| **A**tomicité | Une transaction est appliquée **en entier ou pas du tout** | Journal d'annulation (`ROLLBACK`) |
+| **C**ohérence | Les contraintes (clés, `CHECK`, `NOT NULL`) sont respectées avant et après | Contraintes déclarées dans le schéma |
+| **I**solation | Les transactions simultanées ne se perturbent pas (selon le niveau) | Verrous, MVCC |
+| **D**urabilité | Une transaction validée survit à une panne | Journal écrit sur disque (WAL, `fsync`) |
+
+#### Niveaux d'isolation (norme SQL) et anomalies
+
+| Niveau | Lecture sale | Lecture non répétable | Fantômes | Remarque |
+|---|---|---|---|---|
+| `READ UNCOMMITTED` | possible | possible | possible | Rarement utile |
+| `READ COMMITTED` | non | possible | possible | **Défaut de PostgreSQL** |
+| `REPEATABLE READ` | non | non | non en pratique (PostgreSQL) / possible (norme) | **Défaut de MySQL/MariaDB InnoDB** |
+| `SERIALIZABLE` | non | non | non | Peut échouer et **demander de rejouer** (`SerializationFailure`) |
+
+SQLite est **sérialisable** (un seul écrivain à la fois) ; en mode WAL, chaque lecteur voit un **instantané cohérent**. Moteurs à **MVCC** (PostgreSQL, InnoDB) : les lecteurs ne bloquent pas les écrivains.
+
+#### Index
+
+Un **index** (le plus souvent un **arbre B**) trie une ou plusieurs colonnes pour retrouver des lignes **sans parcourir toute la table**. Il accélère les lectures (`WHERE`, `JOIN`, `ORDER BY`) mais **ralentit les écritures** (mise à jour de chaque index) et occupe de l'espace. Règles : indexer les colonnes **filtrées, jointes ou triées** ; clés étrangères ; index **composés** dans l'ordre (égalité d'abord, puis tri/intervalle) ; un index sur une colonne de faible sélectivité (booléen) est inutile ; une fonction appliquée à la colonne (`WHERE lower(nom) = …`) **empêche** l'index (index fonctionnel ou colonne normalisée).
+
+#### Normalisation
+
+| Forme | Règle | Exemple de défaut |
+|---|---|---|
+| 1FN | Valeurs **atomiques**, pas de listes dans une cellule | `tags = "a,b,c"` |
+| 2FN | Pas de dépendance à une **partie** de la clé composée | Nom du produit répété dans chaque ligne de commande |
+| 3FN | Pas de dépendance **entre colonnes non clés** | `code_postal` et `ville` dans la table client |
+
+Objectif : **une information stockée à un seul endroit** (pas d'anomalie de mise à jour). La **dénormalisation** est un choix de performance **assumé** (analytique, caches), jamais un point de départ.
+
+#### Le problème N+1
+
+Charger une liste (1 requête) puis, pour chaque élément, une requête supplémentaire pour sa relation (N requêtes). Avec 1 000 éléments : 1 001 allers-retours au lieu de 1 ou 2. Corrections : `JOIN`, `IN (…)`, `selectinload`/`joinedload` (ORM).
+
+### API complète et inventaire
+
+| Besoin | SQL / API |
+|---|---|
+| Transaction | `BEGIN` / `COMMIT` / `ROLLBACK`, `SAVEPOINT`, `connexion.commit()`, `with connexion:` |
+| Isolation | `SET TRANSACTION ISOLATION LEVEL …` (PostgreSQL/MySQL), `BEGIN IMMEDIATE` (SQLite) |
+| Plan de requête | `EXPLAIN`, `EXPLAIN ANALYZE` (PostgreSQL), `EXPLAIN QUERY PLAN` (SQLite) |
+| Index | `CREATE [UNIQUE] INDEX nom ON table (col1, col2)`, `DROP INDEX`, `PRAGMA index_list(table)` (SQLite) |
+| Contraintes | `PRIMARY KEY`, `FOREIGN KEY … REFERENCES … ON DELETE`, `UNIQUE`, `CHECK`, `NOT NULL` |
+| Sauvegarde | `sqlite3.Connection.backup`, `pg_dump`/`pg_restore`/`pg_basebackup`, `mysqldump`/`mariadb-backup`, `mongodump`, `redis-cli --rdb`, `COPY … TO` (DuckDB) |
+
+### Explication individuelle de chaque API
+
+#### Isolation : un lecteur ne voit pas une transaction non validée
+
+```python
+import sqlite3
+import tempfile
+from pathlib import Path
+
+chemin = Path(tempfile.mkdtemp()) / "iso.db"
+ecrivain = sqlite3.connect(chemin, isolation_level=None)       # on gère BEGIN/COMMIT à la main
+ecrivain.execute("PRAGMA journal_mode = WAL")
+ecrivain.execute("CREATE TABLE compte (nom TEXT, solde INTEGER)")
+ecrivain.execute("INSERT INTO compte VALUES ('alice', 100)")
+
+lecteur = sqlite3.connect(chemin)
+ecrivain.execute("BEGIN")
+ecrivain.execute("UPDATE compte SET solde = 0 WHERE nom = 'alice'")           # non validé
+print("lecteur voit :", lecteur.execute("SELECT solde FROM compte").fetchone())   # (100,) : pas de lecture sale
+ecrivain.execute("COMMIT")
+print("après COMMIT  :", lecteur.execute("SELECT solde FROM compte").fetchone())   # (0,)
+```
+
+#### Mesurer l'effet d'un index
+
+```python
+import random
+import sqlite3
+import time
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE evt (id INTEGER PRIMARY KEY, utilisateur INTEGER, niveau TEXT, ts INTEGER)")
+random.seed(1)
+c.executemany("INSERT INTO evt (utilisateur, niveau, ts) VALUES (?, ?, ?)",
+              ((random.randrange(50000), random.choice(["INFO", "WARN", "ERREUR"]), i) for i in range(300000)))
+c.commit()
+
+
+def duree(sql, params=(), repetitions=200):
+    t = time.perf_counter()
+    for _ in range(repetitions):
+        c.execute(sql, params).fetchall()
+    return (time.perf_counter() - t) / repetitions * 1000
+
+
+requete = "SELECT count(*) FROM evt WHERE utilisateur = ?"
+print("plan sans index :", c.execute("EXPLAIN QUERY PLAN " + requete, (42,)).fetchall()[0][-1])
+sans = duree(requete, (42,), 20)
+c.execute("CREATE INDEX idx_evt_utilisateur ON evt (utilisateur)")
+print("plan avec index :", c.execute("EXPLAIN QUERY PLAN " + requete, (42,)).fetchall()[0][-1])
+avec = duree(requete, (42,))
+print(f"sans index {sans:.2f} ms | avec index {avec:.3f} ms | gain x{sans / avec:.0f}")
+```
+
+`SCAN evt` = parcours complet ; `SEARCH evt USING … INDEX` = recherche par l'index. En PostgreSQL : `EXPLAIN (ANALYZE, BUFFERS)` (`Seq Scan` contre `Index Scan`).
+
+#### Reconnaître un N+1
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.executescript("""
+CREATE TABLE auteur (id INTEGER PRIMARY KEY, nom TEXT);
+CREATE TABLE livre (id INTEGER PRIMARY KEY, titre TEXT, auteur_id INTEGER REFERENCES auteur(id));
+""")
+c.executemany("INSERT INTO auteur (nom) VALUES (?)", [(f"auteur-{i}",) for i in range(200)])
+c.executemany("INSERT INTO livre (titre, auteur_id) VALUES (?, ?)", [(f"livre-{i}", i % 200 + 1) for i in range(1000)])
+
+requetes = []
+c.set_trace_callback(requetes.append)                        # journalise chaque ordre SQL
+
+# N+1 : 1 requête + 1 par livre
+for livre_id, titre, auteur_id in c.execute("SELECT id, titre, auteur_id FROM livre").fetchall():
+    c.execute("SELECT nom FROM auteur WHERE id = ?", (auteur_id,)).fetchone()
+print("N+1 :", len(requetes), "requêtes")
+
+requetes.clear()
+c.execute("SELECT l.titre, a.nom FROM livre l JOIN auteur a ON a.id = l.auteur_id").fetchall()
+print("JOIN :", len(requetes), "requête")
+```
+
+#### Normalisation : l'anomalie de mise à jour
+
+```python
+import sqlite3
+
+c = sqlite3.connect(":memory:")
+c.execute("CREATE TABLE commande_plate (id INTEGER, client TEXT, ville_client TEXT, produit TEXT)")
+c.executemany("INSERT INTO commande_plate VALUES (?, ?, ?, ?)",
+              [(1, "Ada", "Londres", "clavier"), (2, "Ada", "Londres", "souris"), (3, "Ada", "Londres", "ecran")])
+c.execute("UPDATE commande_plate SET ville_client = 'Cambridge' WHERE id = 1")      # oubli des autres lignes
+print(c.execute("SELECT DISTINCT ville_client FROM commande_plate WHERE client = 'Ada'").fetchall())   # 2 villes : incohérence
+
+c.executescript("""
+CREATE TABLE client (id INTEGER PRIMARY KEY, nom TEXT UNIQUE, ville TEXT);
+CREATE TABLE commande (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL REFERENCES client(id), produit TEXT);
+INSERT INTO client (nom, ville) VALUES ('Ada', 'Londres');
+INSERT INTO commande (client_id, produit) VALUES (1, 'clavier'), (1, 'souris'), (1, 'ecran');
+UPDATE client SET ville = 'Cambridge' WHERE nom = 'Ada';       -- une seule ligne à modifier
+""")
+print(c.execute("SELECT c.nom, c.ville, count(*) FROM client c JOIN commande o ON o.client_id = c.id GROUP BY c.id").fetchall())
+```
+
+#### Versionnement manuel du schéma (sans outil)
+
+```python
+import sqlite3
+
+MIGRATIONS = [
+    "CREATE TABLE note (id INTEGER PRIMARY KEY, texte TEXT NOT NULL)",       # version 1
+    "ALTER TABLE note ADD COLUMN cree TEXT",                                   # version 2
+    "CREATE INDEX idx_note_cree ON note (cree)",                               # version 3
+]
+
+
+def migrer(c):
+    version = c.execute("PRAGMA user_version").fetchone()[0]
+    for numero, sql in enumerate(MIGRATIONS[version:], start=version + 1):
+        with c:                                                  # chaque migration dans sa transaction
+            c.execute(sql)
+            c.execute(f"PRAGMA user_version = {numero}")         # PRAGMA n'accepte pas de paramètre lié ; numero est un entier du programme
+    return c.execute("PRAGMA user_version").fetchone()[0]
+
+
+c = sqlite3.connect(":memory:")
+print(migrer(c), migrer(c))                                      # 3 3 : idempotent, rien à refaire la 2e fois
+```
+
+Pour des projets plus grands : [Alembic](#module-alembic--migrations-de-schéma) ou les migrations de Django.
+
+### Exemples pratiques
+
+#### 1. Sauvegarde PostgreSQL avec vérification
+
+```python
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+
+def sauvegarder_postgres(hote, base, utilisateur, mot_de_passe, dossier):
+    """pg_dump au format « custom » (compressé, restaurable sélectivement) ; vérifie la sortie."""
+    fichier = Path(dossier) / f"{base}.dump"
+    env = {**os.environ, "PGPASSWORD": mot_de_passe}                # préférer ~/.pgpass ; jamais en argument de ligne de commande
+    res = subprocess.run(["pg_dump", "-h", hote, "-U", utilisateur, "-Fc", "-f", str(fichier), base],
+                         env=env, capture_output=True, text=True, timeout=600)
+    if res.returncode != 0:
+        raise RuntimeError(f"pg_dump a échoué : {res.stderr.strip()}")
+    liste = subprocess.run(["pg_restore", "--list", str(fichier)], capture_output=True, text=True, timeout=60)
+    if liste.returncode != 0 or "TABLE" not in liste.stdout:
+        raise RuntimeError("sauvegarde illisible : à refaire")
+    return fichier, fichier.stat().st_size
+
+
+fichier, taille = sauvegarder_postgres("127.0.0.1", "demo", "demo", "demo", tempfile.mkdtemp())
+print(fichier.name, taille > 0)
+```
+
+Une sauvegarde n'existe que si elle a été **restaurée avec succès** au moins une fois : planifier des **tests de restauration** réguliers.
+
+#### 2. Sauvegarde SQLite cohérente et rotation
+
+```python
+import sqlite3
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+
+def sauvegarder_sqlite(source, dossier, conserver=3):
+    dossier = Path(dossier)
+    dossier.mkdir(parents=True, exist_ok=True)
+    cible = dossier / f"{Path(source).stem}-{datetime.now():%Y%m%d-%H%M%S-%f}.db"
+    with sqlite3.connect(source) as src, sqlite3.connect(cible) as dst:
+        src.backup(dst)                                           # copie cohérente en ligne
+        if dst.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+            raise RuntimeError("sauvegarde corrompue")
+    anciennes = sorted(dossier.glob(f"{Path(source).stem}-*.db"))[:-conserver]
+    for f in anciennes:
+        f.unlink()                                                # rotation : on garde les plus récentes
+    return cible
+
+
+base = Path(tempfile.mkdtemp()) / "app.db"
+with sqlite3.connect(base) as c:
+    c.execute("CREATE TABLE t (x)")
+for _ in range(5):
+    sauvegarder_sqlite(base, base.parent / "sauvegardes")
+print(len(list((base.parent / "sauvegardes").glob("*.db"))))      # 3
+```
+
+La règle **3-2-1** : **3** copies, sur **2** supports différents, dont **1** hors site (et chiffrée).
+
+### Cas d'utilisation réels
+
+Revues de conception d'une base, optimisation de requêtes lentes, audit d'une application (injection, droits, sauvegardes), choix technologique pour un nouveau projet, procédures d'exploitation (sauvegarde, restauration, migration).
+
+### Spécificités Windows
+
+Sauvegardes : `pg_dump.exe`, `sqlcmd`/`BACKUP DATABASE` (SQL Server), instantanés VSS ; planification par le **Planificateur de tâches** (voir [Administration Windows avec Python](#administration-windows-avec-python)) ; chemins `D:\Sauvegardes` hors du disque système.
+
+### Spécificités Linux
+
+`cron` ou **minuteries systemd** (voir [systemd](#services-journaux-et-planification--systemd-journald-syslog-et-cron)) pour planifier ; `pg_dump`, `mysqldump`, `redis-cli --rdb`, `mongodump` ; systèmes de fichiers à instantanés (LVM, ZFS, Btrfs) pour des sauvegardes cohérentes ; `logrotate` pour les journaux ; archivage WAL de PostgreSQL pour la restauration à un instant donné (PITR).
+
+### Sécurité
+
+1. **Défense en profondeur** : requêtes paramétrées, moindre privilège, TLS, secrets hors du code, journalisation, sauvegardes **chiffrées** et testées.
+2. **Isolation** : ne pas supposer `SERIALIZABLE` ; prévoir **relance** des transactions en conflit ; vérifier **côté base** (contraintes) ce qui doit toujours être vrai (unicité, montant positif).
+3. **Données personnelles (RGPD)** : minimiser, chiffrer les champs sensibles, durée de conservation, droit à l'effacement (suppression **y compris dans les sauvegardes**), journal d'accès.
+4. **Mots de passe** : jamais en clair ; hachage lent salé (`argon2`, `scrypt`, `bcrypt`).
+5. **Sauvegardes** : droits restreints, stockage séparé, chiffrement, suppression sécurisée des anciennes copies ; les sauvegardes contiennent **toutes** les données.
+6. **Plan de reprise** : objectifs RPO (perte de données acceptable) et RTO (durée d'indisponibilité acceptable) explicites.
+
+### Performance
+
+- Mesurer avant d'optimiser (`EXPLAIN ANALYZE`, journaux de requêtes lentes, `pg_stat_statements`).
+- **Index** ciblés ; supprimer les index inutilisés ; éviter `SELECT *` ; pagination par clé.
+- **Lots** : une transaction pour de nombreuses écritures ; `COPY`/`executemany`.
+- **Pool** de connexions ; connexions courtes pour les transactions ; pas de transaction ouverte pendant une attente utilisateur.
+- **N+1** : surveiller le nombre de requêtes par action.
+- **Cache** (Redis, mémoire) pour les lectures répétées, avec invalidation claire.
+- Statistiques à jour (`ANALYZE`), maintenance (`VACUUM`).
+
+### Alternatives
+
+| Besoin | Outil |
+|---|---|
+| Migrations de schéma | Alembic, Django migrations, Flyway |
+| Observabilité des requêtes | `pg_stat_statements`, `pgBadger`, Percona Toolkit, Performance Schema |
+| Sauvegardes gérées | pgBackRest, Barman, WAL-G, Percona XtraBackup |
+| Modélisation | Outils de diagrammes (dbdiagram.io, pgModeler, MySQL Workbench), `eralchemy` |
+
+### Comparaisons
+
+| Besoin | Choix recommandé |
+|---|---|
+| Application locale, script, prototype, tests | **SQLite** |
+| Application multi-utilisateurs, intégrité, requêtes complexes | **PostgreSQL** |
+| Écosystème Web existant (WordPress, Laravel) | **MariaDB / MySQL** |
+| Analyse de fichiers et de gros volumes en lecture | **DuckDB** |
+| Cache, sessions, files, temps réel | **Redis** |
+| Documents hétérogènes ou hiérarchiques, schéma évolutif | **MongoDB** (ou PostgreSQL `JSONB`) |
+| Environnement Microsoft (Active Directory, .NET) | **SQL Server** (`pyodbc`) |
+| Grande entreprise sur Oracle | **Oracle** (`oracledb`) |
+
+| Critère | SQL (relationnel) | NoSQL (documents, clé-valeur) |
+|---|---|---|
+| Schéma | Strict, **contraintes** | Flexible |
+| Jointures et intégrité | **Natives** | Limitées ou manuelles |
+| Mise à l'échelle | Verticale (réplicas en lecture) | Horizontale (sharding) |
+| Cohérence | **ACID** forte | Variable (configurable) |
+
+### Références officielles
+
+**Références** : https://www.postgresql.org/docs/current/transaction-iso.html · https://www.sqlite.org/isolation.html · https://www.postgresql.org/docs/current/indexes.html · https://www.postgresql.org/docs/current/backup.html · https://use-the-index-luke.com/ · https://owasp.org/www-project-top-ten/ · https://www.cisa.gov/news-events/news/data-backup-options
