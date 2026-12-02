@@ -95,6 +95,25 @@
     background: var(--lang);
 }
 
+/* Titres en dégradé (h1) : le texte est « transparent » (-webkit-text-fill-color) pour laisser voir
+   le dégradé clippé sur les lettres. Cette propriété est HÉRITÉE et prime sur `color` : un élément
+   inline qui a son propre fond (code, kbd, mark) gardait donc son rectangle de fond mais un texte
+   transparent, d'où les blocs sombres vides. On lui rend sa couleur propre et une taille adaptée. */
+.markdown-body :is(.section-title, .doc-title) :is(code, kbd, mark) {
+    -webkit-text-fill-color: currentColor;
+    background-clip: border-box;
+    -webkit-background-clip: border-box;
+    font-size: 0.68em;
+    line-height: 1.2;
+    letter-spacing: 0;
+    vertical-align: 0.1em;
+    white-space: normal;
+}
+
+/* Le texte en gras/italique/lien reste dans le dégradé, mais sans décoration qui casse la ligne */
+.markdown-body :is(.section-title, .doc-title) :is(strong, em, b, i) { font-weight: inherit; }
+.markdown-body :is(.section-title, .doc-title) a { text-decoration: none; }
+
 /* h2 : grande rubrique, filet complet et pastille de couleur */
 .markdown-body h2 {
     color: var(--doc-h2);
