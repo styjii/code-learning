@@ -6246,7 +6246,11 @@ python manage.py archiver_articles --jours 180 --dry-run
 
 ## Objectifs d'apprentissage
 
-Comprendre ce qu'est une API REST et le rôle de DRF ; écrire des **sérialiseurs** (validation, relations), des **vues et ViewSets**, des **routeurs** ; configurer **pagination, filtrage, tri, recherche, limitation de débit, versionnement** et gestion d'erreurs ; documenter avec **OpenAPI** ; tester une API ; appliquer les bonnes pratiques (N+1, sécurité).
+Comprendre ce qu'est une API REST, l'architecture interne de DRF et le cycle complet d'une requête ; écrire des **sérialiseurs** (validation, relations imbriquées, protection contre le *mass assignment*) ; mettre en place une **authentification complète** (sessions, jetons, **JWT** avec rotation et liste noire) et un véritable **CRUD de comptes** (inscription, vérification par e-mail, connexion, déconnexion, profil, suppression logique) ; définir des **permissions** par rôle et par propriétaire ; choisir entre `APIView`, vues génériques et `ViewSet` ; configurer **pagination, filtrage, tri, recherche, limitation de débit, versionnement** et erreurs uniformes ; optimiser les requêtes (N+1, cache, transactions) ; sécuriser l'API (CSRF/CORS, JWT, OWASP) ; documenter avec **OpenAPI** ; tester à tous les niveaux ; et assembler le tout dans un **projet fil rouge** (blog + boutique) cohérent et testé.
+
+> **Comment lire ce chapitre.** Les chapitres suivent une progression : fondamentaux → sérialiseurs → authentification → comptes → permissions → vues et routeurs → fonctionnalités avancées → documentation → tests → sécurité → projet complet. **Tout le code a été exécuté** dans un projet réel (Django 6.1, DRF 3.18, Simple JWT 5.5.1, drf-spectacular 0.30, django-filter 26.2) avec 68 tests automatisés qui passent ; les extraits des chapitres sont des morceaux du projet final présenté en dernière partie.
+
+> **Convention de nommage.** Les **modèles** (`Article`, `Categorie`, `Commentaire`, `Produit`, `Commande`, `Utilisateur`) et leurs champs (`titre`, `auteur`, `statut`…) sont ceux des sections précédentes : on ne les renomme pas. Tout le code **nouveau** (classes, fonctions, variables) est en **anglais** ; les explications et commentaires restent en français.
 
 ## Pourquoi DRF ?
 
@@ -6255,8 +6259,36 @@ Comprendre ce qu'est une API REST et le rôle de DRF ; écrire des **sérialiseu
 **Django REST Framework** (DRF) est la bibliothèque de référence pour construire des API REST avec Django : **sérialiseurs**, **vues génériques**, **routeurs**, authentification, permissions, pagination, filtrage, limitation de débit, documentation, **API navigable** dans le navigateur.
 
 ```bash
-uv add djangorestframework django-filter drf-spectacular django-cors-headers
+uv add djangorestframework djangorestframework-simplejwt django-filter drf-spectacular django-cors-headers pillow
 ```
+
+| Paquet | Rôle | Natif DRF ? |
+| --- | --- | --- |
+| `djangorestframework` | Sérialiseurs, vues, routeurs, permissions, throttling, pagination, `TokenAuthentication`, `SearchFilter`, `OrderingFilter`, tests | **Oui** |
+| `djangorestframework-simplejwt` | Authentification **JWT** (jetons d'accès/rafraîchissement, liste noire) | Non (extension tierce) |
+| `django-filter` | Filtres déclaratifs (`DjangoFilterBackend`, `FilterSet`) | Non |
+| `drf-spectacular` | Schéma **OpenAPI 3** + Swagger UI / ReDoc | Non |
+| `django-cors-headers` | En-têtes **CORS** pour un front sur un autre domaine | Non |
+| `pillow` | Requis par `ImageField` | Non |
+
+> **Versions.** DRF **3.17** ajoute la compatibilité **Django 6.0**, abandonne Python 3.9 et **supprime le support de `coreapi`** (le schéma passe donc obligatoirement par OpenAPI, ici `drf-spectacular`). Les exemples de ce chapitre ont été exécutés avec DRF 3.18 sous Django 6.1. **Simple JWT 5.5.1** déclare officiellement Django 4.2 à 5.2 (`django>=4.2`) : il s'installe et fonctionne avec Django 6.1 dans nos tests, mais vérifiez la page *Releases* du dépôt avant de monter en version majeure.
+
+### Django classique ou DRF ?
+
+| Aspect | Django « classique » | Django REST Framework |
+| --- | --- | --- |
+| Entrée | `HttpRequest`, `request.POST`, `request.GET` | `Request` : `request.data`, `request.query_params` |
+| Sortie | `HttpResponse`, `JsonResponse`, templates | `Response(data)` rendue en JSON (ou autre) selon l'en-tête `Accept` |
+| Validation | `Form` / `ModelForm` | `Serializer` / `ModelSerializer` |
+| Format du corps | Formulaire (`application/x-www-form-urlencoded`) | JSON, formulaire, multipart (parsers) |
+| Authentification | Sessions + cookie, protégé par **CSRF** | **Plusieurs schémas** (session, jeton, JWT…), CSRF seulement pour la session |
+| Erreurs d'accès | Redirection vers la page de connexion | **`401` / `403`** en JSON, jamais de redirection |
+| CRUD | Une vue par action | `ViewSet` + routeur : une classe, toutes les routes |
+| Documentation | Aucune | Schéma OpenAPI généré |
+
+Ce chapitre ne répète pas la mécanique d'authentification Django (backends, sessions, `authenticate()`, groupes) : voir la section « Authentification et autorisation ». DRF **s'appuie dessus** : `request.user` est une instance de votre `AUTH_USER_MODEL`.
+
+Le dictionnaire de réglages ci-dessous fixe les **réglages globaux** ; chaque vue peut les surcharger. Nous le complétons chapitre après chapitre (la version finale est dans le projet).
 
 ```python
 INSTALLED_APPS += ["rest_framework", "django_filters", "drf_spectacular", "corsheaders"]
@@ -6274,16 +6306,218 @@ REST_FRAMEWORK = {
 }
 ```
 
-Ce dictionnaire fixe les **réglages globaux** : qui peut appeler (`authentication`, `permission`), comment on pagine, quels filtres sont disponibles, combien de requêtes sont tolérées par minute, et comment générer le schéma OpenAPI. Chaque vue peut les surcharger.
+Ce dictionnaire dit : qui peut appeler (`authentication`, `permission`), comment on pagine, quels filtres sont disponibles, combien de requêtes sont tolérées par minute, et comment générer le schéma OpenAPI.
+
+> **Un réglage « fermé par défaut » est préférable.** `IsAuthenticatedOrReadOnly` laisse la **lecture** publique : c'est le bon choix pour un blog, pas pour une API interne. Dans une application privée, mettez `IsAuthenticated` globalement et ouvrez explicitement (`AllowAny`) les rares routes publiques (inscription, connexion). Une route oubliée reste alors protégée.
+
+## Fondamentaux : architecture, requête et réponse
+
+### Les briques de DRF
+
+```mermaid
+flowchart LR
+    C[Client HTTP] -->|JSON / formulaire / multipart| U[URLconf + Routeur]
+    U --> V["Vue (APIView, GenericAPIView, ViewSet)"]
+    V --> A[Authentification]
+    A --> P[Permissions]
+    P --> T[Throttling]
+    T --> S[Sérialiseur : validation]
+    S --> O["ORM / Modèles"]
+    O --> S2[Sérialiseur : représentation]
+    S2 --> R["Renderer (JSON, navigable…)"]
+    R --> C
+```
+
+| Brique | Rôle | Réglage global |
+| --- | --- | --- |
+| **Parsers** | Transforment le corps de la requête en données Python (`request.data`) | `DEFAULT_PARSER_CLASSES` |
+| **Authentification** | Identifient *qui* appelle (`request.user`, `request.auth`) | `DEFAULT_AUTHENTICATION_CLASSES` |
+| **Permissions** | Décident si cet utilisateur peut faire *cette* action | `DEFAULT_PERMISSION_CLASSES` |
+| **Throttles** | Limitent la fréquence des appels | `DEFAULT_THROTTLE_CLASSES` |
+| **Négociation de contenu** | Choisit le renderer selon l'en-tête `Accept` | `DEFAULT_CONTENT_NEGOTIATION_CLASS` |
+| **Sérialiseurs** | Objet ↔ données JSON + validation | (par vue) |
+| **Renderers** | Transforment `Response.data` en octets (JSON, HTML navigable…) | `DEFAULT_RENDERER_CLASSES` |
+| **Versioning / pagination / filtres** | Évolution de l'API, découpage et filtrage des listes | `DEFAULT_VERSIONING_CLASS`, `DEFAULT_PAGINATION_CLASS`, `DEFAULT_FILTER_BACKENDS` |
+| **Gestionnaire d'exceptions** | Convertit toute exception en `Response` d'erreur | `EXCEPTION_HANDLER` |
+
+### Cycle complet d'une requête API
+
+Toutes les vues DRF héritent d'`APIView`, elle-même sous-classe de la `View` de Django. Sa méthode `dispatch()` orchestre l'ensemble.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant D as Django (middleware + URLconf)
+    participant AV as APIView.dispatch()
+    participant H as Méthode (get, post…)
+    C->>D: POST /api/v1/articles/ (JSON + Authorization)
+    D->>AV: HttpRequest
+    AV->>AV: initialize_request() : enveloppe en Request (parsers, authenticators)
+    AV->>AV: initial() : négociation, version, authentification, permissions, throttling
+    AV->>H: handler (create, list…)
+    H->>H: Serializer(data=request.data).is_valid() puis save()
+    H-->>AV: Response(data, status)
+    AV->>AV: finalize_response() : renderer choisi, en-têtes (Allow, Vary)
+    AV-->>C: 201 + JSON
+    Note over AV: Toute exception levée → handle_exception() → EXCEPTION_HANDLER → Response d'erreur
+```
+
+Déroulement, étape par étape :
+
+1. Les middlewares Django s'exécutent (CORS, sécurité…), puis l'URLconf trouve la vue. `APIView.as_view()` rend la vue **exemptée de CSRF** (c'est `SessionAuthentication` qui réapplique le contrôle quand il authentifie).
+2. `initialize_request()` enveloppe l'`HttpRequest` dans une `Request` DRF, avec la liste des *parsers* et des *authenticators* de la vue.
+3. `initial()` exécute, **dans cet ordre** : négociation de contenu (`406` si aucun renderer ne convient), détermination de la version, **authentification** (paresseuse : elle se déclenche à l'accès à `request.user`), **permissions** (`has_permission`, `403`/`401`), **throttling** (`429`).
+4. La méthode de la vue (`get`, `post`…) s'exécute. Les permissions **d'objet** (`has_object_permission`) ne sont vérifiées que si la vue appelle `self.get_object()`.
+5. `finalize_response()` choisit le renderer, ajoute `Allow` et `Vary: Accept`. Une exception quelconque (`ValidationError`, `Http404`, `PermissionDenied`…) est convertie par le **gestionnaire d'exceptions** en réponse JSON.
+
+### `Request`, `Response` et `HttpResponse`
+
+| Objet | Contenu | À retenir |
+| --- | --- | --- |
+| `request.data` | Corps **déjà parsé** (JSON, formulaire, multipart), pour **toutes** les méthodes (`POST`, `PUT`, `PATCH`) | Remplace `request.POST` (qui ne couvre pas JSON ni `PUT`/`PATCH`) |
+| `request.query_params` | Paramètres de l'URL (`?page=2`) | Alias plus explicite de `request.GET` |
+| `request.user` / `request.auth` | Utilisateur authentifié (ou `AnonymousUser`) / jeton ou justificatif | Fournis par l'authenticator qui a réussi |
+| `request.version` | Version de l'API résolue | `None` sans versionnement |
+| `Response(data, status=…, headers=…)` | **Données Python** (dict, liste) + code HTTP | Le **rendu** a lieu plus tard, selon `Accept` |
+| `response.data` | Données **avant rendu** | Pratique dans les tests ; `response.content` contient les octets rendus |
+| `HttpResponse` / `JsonResponse` | Réponse Django brute | Court-circuite négociation et renderers : à éviter dans une vue DRF |
+
+```python
+from rest_framework.response import Response
+
+def post(self, request):
+    titre = request.data.get("titre")              # JSON {"titre": …} ou formulaire : même code
+    page = request.query_params.get("page", "1")   # ?page=2 → toujours une chaîne
+    return Response({"titre": titre, "page": page}, status=201)
+```
+
+> **Erreur fréquente.** Utiliser `request.POST` dans une vue DRF : il reste **vide** pour un corps JSON. Utilisez toujours `request.data`. Autre piège : `request.data` est un `QueryDict` (immuable) pour un formulaire et un `dict` pour du JSON ; ne le modifiez pas, copiez-le (`request.data.copy()`) ou, mieux, passez-le à un sérialiseur.
+
+### Négociation de contenu, renderers et parsers
+
+La **négociation** relie l'en-tête `Accept` du client à un **renderer** (sortie) ; l'en-tête `Content-Type` choisit le **parser** (entrée).
+
+| Classe | Direction | Format |
+| --- | --- | --- |
+| `JSONRenderer` / `JSONParser` | Sortie / entrée | `application/json` |
+| `BrowsableAPIRenderer` | Sortie | HTML navigable (**désactivez-le en production**, comme dans notre `settings.py`) |
+| `FormParser` | Entrée | `application/x-www-form-urlencoded` |
+| `MultiPartParser` | Entrée | `multipart/form-data` (**fichiers**) |
+| `FileUploadParser` | Entrée | Fichier brut dans le corps |
+
+Par défaut, DRF accepte JSON, formulaire et multipart, et rend en JSON et en HTML navigable. Surcharge par vue :
+
+```python
+from rest_framework.parsers import JSONParser, MultiPartParser
+from rest_framework.renderers import JSONRenderer
+
+class ProduitUploadView(APIView):
+    parser_classes = [MultiPartParser, JSONParser]      # ce que la vue accepte en entrée
+    renderer_classes = [JSONRenderer]                   # ce qu'elle produit en sortie
+```
+
+| Situation | Réponse |
+| --- | --- |
+| `Content-Type` sans parser correspondant | **`415 Unsupported Media Type`** |
+| `Accept` qu'aucun renderer ne satisfait | **`406 Not Acceptable`** |
+| JSON mal formé | **`400`** (`ParseError`) |
+
+Le paramètre `?format=json` (réglage `URL_FORMAT_OVERRIDE`) permet aussi de forcer le format depuis l'URL.
+
+### Codes HTTP et gestion des réponses
+
+| Code | Quand ? | Exemple dans notre API |
+| --- | --- | --- |
+| **200 OK** | Lecture ou modification réussie | `GET /articles/`, `PATCH /auth/me/` |
+| **201 Created** | Ressource créée | `POST /auth/register/`, `POST /commandes/` |
+| **204 No Content** | Succès **sans corps** | `DELETE`, `POST /auth/logout/` |
+| **400 Bad Request** | Données invalides (échec de validation) | Titre trop court |
+| **401 Unauthorized** | **Non authentifié** (jeton absent, invalide, expiré) | Appel sans `Authorization` |
+| **403 Forbidden** | Authentifié **mais interdit** | Utilisateur ordinaire sur `/users/` |
+| **404 Not Found** | Ressource inexistante **ou masquée** | Brouillon d'un autre auteur |
+| **405 Method Not Allowed** | Verbe non exposé | `PUT /users/1/` |
+| **409 Conflict** | Conflit d'état (exception métier) | Stock insuffisant (variante) |
+| **415 / 406** | Format d'entrée / de sortie non géré | Voir ci-dessus |
+| **429 Too Many Requests** | Throttling | Brute force sur `/login/` |
+
+> **401 ou 403 ?** DRF renvoie **401** quand l'authentification a échoué ou manque **et** que le premier authenticator de la liste fournit un en-tête `WWW-Authenticate` (`authenticate_header()` : c'est le cas de JWT, de `TokenAuthentication` et de `BasicAuthentication`). Sinon (typiquement `SessionAuthentication` en tête de liste), la réponse est **403**. D'où l'importance de l'**ordre** dans `DEFAULT_AUTHENTICATION_CLASSES`.
+
+Retournez toujours un code explicite plutôt que de compter sur le défaut : `Response(serializer.data, status=status.HTTP_201_CREATED)`, et utilisez les constantes de `rest_framework.status`.
 
 ## Sérialiseurs
 
 Un **sérialiseur** convertit **objets ↔ JSON** et **valide** les entrées (rôle comparable à celui d'un formulaire pour une API).
 
+- **Sérialisation** (objet → données JSON) : `ArticleSerializer(article).data`.
+- **Désérialisation** (JSON → données validées) : `ArticleSerializer(data=request.data)`, puis `is_valid()` et `serializer.save()`.
+
+```mermaid
+flowchart LR
+    subgraph Entrée
+      J1[JSON reçu] --> ID["to_internal_value()<br/>conversion + validators"]
+      ID --> VF["validate_champ()"]
+      VF --> VG["validate()"]
+      VG --> VD[validated_data]
+    end
+    VD --> SV["save() → create() / update()"]
+    SV --> M[(Modèle)]
+    M --> TR["to_representation()"]
+    TR --> J2[".data → JSON"]
+```
+
+### `Serializer` ou `ModelSerializer` ?
+
+| | `Serializer` | `ModelSerializer` |
+| --- | --- | --- |
+| Champs | Tous déclarés à la main | **Générés** depuis le modèle (types, `max_length`, `choices`…) |
+| Validateurs | À écrire | `UniqueValidator`, `UniqueTogetherValidator`… déduits du modèle |
+| `create()` / `update()` | À écrire | Fournis (non adaptés aux relations imbriquées) |
+| Usage | Données qui ne sont pas un modèle (connexion, changement de mot de passe) | Ressources du modèle (article, produit) |
+
+### Déclaration des champs et options
+
+```python
+from rest_framework import serializers
+
+class DemoSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)            # sortie uniquement
+    nom = serializers.CharField()                            # obligatoire
+    resume = serializers.CharField(required=False)           # facultatif : absent du résultat s'il n'est pas envoyé
+    note = serializers.IntegerField(default=0)               # valeur par défaut (implique « non obligatoire »)
+    parent = serializers.IntegerField(allow_null=True)       # obligatoire, mais peut valoir null
+    mot_de_passe = serializers.CharField(write_only=True)    # entrée uniquement : jamais renvoyé
+```
+
+| Option | Effet |
+| --- | --- |
+| `required=True/False` | Le champ doit être présent dans l'entrée (ignoré en `partial=True`) |
+| `default=…` | Valeur utilisée si absent ; rend le champ non obligatoire |
+| `allow_null=True` | Accepte `null` (distinct de « absent ») |
+| `allow_blank=True` | `CharField` : accepte `""` |
+| `read_only=True` | Sortie seulement ; **ignoré en entrée** |
+| `write_only=True` | Entrée seulement ; absent de la sortie |
+| `source="a.b"` | Chemin d'attribut sur l'objet (`source="auteur.email"`) |
+| `validators=[…]` | Validateurs supplémentaires |
+
+Résultats réels (`is_valid()` puis `validated_data` ou `errors`) :
+
+| Entrée | Résultat |
+| --- | --- |
+| `{"nom": "A", "parent": None, "mot_de_passe": "x"}` | Valide → `{'nom': 'A', 'note': 0, 'parent': None, 'mot_de_passe': 'x'}` |
+| idem + `"id": 5, "inconnu": 1, "note": "7"` | Valide → `id` et `inconnu` **ignorés**, `note` converti en `7` |
+| `{}` | `nom`, `parent`, `mot_de_passe` : *This field is required.* |
+| `{"nom": None, "parent": "abc", …}` | `nom` : *may not be null* ; `parent` : *A valid integer is required.* |
+| `{"nom": "A"}` avec `partial=True` | Valide → seul `nom` est présent (comportement du `PATCH`) |
+
+> **`PUT` et `PATCH`.** `PUT` exige **tous** les champs obligatoires ; `PATCH` utilise `partial=True` et n'exige rien. Les vues génériques gèrent cela seules.
+
+### Le sérialiseur de l'article
+
 ```python
 # apps/blog/serializers.py
+from django.utils import timezone
 from rest_framework import serializers
-from .models import Article, Categorie
+from .models import Article, Categorie, Commentaire
 
 class ArticleSerializer(serializers.ModelSerializer):
     auteur = serializers.StringRelatedField(read_only=True)
@@ -6294,102 +6528,1484 @@ class ArticleSerializer(serializers.ModelSerializer):
         model = Article
         fields = ["id", "titre", "slug", "contenu", "auteur", "categories", "statut", "publie_le", "nb_commentaires"]
         read_only_fields = ["id", "publie_le"]
+        validators = []          # voir l'encadré « unique_for_date » ci-dessous
 
-    def validate_titre(self, valeur: str) -> str:                    # validation d'un champ
-        if len(valeur) < 5:
+    def validate_titre(self, value: str) -> str:                     # validation d'un champ
+        if len(value) < 5:
             raise serializers.ValidationError("Titre trop court.")
-        return valeur
+        return value
 
-    def validate(self, attrs):                                       # validation globale
-        if attrs.get("statut") == "publie" and not attrs.get("contenu"):
+    def validate_statut(self, value):                                # règle métier : qui peut publier ?
+        user = self.context["request"].user
+        if value == Article.Statut.PUBLIE and not (user.is_staff or user.has_perm("blog.publish_article")):
+            raise serializers.ValidationError("Vous n'avez pas le droit de publier : utilisez le statut « brouillon ».")
+        return value
+
+    def validate(self, attrs):                                       # validation globale (plusieurs champs)
+        statut = attrs.get("statut", getattr(self.instance, "statut", None))
+        contenu = attrs.get("contenu", getattr(self.instance, "contenu", ""))
+        if statut == Article.Statut.PUBLIE and not contenu:
             raise serializers.ValidationError("Contenu requis pour publier.")
         return attrs
 ```
 
-- **Sérialisation** (objet → JSON) : `ArticleSerializer(article).data`. **Désérialisation** (JSON → données validées) : `ArticleSerializer(data=request.data)`, puis `is_valid()` et `serializer.save()`.
-- **Champs de relation** : `StringRelatedField` (représentation texte), `SlugRelatedField` (un slug), `PrimaryKeyRelatedField` (identifiant), sérialiseur imbriqué (objet complet), `HyperlinkedRelatedField` (URL).
-- `read_only_fields` : acceptés en sortie, ignorés en entrée (protection contre le *mass assignment*).
+- **Ordre de validation** : conversion du type et validateurs du champ → `validate_<champ>()` → `validate()`. Les erreurs de chaque étape sont **agrégées** par champ (`non_field_errors` pour `validate()`).
+- **`self.context`** : dictionnaire transmis aux sérialiseurs par les vues génériques (`request`, `view`, `format`). Hors vue générique, passez-le : `ArticleSerializer(obj, context={"request": request})`.
+- **`validate()` en `PATCH`** : un champ absent de `attrs` n'est pas « vide » ; on retombe sur `self.instance` (d'où `getattr(self.instance, …)`).
 - `nb_commentaires` est calculé par **annotation** dans la vue : on évite une requête par objet.
 
-## Vues et ViewSets
+> **Erreur fréquente — `unique_for_date`.** Le modèle déclare `slug = SlugField(unique_for_date="publie_le")`. `ModelSerializer` génère alors un `UniqueForDateValidator` qui **exige `slug` et `publie_le`** dans l'entrée, y compris pour un `PATCH` (réponse `400 This field is required`). Solution : `validators = []` dans `Meta` et refaire la vérification dans `validate()` (fichier complet du projet). Le même raisonnement vaut pour tout `unique_together` / `UniqueConstraint` : lisez les validateurs générés (`print(repr(serializer))`).
+
+### Valider, enregistrer, gérer les erreurs
 
 ```python
-# apps/blog/views_api.py
-from django.db.models import Count
-from rest_framework import permissions, viewsets
-from rest_framework.decorators import action
-from rest_framework.response import Response
-
-from .models import Article
-from .serializers import ArticleSerializer
-
-class EstAuteurOuLectureSeule(permissions.BasePermission):
-    def has_object_permission(self, request, view, obj):
-        return request.method in permissions.SAFE_METHODS or obj.auteur == request.user
-
-class ArticleViewSet(viewsets.ModelViewSet):
-    serializer_class = ArticleSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly, EstAuteurOuLectureSeule]
-    filterset_fields = ["statut", "categories__slug", "auteur"]
-    search_fields = ["titre", "contenu"]
-    ordering_fields = ["publie_le", "titre"]
-
-    def get_queryset(self):                                          # optimiser ici (N+1)
-        return (Article.objects.select_related("auteur").prefetch_related("categories")
-                .annotate(nb_commentaires=Count("commentaires")))
-
-    def perform_create(self, serializer):
-        serializer.save(auteur=self.request.user)
-
-    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
-    def publier(self, request, pk=None):                             # POST /articles/{id}/publier/
-        article = self.get_object()
-        article.publier()
-        return Response({"statut": article.statut})
+serializer = ArticleSerializer(data=request.data, context={"request": request})
+serializer.is_valid(raise_exception=True)     # lève ValidationError → 400 automatique via le gestionnaire d'exceptions
+article = serializer.save(auteur=request.user) # save(**kwargs) FUSIONNE ces valeurs dans validated_data
+return Response(ArticleSerializer(article).data, status=201)
 ```
 
-| Niveau | Classes |
+| Élément | Rôle |
 | --- | --- |
-| Bas niveau | `APIView` (comme une CBV) |
-| Génériques | `ListAPIView`, `RetrieveUpdateDestroyAPIView`, `ListCreateAPIView`… |
-| **ViewSets** | `ModelViewSet`, `ReadOnlyModelViewSet`, `GenericViewSet` + mixins |
-| Fonctions | `@api_view(["GET", "POST"])` |
+| `is_valid()` | Lance la validation ; renvoie `True`/`False` ; **obligatoire avant** `validated_data`, `errors`, `save()` |
+| `validated_data` | Données nettoyées et typées (disponibles après `is_valid()`) |
+| `initial_data` | Données brutes reçues (non fiables) |
+| `errors` | `{champ: [messages]}`, `{}` si valide |
+| `raise_exception=True` | Lève `serializers.ValidationError` ; DRF répond `400` avec `errors` |
+| `save()` | Appelle `create()` (pas d'instance) ou `update()` (instance fournie) |
+| `serializer.data` | Représentation de sortie (après `save()` : de l'objet enregistré) |
 
-Un **ViewSet** regroupe les actions d'une ressource (`list`, `retrieve`, `create`, `update`, `partial_update`, `destroy`) en une classe ; un **routeur** en déduit les URL. `@action` ajoute des routes personnalisées. `perform_create` est le point d'extension pour compléter les données (ici l'auteur, qu'on **ne lit jamais** dans le corps de la requête). Les **permissions de niveau objet** (`has_object_permission`) ne s'appliquent que lorsque la vue appelle `get_object()`.
+`ValidationError` se lève dans `validate_*`, `validate()`, ou dans une vue ; elle accepte un message, une liste ou un dictionnaire `{champ: message}`. Pour une liste (`many=True`), les erreurs sont **indexées par position** : `{"erreur": {"details": {1: {"nom": ["This field may not be blank."]}}}}`.
 
-## Routeurs
+### `create()`, `update()`, `to_representation()`, `to_internal_value()`
+
+Un `Serializer` simple doit écrire `create()` et `update()` ; `save()` choisit lequel appeler :
 
 ```python
-# apps/blog/urls_api.py
-from rest_framework.routers import DefaultRouter
-from .views_api import ArticleViewSet
+class CategoriePlain(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    nom = serializers.CharField(max_length=100)
+    slug = serializers.SlugField()
 
-router = DefaultRouter()
-router.register("articles", ArticleViewSet, basename="article")
+    def create(self, validated_data):
+        return Categorie.objects.create(**validated_data)
 
-urlpatterns = router.urls
+    def update(self, instance, validated_data):
+        instance.nom = validated_data.get("nom", instance.nom)
+        instance.slug = validated_data.get("slug", instance.slug)
+        instance.save()
+        return instance
+```
 
-# config/urls.py
-from django.urls import include, path
-from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
+`to_internal_value()` (JSON → Python) et `to_representation()` (Python → JSON) sont les deux extrémités de la conversion. On les surcharge pour des **champs personnalisés** ou pour enrichir la sortie :
 
-urlpatterns += [
-    path("api/v1/", include("apps.blog.urls_api")),
-    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema")),
-    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema")),
+```python
+from rest_framework import serializers
+
+# ─── 3. to_representation / to_internal_value ───
+class UppercaseSlugField(serializers.Field):
+    def to_internal_value(self, data):                    # JSON → Python (entrée)
+        if not isinstance(data, str):
+            raise serializers.ValidationError("Chaîne attendue.")
+        return data.strip().lower()
+
+    def to_representation(self, value):                   # Python → JSON (sortie)
+        return value.upper()
+
+
+class ArticleSummarySerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    slug = UppercaseSlugField()                           # champ personnalisé, utilisé comme n'importe quel autre
+
+    def to_representation(self, instance):                # on enrichit la sortie par défaut
+        data = super().to_representation(instance)
+        data["url"] = f"/blog/{instance.pk}/"
+        return data
+```
+
+Une entrée `"  Mon-Slug "` devient `"mon-slug"` en base ; l'objet de slug `mon-slug` est rendu `"MON-SLUG"` avec une clé `url` ajoutée.
+
+### Plusieurs objets : `many=True`
+
+```python
+ArticleSerializer(Article.objects.all(), many=True).data   # liste de dictionnaires
+```
+
+`many=True` enveloppe le sérialiseur dans un **`ListSerializer`**. En écriture, `ArticleSerializer(data=[…], many=True)` valide chaque élément (voir « Opérations en masse »).
+
+### Relations
+
+```python
+class Four(serializers.ModelSerializer):
+    pk_ = serializers.PrimaryKeyRelatedField(source="auteur", read_only=True)
+    str_ = serializers.StringRelatedField(source="auteur")
+    slug_ = serializers.SlugRelatedField(source="categories", slug_field="slug", many=True, read_only=True)
+# → {'pk_': 1, 'str_': 'alice@exemple.fr', 'slug_': ['python']}
+```
+
+| Champ | Sortie | Écriture | Quand |
+| --- | --- | --- | --- |
+| `PrimaryKeyRelatedField` | `1` | Oui (`queryset=` obligatoire sinon `read_only`) | Défaut de `ModelSerializer`, simple et léger |
+| `StringRelatedField` | `str(objet)` | **Non** (lecture seule) | Affichage (`auteur` → e-mail) |
+| `SlugRelatedField` | Un champ unique (`"python"`) | Oui | Identifiant lisible (catégories) |
+| `HyperlinkedRelatedField` | URL absolue | Oui | API « hypermédia » ; **exige `request`** dans le contexte |
+| Sérialiseur imbriqué | Objet complet | Seulement avec `create()`/`update()` écrits à la main | Détails (commentaires d'un article) |
+
+`HyperlinkedRelatedField` a besoin du **nom de route** (avec l'espace de noms du versionnement) :
+
+```python
+class ArticleLink(serializers.HyperlinkedModelSerializer):
+    auteur = serializers.HyperlinkedRelatedField(view_name="v1:user-detail", read_only=True)
+    categories = serializers.HyperlinkedRelatedField(view_name="v1:categorie-detail", lookup_field="slug", many=True, read_only=True)
+    class Meta:
+        model = Article
+        fields = ["url", "titre", "auteur", "categories"]
+        extra_kwargs = {"url": {"view_name": "v1:article-detail"}}
+# {"url": "http://…/api/v1/articles/1/", "titre": "Apprendre DRF", "auteur": "http://…/api/v1/users/1/",
+#  "categories": ["http://…/api/v1/categories/python/"]}
+```
+
+### Sérialiseurs imbriqués (lecture)
+
+```python
+class ArticleDetailSerializer(ArticleSerializer):
+    """Lecture d'un article : catégories et commentaires validés imbriqués (objets complets)."""
+    categories = CategorieSerializer(many=True, read_only=True)
+    commentaires = CommentaireSerializer(many=True, read_only=True, source="commentaires_valides")
+
+    class Meta(ArticleSerializer.Meta):
+        fields = ArticleSerializer.Meta.fields + ["commentaires", "cree_le", "modifie_le"]
+```
+
+```json
+{"id": 1, "titre": "Apprendre DRF", "auteur": "alice@exemple.fr",
+ "categories": [{"id": 1, "nom": "Python", "slug": "python"}],
+ "commentaires": [{"id": 1, "article": 1, "auteur": "bob@exemple.fr", "texte": "Bravo", "cree_le": "…", "valide": true}]}
+```
+
+`source="commentaires_valides"` désigne un attribut alimenté par `Prefetch(..., to_attr="commentaires_valides")` dans la vue : seuls les commentaires **validés** sont exposés, sans requête supplémentaire par article.
+
+### Relations imbriquées en **écriture** : l'exemple de la commande
+
+DRF **refuse** d'écrire seul un sérialiseur imbriqué (`raise_errors_on_nested_writes`) : le comportement (créer ? mettre à jour ? supprimer ?) est ambigu. On écrit `create()` (et `update()` si besoin) soi-même, **dans une transaction**.
+
+```python
+# apps/boutique/serializers.py
+from decimal import Decimal
+
+from django.db import transaction
+from rest_framework import serializers
+
+from .models import Commande, LigneCommande, Produit
+
+
+class ProduitSerializer(serializers.ModelSerializer):
+    prix_ttc = serializers.DecimalField(max_digits=12, decimal_places=2, read_only=True)   # GeneratedField : déclaré explicitement
+
+    class Meta:
+        model = Produit
+        fields = ["id", "nom", "prix_ht", "tva", "prix_ttc", "quantite", "metadonnees", "image"]
+        read_only_fields = ["id"]
+
+    def validate_prix_ht(self, value):
+        if value <= 0:
+            raise serializers.ValidationError("Le prix doit être strictement positif.")
+        return value
+
+    def validate_image(self, image):
+        if image.size > 2 * 1024 * 1024:
+            raise serializers.ValidationError("Image trop lourde (2 Mo maximum).")
+        return image
+
+
+class LigneCommandeSerializer(serializers.ModelSerializer):
+    produit_nom = serializers.CharField(source="produit.nom", read_only=True)
+
+    class Meta:
+        model = LigneCommande
+        fields = ["produit", "produit_nom", "quantite", "prix_unitaire_ht"]
+        read_only_fields = ["prix_unitaire_ht"]               # le prix vient de la base, jamais du client
+        extra_kwargs = {"quantite": {"min_value": 1}}
+
+
+class CommandeSerializer(serializers.ModelSerializer):
+    client = serializers.StringRelatedField(read_only=True)
+    lignes = LigneCommandeSerializer(many=True)                # sérialiseur imbriqué, en lecture ET en écriture
+    total_ttc = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Commande
+        fields = ["id", "client", "statut", "cree_le", "lignes", "total_ttc"]
+        read_only_fields = ["id", "statut", "cree_le"]
+
+    def get_total_ttc(self, obj) -> str:
+        total = sum((l.prix_unitaire_ht * (1 + l.produit.tva) * l.quantite for l in obj.lignes.all()), Decimal("0"))
+        return str(total.quantize(Decimal("0.01")))
+
+    def validate_lignes(self, lignes):
+        if not lignes:
+            raise serializers.ValidationError("Une commande doit contenir au moins une ligne.")
+        ids = [ligne["produit"].pk for ligne in lignes]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("Un produit ne peut apparaître qu'une seule fois.")
+        return lignes
+
+    def create(self, validated_data):                          # DRF refuse d'écrire un imbriqué tout seul : on le fait ici
+        lignes_data = validated_data.pop("lignes")
+        with transaction.atomic():                             # tout ou rien : commande + lignes + stock
+            commande = Commande.objects.create(client=self.context["request"].user)
+            produits = Produit.objects.select_for_update().in_bulk([l["produit"].pk for l in lignes_data])
+            lignes = []
+            for item in lignes_data:
+                produit = produits[item["produit"].pk]
+                if produit.quantite < item["quantite"]:
+                    raise serializers.ValidationError({"lignes": f"Stock insuffisant pour « {produit.nom} »."})
+                produit.quantite -= item["quantite"]
+                lignes.append(LigneCommande(commande=commande, produit=produit,
+                                            quantite=item["quantite"], prix_unitaire_ht=produit.prix_ht))
+            Produit.objects.bulk_update(produits.values(), ["quantite"])
+            LigneCommande.objects.bulk_create(lignes)
+        return commande
+```
+
+Points d'attention :
+
+- `prix_unitaire_ht` est **en lecture seule** : le client ne choisit jamais le prix ; on copie `produit.prix_ht` au moment de la commande (le prix historique reste figé).
+- `statut` est en lecture seule : le client ne peut pas créer une commande « payée ».
+- `prix_ttc` du produit est une `GeneratedField` : on la **déclare explicitement** (`DecimalField(read_only=True)`), car `ModelSerializer` ne devine pas toujours ce type de champ.
+- `transaction.atomic()` + `raise ValidationError` : l'exception sort du bloc, donc **commande, lignes et décrément de stock sont annulés** ensemble (testé). `select_for_update()` verrouille les lignes de produits sous PostgreSQL pour éviter une survente concurrente (sans effet sous SQLite).
+
+Requête et réponse :
+
+```http
+POST /api/v1/commandes/
+Authorization: Bearer <access>
+Content-Type: application/json
+
+{"lignes": [{"produit": 1, "quantite": 2}]}
+```
+
+```json
+{"id": "68c1cdf0-3700-4040-b615-bcbe0b8fca89", "client": "alice@exemple.fr", "statut": "panier",
+ "cree_le": "2026-12-02T05:50:43.860062Z",
+ "lignes": [{"produit": 1, "produit_nom": "Clavier", "quantite": 2, "prix_unitaire_ht": "50.00"}],
+ "total_ttc": "120.00"}
+```
+
+> **Modifier des lignes imbriquées.** Stratégies courantes : (1) interdire (notre choix : une commande évolue par des **actions**), (2) remplacer toutes les lignes (`instance.lignes.all().delete()` puis recréer), (3) exposer une sous-ressource `/commandes/{id}/lignes/`. Choisissez la plus simple qui respecte le métier.
+
+### Sérialiseurs selon l'action, et sérialiseurs dynamiques
+
+Un seul sérialiseur ne convient pas toujours : la **liste** est légère, le **détail** imbriqué, l'**écriture** plus stricte.
+
+```python
+def get_serializer_class(self):
+    if self.action == "retrieve":
+        return ArticleDetailSerializer
+    if self.action == "archiver":
+        return BulkArchiveSerializer
+    return ArticleSerializer
+```
+
+Un **sérialiseur dynamique** laisse le client choisir les champs (`?fields=id,titre`) :
+
+```python
+# ─── 2. Sérialiseur dynamique : le client choisit les champs (?fields=id,titre) ───
+from rest_framework import serializers
+from apps.blog.models import Article
+
+
+class DynamicFieldsMixin:
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        request = self.context.get("request")
+        wanted = request.query_params.get("fields") if request else None
+        if wanted:
+            allowed = set(wanted.split(","))
+            for name in set(self.fields) - allowed:       # on retire les champs non demandés
+                self.fields.pop(name)
+
+
+class ArticleLightSerializer(DynamicFieldsMixin, serializers.ModelSerializer):
+    class Meta:
+        model = Article
+        fields = ["id", "titre", "slug", "statut"]
+```
+
+### Fichiers et images
+
+`FileField` / `ImageField` (Pillow requis) se reçoivent en **`multipart/form-data`** ; la vue doit donc accepter `MultiPartParser` (présent par défaut).
+
+```python
+class ProduitSerializer(serializers.ModelSerializer):
+    def validate_image(self, image):
+        if image.size > 2 * 1024 * 1024:
+            raise serializers.ValidationError("Image trop lourde (2 Mo maximum).")
+        return image
+```
+
+```bash
+curl -X POST http://localhost:8000/api/v1/produits/ -H "Authorization: Bearer $ACCESS" \
+     -F nom=Souris -F prix_ht=20.00 -F image=@souris.png
+```
+
+`ImageField` **vérifie avec Pillow** que le fichier est une vraie image (un faux `.png` est rejeté en `400`, testé). Ne vous fiez jamais au `Content-Type` ou à l'extension annoncés. Passez `request` dans le contexte pour obtenir une **URL absolue** ; en production, servez les médias par le serveur web ou un stockage objet, et limitez la taille côté serveur web (`client_max_body_size`).
+
+### Protection contre le *mass assignment*
+
+> **Définition — mass assignment.** Faille où le client envoie des champs qu'il ne devrait pas pouvoir écrire (`is_staff`, `auteur`, `prix_unitaire_ht`, `statut`) et où le serveur les affecte aveuglément au modèle.
+
+| Mesure | Exemple dans le projet |
+| --- | --- |
+| **Liste blanche** `fields = […]` (jamais `"__all__"` sur un modèle sensible, `exclude` fragile) | `RegisterSerializer` : `email`, `nom_complet`, `password` ; pas de `is_staff` |
+| `read_only_fields` / `read_only=True` | `id`, `publie_le`, `statut` de la commande, `prix_unitaire_ht` |
+| Valeurs **imposées par le serveur** dans `perform_create()` | `serializer.save(auteur=request.user)` |
+| **Sérialiseurs distincts** par rôle | `UserSerializer` (public) / `UserAdminSerializer` / `MeUpdateSerializer` |
+| Validation métier de valeurs sensibles | `validate_statut` : publier exige une permission |
+
+Les tests le vérifient : un `POST` avec `"is_staff": true` ou `"auteur": <autre id>` **ne change rien**.
+
+## Authentification complète avec DRF
+
+### Les concepts à ne pas confondre
+
+| Notion | Question posée | Où dans DRF | Échec |
+| --- | --- | --- | --- |
+| **Identification** | « Qui prétend appeler ? » (e-mail, identifiant, jeton présenté) | Lecture de l'en-tête / du cookie par un *authenticator* | — |
+| **Authentification** | « Cette identité est-elle prouvée ? » (mot de passe, signature du jeton) | `authentication_classes` → `request.user`, `request.auth` | **401** (ou 403 en session) |
+| **Autorisation** | « Cette personne a-t-elle le droit ? » | `permission_classes`, `get_queryset()` | **403** (ou 404 pour masquer) |
+| **Permission** | Une règle d'autorisation concrète (`IsAdminUser`, « propriétaire de l'article ») | Classes `BasePermission` | 403 |
+| **Session** | État **côté serveur** lié à un cookie `sessionid` | `SessionAuthentication` | 403 sans CSRF valide |
+| **Jeton opaque** | Chaîne aléatoire **stockée en base**, cherchée à chaque requête | `TokenAuthentication` | 401 |
+| **JWT** | Jeton **signé et autoporteur** : l'identité est dans le jeton, vérifiée par signature | `JWTAuthentication` (Simple JWT) | 401 |
+
+> **Règle d'or.** L'authentification dit *qui*, l'autorisation dit *quoi*. Une vue sans permission explicite hérite de `DEFAULT_PERMISSION_CLASSES`. DRF exécute **toujours** l'authentification **avant** les permissions : sans authentification réussie, `request.user` est `AnonymousUser` et la permission tranche (401/403).
+
+### Comment DRF authentifie
+
+Chaque classe de `authentication_classes` est essayée **dans l'ordre** :
+
+- elle renvoie `None` → « ce n'est pas mon schéma », on passe à la suivante ;
+- elle renvoie un couple `(user, auth)` → authentification réussie, on s'arrête ;
+- elle lève `AuthenticationFailed` → échec immédiat (401), on ne teste pas les suivantes.
+
+Si aucune ne réussit, `request.user` est `AnonymousUser` et `request.auth` vaut `None`.
+
+### Les cinq mécanismes
+
+| | `BasicAuthentication` | `SessionAuthentication` | `TokenAuthentication` | `JWTAuthentication` | `BaseAuthentication` (sur mesure) |
+| --- | --- | --- | --- | --- | --- |
+| Fournisseur | DRF | DRF | DRF (`rest_framework.authtoken`) | **Simple JWT** (tiers) | Vous |
+| Justificatif | `Authorization: Basic base64(e-mail:mdp)` à **chaque** requête | Cookie `sessionid` (+ en-tête CSRF) | `Authorization: Token <clé>` | `Authorization: Bearer <jwt>` | Au choix (clé d'API…) |
+| État serveur | Aucun (le mot de passe est revérifié) | **Session en base/cache** | **Une ligne `Token` en base** | Aucun pour l'accès (option : liste noire) | Au choix |
+| Expiration | — | Durée de session | **Aucune native** | **Oui** (accès court) | Au choix |
+| Révocation | Changer le mot de passe | Supprimer la session | Supprimer le jeton | Liste noire du *refresh* ; l'accès expire seul | Au choix |
+| `401` renvoyé ? | Oui | **Non (403)** | Oui | Oui | Si `authenticate_header()` est défini |
+| Usage | Scripts, tests, outils internes **en HTTPS** | Navigateur du même site, API navigable | Scripts, services simples | **Mobile, SPA, multi-domaines** | Intégrations spécifiques |
+
+**Configuration des quatre premiers :**
+
+```python
+REST_FRAMEWORK = {"DEFAULT_AUTHENTICATION_CLASSES": [
+    "rest_framework_simplejwt.authentication.JWTAuthentication",      # clients API
+    "rest_framework.authentication.SessionAuthentication",            # API navigable / SPA même site
+]}
+# TokenAuthentication : ajouter "rest_framework.authtoken" aux INSTALLED_APPS, migrer, puis
+# path("api-token-auth/", rest_framework.authtoken.views.obtain_auth_token)
+```
+
+- `BasicAuthentication` envoie le mot de passe **à chaque requête** : réservez-le à HTTPS et aux outils.
+- `SessionAuthentication` **applique le CSRF** pour les méthodes non sûres des utilisateurs authentifiés par cookie ; elle n'a pas d'`authenticate_header`, d'où le `403`.
+- `TokenAuthentication` n'a ni expiration ni rotation : un jeton volé reste valable jusqu'à sa suppression. Pour tout usage public, préférez JWT.
+- Mettez **JWT en premier** : une réponse `401` avec `WWW-Authenticate: Bearer realm="api"` est ce qu'attendent les clients.
+
+**Authentification sur mesure** (clé d'API interne, vérifiée et testée) :
+
+```python
+# ─── 1. Authentification personnalisée : clé d'API dans un en-tête X-API-Key ───
+from django.conf import settings
+from rest_framework import authentication, exceptions
+from django.contrib.auth import get_user_model
+
+
+class ApiKeyAuthentication(authentication.BaseAuthentication):
+    def authenticate(self, request):
+        key = request.headers.get("X-API-Key")
+        if not key:
+            return None                                   # « pas mon affaire » : on passe à la classe suivante
+        if key != settings.INTERNAL_API_KEY:
+            raise exceptions.AuthenticationFailed("Clé d'API invalide.")   # 401
+        user = get_user_model().objects.get(email=settings.INTERNAL_API_USER)
+        return (user, None)                               # (request.user, request.auth)
+
+    def authenticate_header(self, request):
+        return "X-API-Key"                                # présent → les échecs renvoient 401 (et non 403)
+```
+
+```python
+class InternalReportView(APIView):
+    authentication_classes = [ApiKeyAuthentication]
+    permission_classes = [IsAuthenticated]
+```
+
+```bash
+curl -H "X-API-Key: <clé>" http://localhost:8000/api/v1/rapports/    # 200 ; clé fausse → 401 ; sans en-tête → 401 (IsAuthenticated)
+```
+
+Comparez les clés avec `hmac.compare_digest` en production (temps constant) et stockez-les **hachées** ; l'exemple est volontairement minimal.
+
+### JWT avec Simple JWT : principe
+
+Un JWT est `en-tête.charge.signature` (Base64URL). La **charge** (*claims*) d'un jeton d'accès Simple JWT contient notamment :
+
+| Claim | Sens |
+| --- | --- |
+| `token_type` | `access` ou `refresh` : un *refresh* **ne peut pas** servir d'accès (testé) |
+| `exp` / `iat` | Expiration / émission (timestamps) |
+| `jti` | Identifiant unique du jeton (sert à la liste noire) |
+| `user_id` | Identifiant de l'utilisateur (`USER_ID_CLAIM`) |
+
+> **Un JWT est signé, pas chiffré.** N'importe qui peut **lire** la charge (décodage Base64) ; seul le détenteur de la clé peut la **modifier**. N'y mettez ni mot de passe, ni donnée sensible.
+
+| | Access token | Refresh token |
+| --- | --- | --- |
+| Rôle | Prouve l'identité à **chaque appel** d'API | Sert **uniquement** à obtenir un nouvel access token |
+| Durée | **Courte** (nous : 15 min ; défaut Simple JWT : 5 min) | **Longue** (nous : 7 jours ; défaut : 1 jour) |
+| Où l'envoyer | En-tête `Authorization: Bearer` à chaque requête | **Seulement** vers `/auth/token/refresh/` et `/auth/logout/` |
+| Révocable ? | Non (expire seul) | **Oui** (liste noire) |
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant DB as Base (token_blacklist)
+    C->>A: POST /auth/login/ {email, password}
+    A->>DB: OutstandingToken(refresh #1)
+    A-->>C: 200 {access, refresh #1, user}
+    C->>A: GET /articles/ + Bearer access
+    A-->>C: 200
+    Note over C,A: après 15 min : access expiré
+    C->>A: GET /auth/me/ + Bearer access expiré
+    A-->>C: 401 token_not_valid
+    C->>A: POST /auth/token/refresh/ {refresh #1}
+    A->>DB: refresh #1 → BlacklistedToken
+    A->>DB: OutstandingToken(refresh #2)
+    A-->>C: 200 {access, refresh #2}
+    C->>A: POST /auth/logout/ {refresh #2}
+    A->>DB: refresh #2 → BlacklistedToken
+    A-->>C: 204
+    C->>A: POST /auth/token/refresh/ {refresh #2}
+    A-->>C: 401 Token is blacklisted
+```
+
+### Installation et configuration
+
+```bash
+uv add djangorestframework-simplejwt
+python manage.py migrate        # crée OutstandingToken / BlacklistedToken
+```
+
+```python
+# settings.py
+from datetime import timedelta
+
+INSTALLED_APPS += ["rest_framework_simplejwt", "rest_framework_simplejwt.token_blacklist"]
+
+REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"] = ["rest_framework_simplejwt.authentication.JWTAuthentication"]
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,         # chaque /token/refresh/ renvoie un NOUVEAU refresh
+    "BLACKLIST_AFTER_ROTATION": True,      # …et met l'ancien sur liste noire (défaut : False)
+    "UPDATE_LAST_LOGIN": True,             # met à jour last_login à la connexion (défaut : False)
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+```
+
+| Réglage | Défaut | Notre choix et raison |
+| --- | --- | --- |
+| `ACCESS_TOKEN_LIFETIME` | 5 min | 15 min : compromis entre sécurité et nombre de renouvellements |
+| `REFRESH_TOKEN_LIFETIME` | 1 jour | 7 jours : « rester connecté » une semaine |
+| `ROTATE_REFRESH_TOKENS` | `False` | **`True`** : un refresh ne sert qu'une fois |
+| `BLACKLIST_AFTER_ROTATION` | **`False`** (depuis la 5.3) | **`True`** : sans lui, la rotation n'invalide rien |
+| `UPDATE_LAST_LOGIN` | `False` | `True` : utile pour l'audit (un `UPDATE` par connexion) |
+| `SIGNING_KEY` | `SECRET_KEY` | Une clé **dédiée** en production (voir « Sécurité ») |
+| `ALGORITHM` | `HS256` | Suffisant ; `RS256`/`EdDSA` si d'autres services vérifient les jetons |
+| `USER_AUTHENTICATION_RULE` | rejette les comptes **inactifs** | Conservez : un compte désactivé perd l'accès immédiatement (testé) |
+
+> **Pas de session ici** : avec JWT, `request.user` est reconstruit à chaque requête depuis le claim `user_id` (une requête SQL), puis `is_active` est vérifié.
+
+### Les vues fournies et leurs routes
+
+| Vue Simple JWT | Route de notre projet | Entrée | Sortie |
+| --- | --- | --- | --- |
+| `TokenObtainPairView` (étendue en `LoginView`) | `POST /api/v1/auth/login/` | `email`, `password` | `access`, `refresh`, `user` |
+| `TokenRefreshView` | `POST /api/v1/auth/token/refresh/` | `refresh` | `access` (+ nouveau `refresh` si rotation) |
+| `TokenVerifyView` | `POST /api/v1/auth/token/verify/` | `token` | `{}` (200) si valide, sinon 401 |
+| `TokenBlacklistView` | *(remplacée par `LogoutView`)* | `refresh` | `{}` |
+
+Le champ d'identification s'appelle **`email`** (et non `username`) parce que Simple JWT lit `USERNAME_FIELD` de votre modèle `Utilisateur`.
+
+### Connexion, utilisation, renouvellement, déconnexion : en pratique
+
+```http
+POST /api/v1/auth/login/
+Content-Type: application/json
+
+{"email": "alice@exemple.fr", "password": "Sup3r-Mot-de-passe!"}
+```
+
+```json
+{"refresh": "eyJhbGciOiJI…", "access": "eyJhbGciOiJI…",
+ "user": {"id": 1, "email": "alice@exemple.fr", "nom_complet": "Alice Martin",
+          "date_inscription": "2026-12-02T05:50:41.975698Z", "role": "user"}}
+```
+
+```http
+GET /api/v1/auth/me/
+Authorization: Bearer eyJhbGciOiJI…
+```
+
+L'en-tête est **`Authorization: Bearer <access>`** (le mot `Bearer` = « porteur » : quiconque porte le jeton est cru). Sans lui, ou avec un jeton invalide :
+
+```http
+HTTP/1.1 401 Unauthorized
+WWW-Authenticate: Bearer realm="api"
+
+{"erreur": {"code": 401, "details": {"detail": "Authentication credentials were not provided."}}}
+```
+```json
+{"erreur": {"code": 401, "details": {"detail": "Given token not valid for any token type", "code": "token_not_valid",
+  "messages": [{"token_class": "AccessToken", "token_type": "access", "message": "Token is invalid"}]}}}
+```
+
+Renouvellement avec rotation :
+
+```http
+POST /api/v1/auth/token/refresh/
+{"refresh": "<refresh #1>"}
+```
+```json
+{"access": "eyJhbGciOiJI…", "refresh": "eyJhbGciOiJI…"}
+```
+
+Rejouer l'**ancien** refresh : `401 {"detail": "Token is blacklisted", "code": "token_not_valid"}`.
+
+### 401 ou 403 : le diagnostic
+
+| Symptôme | Cause probable | Solution |
+| --- | --- | --- |
+| `401 Authentication credentials were not provided` | En-tête absent ou mal orthographié (`Bearer` oublié, `Token` au lieu de `Bearer`) | Envoyer `Authorization: Bearer <access>` |
+| `401 token_not_valid` + « expired » | Access token expiré | Appeler `/token/refresh/`, puis rejouer |
+| `401 token_not_valid` sur une **route publique** | Un jeton périmé est envoyé à une route `AllowAny` | `authentication_classes = []` sur les routes publiques (inscription, connexion) ; côté client, ne pas joindre le jeton |
+| `401` avec un *refresh* en `Authorization` | Mauvais type de jeton | N'envoyer que l'**access** |
+| `401` pour un utilisateur qui existait | Compte désactivé (`is_active=False`) | Normal : règle d'authentification de Simple JWT |
+| `403 You do not have permission…` | Authentifié mais permission refusée | Vérifier rôle/propriété (chapitre Permissions) |
+| `403 CSRF Failed` | `SessionAuthentication` + `POST` sans jeton CSRF | Utiliser JWT, ou envoyer `X-CSRFToken` |
+
+### Révocation : ce que la liste noire peut et ne peut pas faire
+
+- Avec `token_blacklist`, chaque **refresh** émis est enregistré (`OutstandingToken`) ; le mettre en liste noire (`BlacklistedToken`) le rend inutilisable pour `/token/refresh/`.
+- Un **access token déjà émis reste valide jusqu'à son expiration** : il n'y a pas de consultation de la base à chaque requête (c'est le principe du JWT « sans état »). Notre test `test_access_token_survives_logout_until_expiry` documente cette limite.
+- Conséquences : durée d'accès **courte** (15 min), et pour une révocation immédiate (vol de compte, changement de mot de passe) on combine : liste noire de tous les refresh de l'utilisateur, désactivation du compte (`is_active` est vérifié à chaque requête) ou, si nécessaire, une vérification du `jti` dans un cache/une base par une classe d'authentification personnalisée (au prix de l'état serveur).
+- Purge : `python manage.py flushexpiredtokens` supprime les jetons expirés (à planifier).
+
+### JWT ou session Django ?
+
+| Critère | Session + cookie | JWT |
+| --- | --- | --- |
+| État serveur | Oui (table/cache de sessions) | Non pour l'accès ; oui pour la liste noire |
+| Révocation immédiate | **Simple** (supprimer la session) | **Difficile** (expiration, liste noire) |
+| Transport | Cookie automatique (**CSRF** à gérer) | En-tête manuel (pas de CSRF) |
+| Clients | Navigateur du même site | Mobile, SPA, autre domaine, services |
+| Passage à l'échelle | Magasin de sessions partagé | Vérification locale par signature |
+| Risque principal | CSRF | **Vol du jeton** (XSS si stocké en JavaScript) |
+
+### Stockage et protection des jetons côté client
+
+Le sujet détaillé (`localStorage`, cookies, CORS) est traité dans la section suivante « Authentification des API : JWT et alternatives ». Retenez les règles :
+
+- **Access token** : en **mémoire** (variable JavaScript) ; il disparaît au rechargement, d'où un *refresh* silencieux.
+- **Refresh token** : idéalement dans un cookie **`HttpOnly; Secure; SameSite`** posé par votre serveur ; Simple JWT ne gère pas les cookies : écrivez des vues dédiées ou utilisez un paquet. `localStorage` est lisible par tout script injecté (**XSS**).
+- **Mobile** : trousseau sécurisé de l'OS (Keychain, Keystore), jamais un fichier en clair.
+- Toujours **HTTPS** ; ne **loguez jamais** un jeton (journaux, URL, rapports d'erreur) ; ne le passez pas en paramètre d'URL.
+
+## Gestion des comptes : un CRUD d'utilisateurs par API
+
+### Endpoints d'authentification ou endpoints de ressource ?
+
+| | Endpoints d'**authentification** (`/auth/…`) | Endpoints **CRUD** (`/users/…`) |
+| --- | --- | --- |
+| Question | Comment **prouver et gérer ma propre identité** ? | Comment **administrer des comptes** ? |
+| Nature | **Actions** (verbes : s'inscrire, se connecter, se déconnecter) | **Ressource** `utilisateur` (noms : liste, détail, modification) |
+| Sujet | Toujours **l'utilisateur courant** (`/auth/me/`, pas d'identifiant) | **N'importe quel** utilisateur par `id` (réservé aux administrateurs) |
+| Anonyme ? | Souvent (register, login, verify-email) | **Jamais** |
+| Implémentation | `APIView`/génériques ciblées | `GenericViewSet` + routeur |
+
+| Méthode et URL | Rôle | Permission | Succès | Erreurs |
+| --- | --- | --- | --- | --- |
+| `POST /api/v1/auth/register/` | Inscription | Public (throttle `register`) | 201 | 400 |
+| `POST /api/v1/auth/verify-email/` | Activer le compte | Public | 200 | 400 |
+| `POST /api/v1/auth/login/` | Connexion | Public (throttle `login`) | 200 | 401, 429 |
+| `POST /api/v1/auth/token/refresh/` | Renouveler | Refresh valide | 200 | 401 |
+| `POST /api/v1/auth/logout/` | Déconnexion | Refresh valide | 204 | 400 |
+| `GET /api/v1/auth/me/` | Mon profil | Connecté | 200 | 401 |
+| `PATCH /api/v1/auth/me/` | Modifier mon profil | Connecté | 200 | 400, 401 |
+| `DELETE /api/v1/auth/me/` | Supprimer mon compte (logique) | Connecté, non admin | 204 | 403 |
+| `POST /api/v1/auth/change-password/` | Changer le mot de passe | Connecté (throttle `password`) | 200 | 400 |
+| `GET /api/v1/users/` | Lister (paginé, recherche, tri) | **Administrateur** | 200 | 401, 403 |
+| `GET /api/v1/users/{id}/` | Consulter | Soi-même ou admin | 200 | 403, 404 |
+| `PATCH /api/v1/users/{id}/` | Modifier | **Administrateur** | 200 | 400, 403 |
+| `DELETE /api/v1/users/{id}/` | Désactiver | **Administrateur** (hors comptes admin) | 204 | 403 |
+
+> **Choix de modèle.** Nous utilisons le modèle `Utilisateur(AbstractBaseUser, PermissionsMixin)` de la section « Authentification et autorisation » (connexion par **e-mail**, champs `email`, `nom_complet`, `is_active`, `is_staff`, `date_inscription`). **Aucun champ n'est ajouté** : le rôle est **déduit** — *admin* = `is_staff`, *éditeur* = membre du groupe `editeurs`, sinon *utilisateur*. Un compte « en attente de confirmation » ou « supprimé » est simplement `is_active=False`.
+
+### Services partagés : e-mail de vérification, révocation, suppression logique
+
+```python
+# apps/comptes/services.py
+from django.conf import settings
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.core.mail import send_mail
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
+
+
+class EmailVerificationTokenGenerator(PasswordResetTokenGenerator):
+    """Jeton signé à usage unique : is_active et le mot de passe entrent dans l'empreinte : le lien meurt une fois le compte activé."""
+    key_salt = "apps.comptes.EmailVerificationTokenGenerator"
+
+    def _make_hash_value(self, user, timestamp):
+        return f"{user.pk}{user.password}{user.email}{user.is_active}{timestamp}"
+
+
+email_verification_token = EmailVerificationTokenGenerator()
+
+
+def send_verification_email(user) -> None:
+    uid = urlsafe_base64_encode(force_bytes(user.pk))
+    token = email_verification_token.make_token(user)
+    link = f"{settings.FRONTEND_URL}/verify-email?uid={uid}&token={token}"
+    send_mail(
+        subject="Confirmez votre adresse e-mail",
+        message=f"Bonjour,\n\nPour activer votre compte, ouvrez ce lien :\n{link}\n",
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        recipient_list=[user.email],
+    )
+
+
+def revoke_all_refresh_tokens(user) -> None:
+    """Met sur liste noire tous les refresh tokens encore valides de l'utilisateur."""
+    pending = OutstandingToken.objects.filter(user=user, blacklistedtoken__isnull=True)
+    BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in pending], ignore_conflicts=True)
+
+
+def soft_delete_user(user) -> None:
+    """Suppression logique : le compte est désactivé et ne peut plus se connecter, les données restent."""
+    user.is_active = False
+    user.set_unusable_password()           # invalide aussi les anciens liens signés (empreinte du mot de passe)
+    user.save(update_fields=["is_active", "password"])
+    revoke_all_refresh_tokens(user)
+```
+
+- `EmailVerificationTokenGenerator` dérive de `PasswordResetTokenGenerator` (signé avec `SECRET_KEY`, expiration = `PASSWORD_RESET_TIMEOUT`). L'empreinte inclut `is_active` et le hash du mot de passe : **le lien est à usage unique** et meurt si le mot de passe change.
+- `revoke_all_refresh_tokens` met en liste noire **tous** les refresh encore valides (déconnexion de tous les appareils).
+- `soft_delete_user` : `is_active=False` + mot de passe **inutilisable** + révocation. La ligne reste en base (articles, commandes protégées par `PROTECT`, historique).
+- L'e-mail utilise `send_mail` : en développement, le backend « console » l'affiche ; en production, configurez un vrai service d'envoi (réglage `MAILERS` de Django 6.1 ou `EMAIL_*`, voir la section « Configuration »).
+
+### Sérialiseurs des comptes
+
+```python
+# apps/comptes/serializers.py
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.contrib.auth.models import Group
+from django.contrib.auth.password_validation import validate_password
+from rest_framework import serializers
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.tokens import RefreshToken
+
+User = get_user_model()
+
+
+def get_role(user) -> str:
+    """Rôle métier déduit : administrateur (is_staff) > éditeur (groupe « editeurs ») > utilisateur."""
+    if user.is_staff:
+        return "admin"
+    if user.groups.filter(name="editeurs").exists():
+        return "editor"
+    return "user"
+
+
+def check_email_available(value: str, exclude_pk=None) -> str:
+    """Unicité insensible à la casse (la contrainte en base est sur Lower(email))."""
+    qs = User.objects.filter(email__iexact=value)
+    if exclude_pk is not None:
+        qs = qs.exclude(pk=exclude_pk)
+    if qs.exists():
+        raise serializers.ValidationError("Cette adresse e-mail est déjà utilisée.")
+    return value
+
+
+class UserSerializer(serializers.ModelSerializer):
+    """Représentation publique d'un compte : jamais de mot de passe ni de drapeaux de privilèges."""
+    role = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = ["id", "email", "nom_complet", "date_inscription", "role"]
+        read_only_fields = fields
+
+    def get_role(self, obj) -> str:
+        return get_role(obj)
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    password = serializers.CharField(write_only=True, style={"input_type": "password"})
+    password_confirm = serializers.CharField(write_only=True, style={"input_type": "password"})
+
+    class Meta:
+        model = User
+        fields = ["email", "nom_complet", "password", "password_confirm"]     # liste blanche : pas de is_staff
+
+    def validate_email(self, value):
+        return check_email_available(User.objects.normalize_email(value))
+
+    def validate(self, attrs):
+        if attrs["password"] != attrs.pop("password_confirm"):
+            raise serializers.ValidationError({"password_confirm": "Les mots de passe ne correspondent pas."})
+        candidate = User(email=attrs["email"], nom_complet=attrs.get("nom_complet", ""))
+        try:
+            validate_password(attrs["password"], user=candidate)      # validateurs d'AUTH_PASSWORD_VALIDATORS
+        except DjangoValidationError as exc:                           # → erreur DRF rattachée au champ « password »
+            raise serializers.ValidationError({"password": exc.messages})
+        return attrs
+
+    def create(self, validated_data):
+        # create_user hache le mot de passe ; le compte reste INACTIF jusqu'à la vérification de l'e-mail
+        return User.objects.create_user(is_active=False, **validated_data)
+
+
+class VerifyEmailSerializer(serializers.Serializer):
+    uid = serializers.CharField()
+    token = serializers.CharField()
+
+
+class LoginSerializer(TokenObtainPairSerializer):
+    """Simple JWT + informations utiles sur l'utilisateur dans la réponse."""
+
+    def validate(self, attrs):
+        data = super().validate(attrs)                  # authentifie, remplit self.user, génère refresh + access
+        data["user"] = UserSerializer(self.user).data
+        return data
+
+
+class LogoutSerializer(serializers.Serializer):
+    refresh = serializers.CharField(write_only=True)
+
+    def validate_refresh(self, value):
+        try:
+            self.token = RefreshToken(value)             # vérifie signature, expiration et liste noire
+        except TokenError:
+            raise serializers.ValidationError("Jeton de rafraîchissement invalide ou expiré.")
+        return value
+
+    def save(self, **kwargs):
+        self.token.blacklist()                           # nécessite l'application token_blacklist
+
+
+class MeUpdateSerializer(serializers.ModelSerializer):
+    current_password = serializers.CharField(write_only=True, required=False, style={"input_type": "password"})
+
+    class Meta:
+        model = User
+        fields = ["email", "nom_complet", "current_password"]
+
+    def validate_email(self, value):
+        return check_email_available(User.objects.normalize_email(value), exclude_pk=self.instance.pk)
+
+    def validate(self, attrs):
+        password = attrs.pop("current_password", None)       # ne doit JAMAIS atteindre le modèle
+        new_email = attrs.get("email")
+        if new_email and new_email.lower() != self.instance.email.lower():
+            if not password or not self.instance.check_password(password):
+                raise serializers.ValidationError(
+                    {"current_password": "Le mot de passe actuel est requis pour changer d'adresse e-mail."})
+        return attrs
+
+
+class ChangePasswordSerializer(serializers.Serializer):
+    old_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True)
+    new_password_confirm = serializers.CharField(write_only=True)
+
+    def validate_old_password(self, value):
+        if not self.context["request"].user.check_password(value):
+            raise serializers.ValidationError("Mot de passe actuel incorrect.")
+        return value
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError({"new_password_confirm": "Les mots de passe ne correspondent pas."})
+        validate_password(attrs["new_password"], user=self.context["request"].user)   # lève une ValidationError Django, convertie en 400 par DRF
+        return attrs
+
+
+class UserAdminSerializer(serializers.ModelSerializer):
+    """Vue administrateur : champs supplémentaires, mais is_staff / is_superuser restent en lecture seule."""
+    role = serializers.SerializerMethodField()
+    groups = serializers.SlugRelatedField(slug_field="name", many=True, queryset=Group.objects.all(), required=False)
+
+    class Meta:
+        model = User
+        fields = ["id", "email", "nom_complet", "is_active", "is_staff", "role", "groups", "date_inscription", "last_login"]
+        read_only_fields = ["id", "is_staff", "date_inscription", "last_login"]
+
+    def get_role(self, obj) -> str:
+        return get_role(obj)
+
+    def validate_email(self, value):
+        return check_email_available(User.objects.normalize_email(value), exclude_pk=self.instance.pk if self.instance else None)
+
+
+class DetailSerializer(serializers.Serializer):
+    """Corps {"detail": "..."} : sert uniquement à documenter les réponses simples."""
+    detail = serializers.CharField()
+
+
+class LoginResponseSerializer(serializers.Serializer):
+    """Forme de la réponse de /auth/login/ (documentation OpenAPI)."""
+    refresh = serializers.CharField()
+    access = serializers.CharField()
+    user = UserSerializer()
+
+
+class RegisterResponseSerializer(serializers.Serializer):
+    detail = serializers.CharField()
+    user = UserSerializer()
+```
+
+Lecture guidée :
+
+- `UserSerializer` : **représentation publique**. Aucun `password`, `is_staff`, `last_login`. Tous les champs sont en lecture seule.
+- `RegisterSerializer` : `password` et `password_confirm` sont `write_only` ; `validate_email` vérifie l'unicité **insensible à la casse** (alignée sur la contrainte `Lower("email")` du modèle) ; `validate()` compare les mots de passe puis applique les **validateurs Django** (`AUTH_PASSWORD_VALIDATORS`) avec le contexte utilisateur (refuse un mot de passe trop proche de l'e-mail) ; `create()` appelle **`create_user`**, qui **hache** le mot de passe, avec `is_active=False`.
+- `LoginSerializer` étend `TokenObtainPairSerializer` : `super().validate()` authentifie (un compte inactif ou un mauvais mot de passe lève `AuthenticationFailed` → 401), puis on ajoute `user` à la réponse.
+- `LogoutSerializer` : `RefreshToken(value)` vérifie signature, expiration **et** liste noire ; `.blacklist()` enregistre le jeton.
+- `MeUpdateSerializer` : seuls `email` et `nom_complet` sont acceptés ; **changer l'e-mail exige le mot de passe actuel** (ré-authentification), qu'on **retire** de `attrs` pour qu'il n'atteigne jamais le modèle.
+- `UserAdminSerializer` : vue administrateur ; `is_staff` reste **en lecture seule** (les privilèges se donnent dans l'admin Django, pas par l'API), `groups` est modifiable par nom.
+
+### Vues et routes
+
+```python
+# apps/comptes/views_api.py
+from django.contrib.auth import get_user_model
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
+from drf_spectacular.utils import OpenApiResponse, extend_schema
+from rest_framework import generics, mixins, status, viewsets
+from rest_framework.exceptions import PermissionDenied
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView
+
+from .serializers import (ChangePasswordSerializer, DetailSerializer, LoginResponseSerializer, LoginSerializer,
+                          LogoutSerializer, MeUpdateSerializer, RegisterResponseSerializer, RegisterSerializer,
+                          UserAdminSerializer, UserSerializer, VerifyEmailSerializer)
+from .services import email_verification_token, revoke_all_refresh_tokens, send_verification_email, soft_delete_user
+
+User = get_user_model()
+
+
+# ───────────── Endpoints d'AUTHENTIFICATION (/api/v1/auth/…) ─────────────
+class RegisterView(generics.CreateAPIView):
+    serializer_class = RegisterSerializer
+    authentication_classes = []                    # un jeton expiré ne doit pas bloquer une route publique
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
+
+    @extend_schema(tags=["auth"], summary="Créer un compte",
+                   responses={201: RegisterResponseSerializer, 400: OpenApiResponse(description="Données invalides")})
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+        send_verification_email(user)
+        return Response(
+            {"detail": "Compte créé. Consultez votre boîte mail pour l'activer.", "user": UserSerializer(user).data},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class VerifyEmailView(APIView):
+    authentication_classes = []
+    permission_classes = [AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "register"
+
+    @extend_schema(tags=["auth"], summary="Confirmer l'adresse e-mail", request=VerifyEmailSerializer,
+                   responses={200: DetailSerializer, 400: OpenApiResponse(description="Lien invalide ou expiré")})
+    def post(self, request):
+        serializer = VerifyEmailSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            user = User.objects.get(pk=force_str(urlsafe_base64_decode(serializer.validated_data["uid"])))
+        except (User.DoesNotExist, ValueError, TypeError, OverflowError):
+            user = None
+        invalid = Response({"detail": "Lien invalide ou expiré."}, status=status.HTTP_400_BAD_REQUEST)
+        if user is None or not email_verification_token.check_token(user, serializer.validated_data["token"]):
+            return invalid
+        if user.is_active or user.last_login is not None:      # déjà activé, ou compte désactivé après usage : on n'y touche pas
+            return invalid
+        user.is_active = True
+        user.save(update_fields=["is_active"])
+        return Response({"detail": "Adresse e-mail confirmée. Vous pouvez vous connecter."})
+
+
+@extend_schema(tags=["auth"], summary="Se connecter (obtenir les jetons JWT)", request=LoginSerializer,
+               responses={200: LoginResponseSerializer,
+                          401: OpenApiResponse(description="Identifiants invalides ou compte inactif"),
+                          429: OpenApiResponse(description="Trop de tentatives")})
+class LoginView(TokenObtainPairView):
+    serializer_class = LoginSerializer
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "login"                       # 5 tentatives / minute / client : freine le brute force
+
+
+class LogoutView(APIView):
+    permission_classes = [AllowAny]                # le refresh token EST le justificatif (comme TokenBlacklistView)
+    authentication_classes = []
+
+    @extend_schema(tags=["auth"], summary="Se déconnecter (révoquer le refresh token)", request=LogoutSerializer,
+                   responses={204: None, 400: OpenApiResponse(description="Refresh token invalide")})
+    def post(self, request):
+        serializer = LogoutSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+@extend_schema(tags=["auth"])
+class MeView(generics.RetrieveUpdateDestroyAPIView):
+    """Profil de l'utilisateur connecté : GET (lire), PATCH (modifier), DELETE (supprimer son compte)."""
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "patch", "delete", "head", "options"]       # pas de PUT
+
+    def get_object(self):
+        return self.request.user                   # jamais d'identifiant dans l'URL → pas d'IDOR possible
+
+    def get_serializer_class(self):
+        return MeUpdateSerializer if self.request.method == "PATCH" else UserSerializer
+
+    @extend_schema(request=MeUpdateSerializer, responses=UserSerializer)
+    def update(self, request, *args, **kwargs):
+        serializer = self.get_serializer(request.user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserSerializer(request.user).data)          # réponse = représentation publique
+
+    def perform_destroy(self, instance):
+        if instance.is_staff or instance.is_superuser:
+            raise PermissionDenied("Un compte administrateur ne peut pas être supprimé par l'API.")
+        soft_delete_user(instance)
+
+
+class ChangePasswordView(APIView):
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "password"
+
+    @extend_schema(tags=["auth"], summary="Changer son mot de passe", request=ChangePasswordSerializer,
+                   responses={200: DetailSerializer, 400: OpenApiResponse(description="Données invalides")})
+    def post(self, request):
+        serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
+        serializer.is_valid(raise_exception=True)
+        request.user.set_password(serializer.validated_data["new_password"])
+        request.user.save(update_fields=["password"])
+        revoke_all_refresh_tokens(request.user)    # toutes les sessions doivent se reconnecter
+        return Response({"detail": "Mot de passe modifié. Reconnectez-vous."})
+
+
+# ───────────── Ressource « utilisateurs » (/api/v1/users/…) ─────────────
+class UserViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.UpdateModelMixin,
+                  mixins.DestroyModelMixin, viewsets.GenericViewSet):
+    queryset = User.objects.prefetch_related("groups").order_by("id")
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+    search_fields = ["email", "nom_complet"]
+    ordering_fields = ["date_inscription", "email"]
+    filterset_fields = ["is_active"]
+
+    def get_permissions(self):
+        if self.action == "retrieve":
+            return [IsAuthenticated()]             # l'accès à l'objet est contrôlé dans retrieve()
+        return [IsAdminUser()]                     # list, partial_update, destroy : administrateurs
+
+    def get_serializer_class(self):
+        return UserAdminSerializer if self.request.user.is_staff else UserSerializer
+
+    def retrieve(self, request, *args, **kwargs):
+        user = self.get_object()
+        if not request.user.is_staff and user.pk != request.user.pk:
+            raise PermissionDenied("Vous ne pouvez consulter que votre propre profil.")
+        return Response(self.get_serializer(user).data)
+
+    def perform_update(self, serializer):
+        if serializer.instance.is_superuser and not self.request.user.is_superuser:
+            raise PermissionDenied("Seul un super-utilisateur peut modifier un super-utilisateur.")
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.is_staff or instance.is_superuser:
+            raise PermissionDenied("Un compte administrateur ne peut pas être supprimé par l'API.")
+        soft_delete_user(instance)                 # suppression logique, pas de DELETE SQL
+```
+
+```python
+# apps/comptes/urls_auth.py
+from django.urls import path
+from rest_framework_simplejwt.views import TokenRefreshView, TokenVerifyView
+
+from . import views_api as v
+
+urlpatterns = [
+    path("register/", v.RegisterView.as_view(), name="auth-register"),
+    path("verify-email/", v.VerifyEmailView.as_view(), name="auth-verify-email"),
+    path("login/", v.LoginView.as_view(), name="auth-login"),
+    path("token/refresh/", TokenRefreshView.as_view(), name="auth-token-refresh"),
+    path("token/verify/", TokenVerifyView.as_view(), name="auth-token-verify"),
+    path("logout/", v.LogoutView.as_view(), name="auth-logout"),
+    path("me/", v.MeView.as_view(), name="auth-me"),
+    path("change-password/", v.ChangePasswordView.as_view(), name="auth-change-password"),
 ]
 ```
 
-Routes générées : `GET/POST /articles/`, `GET/PUT/PATCH/DELETE /articles/{id}/`, plus les `@action` (ex. `POST /articles/{id}/publier/`). `DefaultRouter` ajoute aussi une page racine listant les ressources.
+Points clés :
+
+- **Routes publiques** (`register`, `verify-email`, `logout`) avec `authentication_classes = []` : un jeton expiré envoyé par un client n'y provoque pas de `401`.
+- **`MeView.get_object()` renvoie `request.user`** : aucune clé primaire dans l'URL, donc **aucun risque d'accès à l'objet d'un autre** (IDOR).
+- **`http_method_names`** retire `PUT` (une modification totale n'a pas de sens ici) : `PUT` → `405`.
+- **`UserViewSet`** combine `ListModelMixin`, `RetrieveModelMixin`, `UpdateModelMixin`, `DestroyModelMixin` : pas de `create` (l'inscription passe par `/auth/register/`). `get_permissions()` donne *admin* pour liste/modification/suppression et *connecté* pour `retrieve`, où la règle « soi-même ou admin » est appliquée explicitement.
+- **Protection des administrateurs** : on ne supprime jamais un compte `is_staff`/`is_superuser` par l'API, et seul un super-utilisateur modifie un super-utilisateur (`403`).
+- **`LogoutView`** est publique : le *refresh token est le justificatif* (même choix que `TokenBlacklistView`), ce qui permet de se déconnecter avec un access token expiré.
+
+### Parcours complet, étape par étape
+
+**1. Inscription** — validation, e-mail unique, confirmation, hachage, compte inactif :
+
+```http
+POST /api/v1/auth/register/
+{"email": "alice@exemple.fr", "nom_complet": "Alice Martin", "password": "Sup3r-Mot-de-passe!", "password_confirm": "Sup3r-Mot-de-passe!"}
+```
+```json
+{"detail": "Compte créé. Consultez votre boîte mail pour l'activer.",
+ "user": {"id": 1, "email": "alice@exemple.fr", "nom_complet": "Alice Martin", "date_inscription": "2026-12-02T05:50:41.975698Z", "role": "user"}}
+```
+
+Erreur (e-mail déjà pris — même avec une autre casse — et mots de passe différents) :
+
+```json
+{"erreur": {"code": 400, "details": {"email": ["Cette adresse e-mail est déjà utilisée."]}}}
+```
+
+L'e-mail contient un lien `http://localhost:3000/verify-email?uid=MQ&token=diy2wi-65cf…` ; le **front** lit `uid` et `token` et les envoie à l'API :
+
+```http
+POST /api/v1/auth/verify-email/
+{"uid": "MQ", "token": "diy2wi-65cf3fef45539b80aaf00a3e9c0e1b68"}
+```
+```json
+{"detail": "Adresse e-mail confirmée. Vous pouvez vous connecter."}
+```
+
+Un second appel avec le même lien renvoie `400 Lien invalide ou expiré` (usage unique). Le compte n'est activé que si `last_login is None` : un compte **désactivé après usage** ne peut pas être « réactivé » par un ancien lien.
+
+> **Énumération de comptes.** Révéler « e-mail déjà utilisé » permet de savoir si une adresse est inscrite. C'est un compromis de confort. Pour un service sensible, répondez toujours `201` générique et envoyez un e-mail différent selon le cas ; combiné au throttling `register` (10/heure), le risque est réduit. Pour la **connexion**, DRF/Simple JWT renvoie déjà un message unique pour « mauvais mot de passe » et « compte inconnu ou inactif ».
+
+**2. Connexion** — voir le chapitre précédent (`200` avec `access`, `refresh`, `user` ; `401` si identifiants invalides **ou compte non confirmé** ; `429` après 5 tentatives par minute).
+
+**3. Déconnexion** :
+
+```http
+POST /api/v1/auth/logout/
+{"refresh": "eyJhbGciOiJI…"}
+```
+`204 No Content`. Un refresh invalide donne `400`. Rejouer le refresh sur `/token/refresh/` donne ensuite `401`.
+
+> **Limites de la révocation.** Logout **révoque le refresh**, pas l'access déjà émis : il reste utilisable jusqu'à 15 minutes. Le client doit **l'oublier** ; l'API ne peut pas le « reprendre ». C'est le prix de l'authentification sans état.
+
+**4. Lecture** :
+
+```http
+GET /api/v1/auth/me/                      → 200  {"id": 1, "email": "alice@exemple.fr", "nom_complet": "Alice Martin", …, "role": "user"}
+GET /api/v1/users/                        → 403 (utilisateur) | 200 paginé (administrateur)
+GET /api/v1/users/2/                      → 403 (autre utilisateur) | 200 (soi-même ou admin)
+GET /api/v1/users/?search=bob&ordering=-date_inscription   (admin)
+```
+
+**5. Modification** :
+
+```http
+PATCH /api/v1/auth/me/
+{"nom_complet": "Alice M."}                                          → 200 profil mis à jour
+{"nom_complet": "Alice M.", "is_staff": true, "groups": [1]}         → 200, mais is_staff/groups IGNORÉS
+{"email": "nouveau@exemple.fr"}                                      → 400 current_password requis
+{"email": "nouveau@exemple.fr", "current_password": "…"}             → 200
+POST /api/v1/auth/change-password/
+{"old_password": "…", "new_password": "…", "new_password_confirm": "…"}  → 200, toutes les sessions révoquées
+```
+
+Après un changement de mot de passe, tous les refresh sont en liste noire : l'utilisateur doit **se reconnecter** (le message le dit). L'e-mail est ici modifié immédiatement après ré-authentification ; en production, envoyez plutôt un lien de confirmation à la **nouvelle** adresse avant de l'appliquer.
+
+**6. Suppression** :
+
+| Appel | Résultat |
+| --- | --- |
+| `DELETE /auth/me/` (utilisateur) | `204` ; compte **désactivé** (`is_active=False`), connexion impossible (`401`), données conservées |
+| `DELETE /auth/me/` (administrateur) | `403` : un compte admin ne s'auto-supprime pas par l'API |
+| `DELETE /users/{id}/` (admin → utilisateur) | `204`, suppression logique |
+| `DELETE /users/{id}/` (admin → admin) | `403` : comptes administrateurs protégés |
+| `DELETE /users/{id}/` (utilisateur ordinaire) | `403` |
+
+> **Suppression logique et RGPD.** Désactiver n'est pas effacer. Pour répondre à un droit à l'effacement, ajoutez une tâche d'**anonymisation** (remplacer `email` et `nom_complet` par des valeurs neutres) après un délai. Notez aussi que l'e-mail reste réservé (contrainte d'unicité) tant que la ligne existe.
+
+### Rôles pratiques : créer le groupe « editeurs »
+
+```python
+from django.contrib.auth.models import Group, Permission
+
+group, _ = Group.objects.get_or_create(name="editeurs")
+group.permissions.set(Permission.objects.filter(
+    codename__in=["publish_article", "add_categorie", "change_categorie", "delete_categorie"]))
+```
+
+À placer dans une migration de données ou une commande de gestion idempotente (voir « Permissions, groupes et `ContentType` en détail »). Ajoutez un utilisateur au groupe par l'admin Django, ou par `UserAdminSerializer` (champ `groups`) : le rôle `editor` apparaît alors dans `role`.
+
+## Permissions et contrôle d'accès
+
+### Fonctionnement
+
+Une **permission** est une classe qui répond à deux questions :
+
+| Méthode | Appelée | Question | Défaut |
+| --- | --- | --- | --- |
+| `has_permission(request, view)` | **Toujours**, avant la vue (`check_permissions`) | « Cet utilisateur peut-il appeler **cette vue** ? » | `True` |
+| `has_object_permission(request, view, obj)` | **Seulement** quand la vue appelle `self.get_object()` | « Peut-il agir sur **cet objet** ? » | `True` |
+
+```mermaid
+flowchart TD
+    R[Requête authentifiée ou anonyme] --> HP{"has_permission()<br/>de CHAQUE permission"}
+    HP -- "une refuse" --> E1["401 si non authentifié<br/>sinon 403"]
+    HP -- "toutes acceptent" --> V["Vue : list / retrieve / update…"]
+    V --> GO["get_object()"]
+    GO --> HO{"has_object_permission()"}
+    HO -- refuse --> E2[403]
+    HO -- accepte --> OK[Action exécutée]
+    V -. "list : jamais get_object()" .-> LP["Filtrer le QuerySet<br/>(get_queryset)"]
+```
+
+> **Piège majeur.** `has_object_permission` **n'est jamais appelée par une liste** (`list`) ni par `create`. Pour qu'un utilisateur ne **voie** que ses objets, filtrez dans `get_queryset()` (comme pour les commandes). Les permissions d'objet protègent `retrieve`, `update`, `partial_update`, `destroy` et vos `@action(detail=True)`.
+
+### Permissions natives
+
+| Classe | Autorise | Exemple dans le projet |
+| --- | --- | --- |
+| `AllowAny` | Tout le monde | `/auth/register/`, `/auth/login/` |
+| `IsAuthenticated` | Utilisateur connecté | `/auth/me/`, `/commandes/` |
+| `IsAdminUser` | `user.is_staff` | `/users/` (liste, modification) |
+| `IsAuthenticatedOrReadOnly` | Lecture pour tous, écriture pour les connectés | Défaut global, `/articles/` |
+| `DjangoModelPermissions` | Selon les permissions **modèle** de Django (`blog.add_categorie`…) | — |
+| `DjangoModelPermissionsOrAnonReadOnly` | Idem, avec **lecture anonyme** | `/categories/` |
+| `DjangoObjectPermissions` | Permissions **modèle + objet** | Nécessite un backend d'objet |
+
+**`DjangoModelPermissions`** convertit le verbe HTTP en permission Django :
+
+| Verbe | Permission exigée |
+| --- | --- |
+| `POST` | `app.add_modele` |
+| `PUT`, `PATCH` | `app.change_modele` |
+| `DELETE` | `app.delete_modele` |
+| `GET`, `HEAD`, `OPTIONS` | **aucune** (par défaut) |
+
+Elle exige que la vue ait un `queryset` (ou `get_queryset`) pour connaître le modèle. Exemple du projet : `CategorieViewSet` utilise `DjangoModelPermissionsOrAnonReadOnly` ; le groupe `editeurs` possède `add/change/delete_categorie`, donc un éditeur crée une catégorie (`201`), un utilisateur ordinaire reçoit `403`, un anonyme `401` (testé).
+
+**`DjangoObjectPermissions`** ajoute `user.has_perms(perms, obj)`. Le `ModelBackend` de Django **ignore** les objets (il répond « non » dès qu'un `obj` est fourni) : il faut un **backend d'objet**, comme `django-guardian` ou le backend écrit dans la section « Contrôle d'accès » (`apps/blog/backends.py`). Sans lui, tous les accès d'objet sont refusés.
+
+### Permissions personnalisées
+
+```python
+# config/permissions.py
+from rest_framework.permissions import SAFE_METHODS, BasePermission
+
+class IsAdminOrReadOnly(BasePermission):
+    """Lecture pour tous ; écriture réservée aux administrateurs (is_staff)."""
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS or bool(request.user and request.user.is_staff)
+
+class IsOwnerOrAdminOrReadOnly(BasePermission):
+    """Lecture libre ; modification/suppression par le propriétaire ou un administrateur."""
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+        user = request.user
+        owner = getattr(obj, getattr(view, "owner_field", "auteur"), None)
+        return bool(user and user.is_authenticated and (user.is_staff or owner == user))
+
+class HasPublishPermission(BasePermission):
+    """Autorisation Django « blog.publish_article » (accordée au groupe « editeurs »)."""
+    message = "Vous n'avez pas le droit de publier des articles."
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.has_perm("blog.publish_article"))
+```
+
+- `SAFE_METHODS` = `("GET", "HEAD", "OPTIONS")`.
+- `message` personnalise le texte du `403` ; `code` son identifiant.
+- La classe est **réutilisable** : la vue précise le champ propriétaire (`owner_field = "auteur"` pour articles et commentaires, `"client"` pour une commande).
+
+### Composer les permissions
+
+La liste `permission_classes` est un **ET** : toutes doivent accepter. Les opérateurs `&`, `|` et `~` (sur les **classes**, pas les instances) expriment ET, OU, NON :
+
+```python
+permission_classes = [IsAuthenticated & (IsOwnerOrAdminOrReadOnly | IsAdminUser)]
+```
+
+### Permissions globales, par vue, par action
+
+| Niveau | Comment | Exemple |
+| --- | --- | --- |
+| **Global** | `DEFAULT_PERMISSION_CLASSES` | `IsAuthenticatedOrReadOnly` |
+| **Par vue** | `permission_classes = [...]` | `ProduitViewSet` : `IsAdminOrReadOnly` |
+| **Par action (ViewSet)** | `@action(permission_classes=[...])` ou `get_permissions()` | `publier` : `IsAuthenticated` + `HasPublishPermission` |
+
+```python
+def get_permissions(self):                       # UserViewSet
+    if self.action == "retrieve":
+        return [IsAuthenticated()]               # NB : des INSTANCES, pas des classes
+    return [IsAdminUser()]
+```
+
+> Dans `@action(permission_classes=…)`, la liste **remplace** celle de la classe. Pour la garder, répétez-la.
+
+### Rôles : administrateur, éditeur, utilisateur
+
+| Rôle | Définition | Articles | Catégories | Produits | Utilisateurs |
+| --- | --- | --- | --- | --- | --- |
+| **Anonyme** | Pas de jeton | Lire les publiés | Lire | Lire | — |
+| **Utilisateur** | Connecté | Créer (brouillon) ; modifier/supprimer **les siens** ; commenter ; commander | Lire | Lire | Voir/modifier **son** profil |
+| **Éditeur** | Groupe `editeurs` (permissions Django) | + **publier**, voir tous les brouillons | + créer/modifier/supprimer | Lire | — |
+| **Administrateur** | `is_staff` | **Tout** modifier/supprimer | Tout | Écrire | Lister, modifier, désactiver |
+
+Le contrôle combine **trois mécanismes**, chacun à sa place : les **groupes/permissions Django** (qui peut publier), `is_staff` (administration), et la **propriété** de l'objet (`auteur == request.user`).
+
+### Contrôle d'accès aux objets : « ses propres articles »
+
+Trois couches se complètent dans `ArticleViewSet` :
+
+1. **Visibilité** (`get_queryset`) : anonyme → articles publiés ; utilisateur → publiés **+ ses brouillons** ; admin/éditeur → tout. Un brouillon d'autrui répond **`404`**, pas `403` : on ne révèle pas son existence.
+2. **Permissions d'objet** (`IsOwnerOrAdminOrReadOnly`) : modifier ou supprimer un article visible mais appartenant à un autre → `403`.
+3. **Règles métier** dans le sérialiseur (`validate_statut`) : un simple utilisateur ne peut pas poser `statut=publie`.
+
+Résultats testés :
+
+| Acteur | Action | Code |
+| --- | --- | --- |
+| Anonyme | `POST /articles/` | **401** |
+| Bob | `PATCH /articles/{article d'Alice}/` | **403** |
+| Alice | `PATCH` son article | **200** |
+| Administrateur | `DELETE` l'article d'Alice | **204** |
+| Bob | `GET` le brouillon d'Alice | **404** |
+| Alice (simple utilisateur) | `POST /articles/{id}/publier/` | **403** |
+| Éditrice | `POST /articles/{id}/publier/` | **200** |
+| Alice | `POST /articles/archiver/` avec ses ids **et** ceux de Bob | `{"archives": 1}` (seuls les siens) |
+
+> **Erreurs fréquentes.** (1) Compter sur `has_object_permission` pour une liste. (2) Lire l'auteur dans le corps de la requête au lieu de `request.user`. (3) Oublier `get_object()` dans une `@action` : l'objet est alors récupéré sans contrôle. (4) Mettre `IsAdminUser` sur une vue qui doit aussi servir les éditeurs : `IsAdminUser` ne regarde que `is_staff`.
+
+## Vues, ViewSets et routeurs
+
+### L'échelle des vues
+
+| Niveau | Classes | Vous écrivez | Idéal pour |
+| --- | --- | --- | --- |
+| Fonction | `@api_view` | Tout, dans une fonction | Endpoint minuscule (`ping`) |
+| **`APIView`** | `APIView` | Chaque méthode HTTP | Logique **non CRUD** (actions, agrégats) |
+| **`GenericAPIView`** | + `queryset`, `serializer_class`, `get_object()`… | Les méthodes, en appelant les helpers | Base des suivantes |
+| **Mixins** | `ListModelMixin`, `CreateModelMixin`, `RetrieveModelMixin`, `UpdateModelMixin`, `DestroyModelMixin` | Assembler les morceaux voulus | CRUD **partiel** sur mesure |
+| **Vues génériques** | `ListAPIView`, `ListCreateAPIView`, `RetrieveUpdateDestroyAPIView`… | Presque rien | Une ou deux routes CRUD |
+| **ViewSets** | `ViewSet`, `GenericViewSet`, `ReadOnlyModelViewSet`, `ModelViewSet` | Presque rien | **Ressource complète** + routeur |
+
+```python
+# 1. APIView : chaque méthode HTTP est à vous
+class PublishedArticlesView(APIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        articles = Article.objects.publies().select_related("auteur").prefetch_related("categories")
+        return Response(ArticleSerializer(articles, many=True, context={"request": request}).data)
+
+# 2. Vue-fonction
+@api_view(["GET"])
+@permission_classes([permissions.AllowAny])
+def ping(request):
+    return Response({"pong": True, "version": request.version})
+
+# 3. Vue générique : liste + création
+class CategoryListCreateView(generics.ListCreateAPIView):
+    queryset = Categorie.objects.all()
+    serializer_class = CategorieSerializer
+    permission_classes = [permissions.IsAdminUser]
+```
+
+(Ces trois vues, ainsi que celles de la suite, sont dans `apps/snippets/views.py` du projet de validation et testées.)
+
+### `GenericAPIView`, mixins, `ModelViewSet`
+
+`GenericAPIView` ajoute à `APIView` :
+
+| Attribut / méthode | Rôle |
+| --- | --- |
+| `queryset`, `get_queryset()` | Les objets accessibles (**c'est ici qu'on filtre par utilisateur**) |
+| `serializer_class`, `get_serializer_class()`, `get_serializer()` | Le sérialiseur (contexte `request` injecté) |
+| `lookup_field`, `lookup_url_kwarg` | Champ de recherche de l'objet (`pk` par défaut ; `slug` pour les catégories) |
+| `get_object()` | Retrouve l'objet, **404** sinon, **puis `check_object_permissions`** |
+| `filter_backends`, `filter_queryset()` | Filtres, recherche, tri |
+| `pagination_class`, `paginate_queryset()` | Pagination |
+
+| Mixin | Action | Méthode HTTP | Code |
+| --- | --- | --- | --- |
+| `ListModelMixin` | `list` | `GET /ressources/` | 200 |
+| `CreateModelMixin` | `create` | `POST /ressources/` | 201 |
+| `RetrieveModelMixin` | `retrieve` | `GET /ressources/{id}/` | 200 |
+| `UpdateModelMixin` | `update` / `partial_update` | `PUT` / `PATCH` | 200 |
+| `DestroyModelMixin` | `destroy` | `DELETE` | 204 |
+
+| ViewSet | Contient | Quand |
+| --- | --- | --- |
+| `ViewSet` | Rien (vous écrivez `list`, `retrieve`…) | Ressource non liée à un modèle |
+| `GenericViewSet` | `GenericAPIView` + comportement ViewSet, **aucune action** | **Assembler** les mixins voulus |
+| `ReadOnlyModelViewSet` | `list` + `retrieve` | Ressource en lecture seule (catalogue) |
+| `ModelViewSet` | Les **six** actions | CRUD complet |
+
+Deux exemples du projet : **`UserViewSet`** = `List + Retrieve + Update + Destroy` (pas de `create`) ; **`CommandeViewSet`** = `Create + List + Retrieve` (pas de modification : une commande évolue par `payer` et `annuler`). Ne prenez `ModelViewSet` que si **toutes** les routes ont du sens : sinon vous exposez des routes que vous devez ensuite interdire.
+
+### Les points d'extension d'un ViewSet
+
+```python
+# apps/blog/views_api.py (extrait)
+class ArticleViewSet(viewsets.ModelViewSet):
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrAdminOrReadOnly]
+    owner_field = "auteur"
+    filterset_class = ArticleFilter
+    search_fields = ["titre", "contenu"]
+    ordering_fields = ["publie_le", "titre", "nb_commentaires"]
+    ordering = ["-publie_le"]
+
+    def get_queryset(self):                      # QUOI : les objets visibles et optimisés
+        ...
+    def get_serializer_class(self):              # COMMENT : le sérialiseur selon l'action
+        ...
+    def get_permissions(self):                   # QUI : permissions dynamiques (facultatif)
+        ...
+    def perform_create(self, serializer):        # ajouter des données serveur à la création
+        serializer.save(auteur=self.request.user)
+    # perform_update(serializer) et perform_destroy(instance) : même principe
+    # (ex. perform_destroy → suppression logique, comme UserViewSet)
+
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, HasPublishPermission])
+    def publier(self, request, pk=None):         # POST /articles/{id}/publier/
+        article = self.get_object()
+        article.publier()
+        return Response({"statut": article.statut, "publie_le": article.publie_le})
+```
+
+| Hook | Utiliser pour |
+| --- | --- |
+| `get_queryset()` | Filtrer par utilisateur, `select_related`, annotations, `Prefetch` |
+| `get_serializer_class()` | Un sérialiseur par action |
+| `get_permissions()` | Permissions par action |
+| `perform_create/update/destroy()` | Poser `auteur`, déclencher un effet de bord, **supprimer logiquement** |
+| `@action(detail=…, methods=…, url_path=…, url_name=…, permission_classes=…, serializer_class=…)` | Route métier hors CRUD |
+
+`@action(detail=True)` opère sur **un objet** (`/articles/{pk}/publier/`) ; `detail=False` sur **la collection** (`/articles/archiver/`, un traitement en masse). Le nom de la méthode devient la fin de l'URL (changez-le avec `url_path`).
+
+### Routeurs et routes
+
+```python
+# config/api_v1.py
+router = DefaultRouter()
+router.register("users", UserViewSet, basename="user")
+router.register("articles", ArticleViewSet, basename="article")
+router.register("categories", CategorieViewSet, basename="categorie")
+router.register("commentaires", CommentaireViewSet, basename="commentaire")
+router.register("produits", ProduitViewSet, basename="produit")
+router.register("commandes", CommandeViewSet, basename="commande")
+```
+
+Routes générées pour `articles` : `GET/POST /articles/`, `GET/PUT/PATCH/DELETE /articles/{id}/`, `POST /articles/{id}/publier/`, `POST /articles/archiver/`. Les noms (`article-list`, `article-detail`, `article-publier`) servent à `reverse()` et aux champs hyperliés.
+
+| | `SimpleRouter` | `DefaultRouter` |
+| --- | --- | --- |
+| Routes des ViewSets | Oui | Oui |
+| **Page racine** listant les ressources | Non | **Oui** (`api-root`) |
+| Suffixes de format (`.json`) | Non | Oui |
+
+Routes personnalisées : `@action` pour du métier ; `path("blog/stats/", BlogStatsView.as_view())` à côté du routeur pour une vue isolée ; ou `ArticleViewSet.as_view({"get": "list"})` à la main. `DefaultRouter(trailing_slash=False)` supprime le `/` final. Gardez **un seul** `DefaultRouter` par version (chacun crée une vue `api-root`).
+
+### Choisir la bonne approche
+
+```mermaid
+flowchart TD
+    Q{"Opération liée à un modèle<br/>et au CRUD standard ?"}
+    Q -- Non --> A["APIView ou @api_view<br/>(logique métier, agrégats)"]
+    Q -- Oui --> R{"Toutes les actions<br/>ont du sens ?"}
+    R -- Oui --> M["ModelViewSet<br/>(+ @action pour le métier)"]
+    R -- "Lecture seule" --> RO[ReadOnlyModelViewSet]
+    R -- "Quelques-unes" --> G["GenericViewSet + mixins choisis"]
+    Q -- "Une ou deux routes" --> GV["Vues génériques<br/>(ListCreateAPIView…)"]
+```
+
+| Besoin | Choix | Exemple |
+| --- | --- | --- |
+| Endpoint unique sans modèle | `@api_view` / `APIView` | `ping`, `blog/stats/` |
+| CRUD complet d'un modèle | `ModelViewSet` | `produits`, `articles`, `categories` |
+| Lecture seule | `ReadOnlyModelViewSet` | catalogue public |
+| CRUD **partiel** | `GenericViewSet` + mixins | `users`, `commandes` |
+| Opération métier sur un objet | `@action(detail=True)` | `publier`, `payer`, `annuler` |
+| Traitement en masse | `@action(detail=False)` | `archiver` |
+
+### Versionnement des API
+
+```python
+REST_FRAMEWORK |= {
+    "DEFAULT_VERSIONING_CLASS": "rest_framework.versioning.NamespaceVersioning",
+    "DEFAULT_VERSION": "v1", "ALLOWED_VERSIONS": ["v1"],
+}
+# config/api_v1.py : app_name = "v1"      config/urls.py : path("api/v1/", include("config.api_v1"))
+```
+
+`NamespaceVersioning` lit la version dans l'**espace de noms** de l'URL ; il faut donc que l'inclusion porte un namespace (ici `app_name = "v1"`). **Piège** : sans namespace, `request.version` vaut `None` sans erreur. Le versionnement est lu dans la vue par `request.version` (testé : `ping` renvoie `"v1"`) et par `reverse("v1:article-detail")`.
+
+| Schéma | URL / en-tête | Remarque |
+| --- | --- | --- |
+| `URLPathVersioning` | `/api/v1/…` via un paramètre de chemin | Simple |
+| **`NamespaceVersioning`** | `/api/v1/…` via namespace | Notre choix, clair avec `include()` |
+| `AcceptHeaderVersioning` | `Accept: application/json; version=1.0` | URL stables, plus technique |
+| `HostNameVersioning` | `v1.api.exemple.fr` | Infrastructure dédiée |
+| `QueryParameterVersioning` | `?version=1.0` | Déconseillé (cache, lisibilité) |
+
+Ajoutez `v2` en créant `config/api_v2.py` (nouveaux sérialiseurs/vues), en l'incluant sous `api/v2/` et en gardant `v1` **tel quel** jusqu'à sa fin de vie annoncée (en-tête `Deprecation`/`Sunset`).
 
 ## Pagination, filtrage, tri, recherche
 
 ```python
-# apps/blog/pagination.py
+# apps/blog/pagination.py : pagination par curseur (stable et rapide sur de gros volumes)
 from rest_framework.pagination import CursorPagination
 
-class PaginationCurseur(CursorPagination):                 # stable et rapide sur de gros volumes
+class ArticleCursorPagination(CursorPagination):
     page_size = 20
     ordering = "-publie_le"
 ```
@@ -6402,110 +8018,1821 @@ from .models import Article
 class ArticleFilter(django_filters.FilterSet):
     depuis = django_filters.DateTimeFilter(field_name="publie_le", lookup_expr="gte")
     titre = django_filters.CharFilter(lookup_expr="icontains")
+    categorie = django_filters.CharFilter(field_name="categories__slug", distinct=True)   # distinct : évite les doublons du JOIN
 
     class Meta:
         model = Article
         fields = ["statut", "auteur"]
 ```
 
-Branchement dans `ArticleViewSet` : `filterset_class = ArticleFilter` (à la place de `filterset_fields`) et `pagination_class = PaginationCurseur`. URL d'exemple : `/api/v1/articles/?statut=publie&search=django&ordering=-publie_le&page=2`.
+Branchement dans `ArticleViewSet` : `filterset_class = ArticleFilter` (à la place de `filterset_fields`), et, pour un flux, `pagination_class = ArticleCursorPagination`. URL d'exemple : `/api/v1/articles/?statut=publie&search=django&ordering=-publie_le&page=2`.
+
+### Pagination
 
 | Pagination | Principe | Quand |
 | --- | --- | --- |
-| `PageNumberPagination` | `?page=2` | Interfaces avec numéros de pages |
+| `PageNumberPagination` | `?page=2` (+ `page_size_query_param`, `max_page_size`) | Interfaces avec numéros de pages |
 | `LimitOffsetPagination` | `?limit=20&offset=40` | Flexibilité ; lente sur de grands `offset` |
 | **`CursorPagination`** | Curseur opaque basé sur l'ordre | **Gros volumes**, flux, pas de saut de pages |
 
+```python
+# config/api.py
+class StandardPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"      # ?page_size=50 : le client choisit…
+    max_page_size = 100                      # …dans une limite (protège le serveur)
+```
+
+```json
+{"count": 25, "next": "http://…/api/v1/articles/?page=2", "previous": null, "results": [ {…}, {…} ]}
+```
+
+`?page=99` → `404 Invalid page`. Avec `CursorPagination`, la réponse contient `next`/`previous` (URL avec `?cursor=…`) et pas de `count` ; l'`ordering` doit porter sur un champ **stable** (idéalement unique, comme une date de création).
+
+### Filtrer, rechercher, trier
+
+| Outil | Paramètre | Déclaration | Fournisseur |
+| --- | --- | --- | --- |
+| `DjangoFilterBackend` | `?statut=publie&categorie=django` | `filterset_fields` ou `filterset_class` | `django-filter` |
+| `SearchFilter` | `?search=django` | `search_fields = ["titre", "contenu"]` | DRF natif |
+| `OrderingFilter` | `?ordering=-publie_le,titre` | `ordering_fields`, `ordering` (défaut) | DRF natif |
+
+- `SearchFilter` : préfixes de champ `^` (commence par), `=` (exact), `@` (plein texte, PostgreSQL), `$` (regex). Sans préfixe : `icontains`. Les termes multiples sont combinés en **ET**.
+- **Whitelistez** `ordering_fields` : par défaut DRF autorise les champs du sérialiseur ; ne laissez pas trier sur un champ non indexé ou sensible.
+- Filtrer sur une relation **multiple** (`categories__slug`) fait un `JOIN` qui peut **dupliquer** des lignes : d'où `distinct=True`. Ce même `JOIN` fausse un `Count("commentaires")` : on écrit `Count("commentaires", distinct=True)`.
+- `ProduitFilter` du projet montre un filtre sur une colonne calculée (`prix_ttc`), un filtre `BooleanFilter(method=…)` (`?en_stock=true`) et des bornes (`prix_min`, `prix_max`).
+
 ## Limitation de débit, versionnement, erreurs
+
+### Throttling
+
+Le **throttling** limite le nombre de requêtes par client (réponse **`429`** avec l'en-tête `Retry-After`).
+
+| Classe | Clé de comptage |
+| --- | --- |
+| `AnonRateThrottle` | Adresse IP (anonymes) |
+| `UserRateThrottle` | Identifiant de l'utilisateur authentifié (sinon IP) |
+| `ScopedRateThrottle` | Un **scope** par vue (`throttle_scope = "login"`) |
+
+```python
+"DEFAULT_THROTTLE_RATES": {"anon": "60/min", "user": "600/min",
+                           "login": "5/min", "register": "10/hour", "password": "5/hour"},
+```
+
+```python
+class LoginView(TokenObtainPairView):
+    throttle_classes = [ScopedRateThrottle]      # remplace les throttles globaux pour cette vue
+    throttle_scope = "login"                     # 5 tentatives / minute / client
+```
+
+Après 5 mauvais mots de passe, la 6e tentative donne :
+
+```http
+HTTP/1.1 429 Too Many Requests
+Retry-After: 59
+
+{"erreur": {"code": 429, "details": {"detail": "Request was throttled. Expected available in 59 seconds."}}}
+```
+
+> **Limites.** Les compteurs vivent dans le **cache** Django : avec plusieurs processus ou serveurs, utilisez un cache **partagé** (Redis), sinon chaque processus compte à part. Derrière un proxy, configurez `NUM_PROXIES` pour que l'IP lue soit celle du client, pas celle du proxy. Dans les tests, videz le cache (`cache.clear()`) pour ne pas hériter des compteurs.
+
+### Erreurs uniformes et exceptions personnalisées
 
 ```python
 # config/api.py
 from rest_framework.views import exception_handler
 
-def gestionnaire_erreurs(exc, context):                     # format d'erreur uniforme
-    reponse = exception_handler(exc, context)
-    if reponse is not None:
-        reponse.data = {"erreur": {"code": reponse.status_code, "details": reponse.data}}
-    return reponse
+def error_handler(exc, context):
+    """Format d'erreur uniforme : {"erreur": {"code": <HTTP>, "details": <détails>}}."""
+    response = exception_handler(exc, context)          # gère APIException, Http404, PermissionDenied
+    if response is not None:
+        response.data = {"erreur": {"code": response.status_code, "details": response.data}}
+    return response
 ```
 
 ```python
-# settings.py
-REST_FRAMEWORK["DEFAULT_VERSIONING_CLASS"] = "rest_framework.versioning.NamespaceVersioning"   # /api/v1/ · /api/v2/
-REST_FRAMEWORK["EXCEPTION_HANDLER"] = "config.api.gestionnaire_erreurs"
+REST_FRAMEWORK["EXCEPTION_HANDLER"] = "config.api.error_handler"
 ```
 
-Le **throttling** limite le nombre de requêtes par client (réponse `429`) ; réglages par vue : `throttle_classes`, `throttle_scope`. Le **versionnement** permet de faire évoluer l'API sans casser les clients existants. Format d'erreur standard recommandé : **RFC 9457** (*Problem Details*) ; l'important est la **cohérence** d'un format unique.
+| Erreur | `details` |
+| --- | --- |
+| Validation (400) | `{"titre": ["Titre trop court."]}` |
+| Authentification / permission / 404 / 429 | `{"detail": "…"}` |
+| Liste (`many=True`) | `{1: {"nom": ["…"]}}` (indexé par position) |
+
+Format standard recommandé : **RFC 9457** (*Problem Details*) ; l'important est la **cohérence** d'un format unique pour tout le monde. Une **exception métier** se déclare en héritant d'`APIException` :
+
+```python
+class OutOfStock(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Stock insuffisant."
+    default_code = "out_of_stock"
+
+# raise OutOfStock()  →  409 {"erreur": {"code": 409, "details": {"detail": "Stock insuffisant."}}}
+```
+
+`exception_handler` appelle aussi `set_rollback()` : si `ATOMIC_REQUESTS` est activé, la transaction de la requête est annulée quand une exception est convertie en réponse d'erreur.
+
+## Fonctionnalités avancées : fichiers, masse, transactions, performances
+
+### Upload de fichiers
+
+Voir « Fichiers et images » (sérialiseurs). Dans le projet : `POST /produits/` en `multipart/form-data` avec un champ `image`. Validez **taille** (sérialiseur) et **nature** (Pillow), limitez le corps au niveau du serveur web (`DATA_UPLOAD_MAX_MEMORY_SIZE` ne couvre pas les fichiers : voir `FILE_UPLOAD_MAX_MEMORY_SIZE` et la limite du proxy), et stockez les fichiers **hors** du dossier du code.
+
+### Opérations en masse
+
+| Besoin | Technique | Exemple |
+| --- | --- | --- |
+| Créer N objets en une requête | `Serializer(data=[…], many=True)` + `transaction.atomic()` | ci-dessous |
+| Modifier N objets | `queryset.update(...)` dans une `@action(detail=False)` | `articles/archiver/` |
+| Supprimer N objets | `queryset.filter(pk__in=ids).delete()` | idem |
+
+```python
+class CategoryBulkCreateView(APIView):
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request):
+        serializer = CategorieSerializer(data=request.data, many=True)      # many=True : ListSerializer
+        serializer.is_valid(raise_exception=True)                           # une seule erreur → rien n'est créé
+        with transaction.atomic():
+            serializer.save()                                               # un INSERT par objet
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+```
+
+Testé : envoyer `[{"nom": "C", "slug": "c"}, {"nom": "", "slug": "d"}]` renvoie `400` avec `{1: {"nom": …}}` et **aucune** catégorie n'est créée. Pour `archiver`, retenez que `QuerySet.update()` **contourne** `auto_now` et les signaux : on renseigne `modifie_le` à la main et on **restreint toujours** le QuerySet au propriétaire (sinon n'importe qui archive n'importe quoi). Plafonnez la taille (`max_length=100` sur `ListField`) pour éviter les abus.
+
+### Transactions
+
+`transaction.atomic()` garantit le **tout ou rien**. Dans le projet : création d'une commande (commande + lignes + stock) et annulation (statut + remise en stock). Alternative globale : `ATOMIC_REQUESTS = True` (une transaction par requête, mais elle englobe aussi les lectures et le rendu). Les effets externes (e-mail, tâche) doivent partir **après** le commit : `transaction.on_commit(lambda: …)`.
+
+### Optimisation ORM : éviter le N+1
+
+> **Définition — N+1.** 1 requête charge N objets, puis **1 requête de plus par objet** pour une relation (auteur, catégories…). Un sérialiseur qui lit `article.auteur` dans une boucle déclenche exactement cela.
+
+```python
+def get_queryset(self):
+    qs = (Article.objects.select_related("auteur")                 # FK/OneToOne : JOIN
+          .prefetch_related("categories")                          # M2M / relation inverse : 2e requête groupée
+          .annotate(nb_commentaires=Count("commentaires", distinct=True)))   # calcul en base
+    if self.action == "retrieve":
+        qs = qs.prefetch_related(Prefetch("commentaires", queryset=Commentaire.objects.filter(valide=True)
+                                          .select_related("auteur"), to_attr="commentaires_valides"))
+    return qs
+```
+
+| Outil | Pour | Effet |
+| --- | --- | --- |
+| `select_related("auteur")` | `ForeignKey`, `OneToOne` | `JOIN`, une seule requête |
+| `prefetch_related("categories")` | `ManyToMany`, relation inverse | 1 requête de plus pour **tous** les objets |
+| `Prefetch(..., queryset=, to_attr=)` | Préchargement **filtré** | Ex. commentaires validés |
+| `annotate(Count(...))` | Compteurs | Calcul SQL, pas de boucle Python |
+
+**On le prouve avec un test** : `assertNumQueries(3)` sur la liste de 10 articles ayant chacun une catégorie : *count*, *articles + auteurs*, *catégories*. La liste des commandes coûte 4 requêtes (utilisateur JWT, *count*, commandes, lignes avec produit en `JOIN`) **quel que soit** le nombre de commandes. Voir aussi, pour Django 6.1, le mécanisme de chargement à la demande présenté dans la section « Relations et jointures : éviter le problème N+1 ».
+
+### Cache des réponses
+
+```python
+@method_decorator(cache_page(60), name="dispatch")           # réponse mise en cache 60 s (identique pour tous)
+class BlogStatsView(APIView):
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        return Response({"articles_publies": Article.objects.publies().count(), "categories": Categorie.objects.count()})
+```
+
+Le test le vérifie : une 2ᵉ requête renvoie encore `1` après création d'un article (réponse servie par le cache). Règles :
+
+- Ne mettez en cache **que** des réponses **identiques pour tous** (publiques). Pour des réponses par utilisateur, ajoutez `@method_decorator(vary_on_headers("Authorization"))` ou, mieux, cachez la **donnée** (`cache.get/set` avec clé par utilisateur) plutôt que la réponse.
+- Choisissez une durée courte ou invalidez explicitement (`cache.delete`) lors des écritures.
+- Utilisez Redis (ou équivalent) en production pour un cache partagé entre processus.
 
 ## Documentation OpenAPI
 
+**OpenAPI** est une description normalisée de l'API (points d'accès, paramètres, schémas, sécurité). Elle alimente la documentation interactive (Swagger UI, ReDoc) et permet de **générer des clients** typés (TypeScript, Python…). `drf-spectacular` la génère **à partir de votre code** (vues, sérialiseurs, permissions).
+
+### Configuration
+
 ```python
 # settings.py
-SPECTACULAR_SETTINGS = {"TITLE": "Mon API", "VERSION": "1.0.0", "SERVE_INCLUDE_SCHEMA": False}
+INSTALLED_APPS += ["drf_spectacular"]
+REST_FRAMEWORK["DEFAULT_SCHEMA_CLASS"] = "drf_spectacular.openapi.AutoSchema"
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Blog & Boutique API",
+    "DESCRIPTION": "API REST du blog et de la boutique (cours Django).",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,                  # n'inclut pas /api/schema/ dans le schéma lui-même
+    "COMPONENT_SPLIT_REQUEST": True,                # schémas distincts lecture / écriture
+    "SCHEMA_PATH_PREFIX": r"/api/v[0-9]",           # tags « articles », « auth »… au lieu de « api »
+    "ENUM_NAME_OVERRIDES": {                        # deux champs « statut » : on nomme chaque énumération
+        "ArticleStatutEnum": "apps.blog.models.Article.Statut",
+        "CommandeStatutEnum": "apps.boutique.models.Commande.Statut",
+    },
+}
 ```
 
 ```python
-# apps/blog/views_api.py
-from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework.response import Response
-from rest_framework.views import APIView
+# config/urls.py
+from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
-from .models import Article
-from .serializers import ArticleSerializer
+urlpatterns += [
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),                           # le schéma OpenAPI 3
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),    # Swagger UI
+    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),          # ReDoc
+]
+```
 
+```bash
+python manage.py spectacular --file schema.yml                      # export OpenAPI 3
+python manage.py spectacular --file schema.yml --validate --fail-on-warn   # en CI : le schéma doit être sans avertissement
+```
+
+Le schéma du projet contient **25 chemins** et un schéma de sécurité **`jwtAuth`** (`type: http, scheme: bearer, bearerFormat: JWT`) détecté automatiquement depuis Simple JWT : le bouton **Authorize** de Swagger UI accepte directement l'`access` token.
+
+> **En production**, protégez la documentation si l'API est privée : `SPECTACULAR_SETTINGS["SERVE_PERMISSIONS"] = ["rest_framework.permissions.IsAdminUser"]` (et `SERVE_AUTHENTICATION`).
+
+### `@extend_schema` : décrire ce que le code ne dit pas
+
+| Paramètre | Rôle |
+| --- | --- |
+| `request=` | Sérialiseur du **corps** (ou `None`) |
+| `responses=` | Sérialiseur par défaut, ou dict `{code: sérialiseur \| `OpenApiResponse` \| None}` |
+| `parameters=[OpenApiParameter(...)]` | Paramètres de requête/en-tête/chemin |
+| `examples=[OpenApiExample(...)]` | Exemples de requêtes/réponses |
+| `tags`, `summary`, `description`, `operation_id`, `deprecated` | Organisation et libellés |
+| `inline_serializer(name, fields)` | Définir une forme de réponse sans classe dédiée |
+
+```python
+@extend_schema(tags=["auth"], summary="Se connecter (obtenir les jetons JWT)", request=LoginSerializer,
+               responses={200: LoginResponseSerializer,
+                          401: OpenApiResponse(description="Identifiants invalides ou compte inactif"),
+                          429: OpenApiResponse(description="Trop de tentatives")})
+class LoginView(TokenObtainPairView):
+    serializer_class = LoginSerializer
+```
+
+Même principe pour `register` (201/400), `verify-email`, `logout` (204/400), `change-password`, `me` (`PATCH` : requête `MeUpdateSerializer`, réponse `UserSerializer`) : voir les décorateurs des vues du chapitre « Gestion des comptes ». Exemple de paramètre et de réponse explicite :
+
+```python
 class ArticlesPublies(APIView):
     @extend_schema(parameters=[OpenApiParameter("q", str, description="Recherche")],
                    responses=ArticleSerializer(many=True))
     def get(self, request):
-        articles = Article.objects.publies().filter(titre__icontains=request.GET.get("q", ""))
+        articles = Article.objects.publies().filter(titre__icontains=request.query_params.get("q", ""))
         return Response(ArticleSerializer(articles, many=True).data)
 ```
 
-```bash
-python manage.py spectacular --file schema.yml     # export OpenAPI 3 ; génération de clients (openapi-generator, orval)
-```
+### Les avertissements les plus courants (rencontrés en écrivant ce projet)
 
-**OpenAPI** est une description normalisée de l'API (points d'accès, paramètres, schémas). Elle alimente la documentation interactive (Swagger UI, ReDoc) et permet de **générer des clients** typés (TypeScript, Python…).
+| Message | Cause | Correction |
+| --- | --- | --- |
+| *unable to guess serializer* | `APIView` sans `serializer_class` | `@extend_schema(request=…, responses=…)` |
+| *Failed to obtain model through view's queryset* | `get_queryset()` suppose un vrai utilisateur | `if getattr(self, "swagger_fake_view", False): return Model.objects.none()` |
+| *enum naming … collision* | Deux champs `statut` avec des choix différents | `ENUM_NAME_OVERRIDES` |
+| *Encountered 2 components with identical names* | Deux `inline_serializer("X")` distincts | Définir **une fois** (constante de module) et réutiliser |
+| Type d'un `SerializerMethodField` inconnu | Pas d'annotation | Annoter le retour (`-> str`) ou `@extend_schema_field(...)` |
+
+Les clients générés (`openapi-generator`, `orval`) reflètent exactement ce schéma : un schéma propre = un client propre.
 
 ## Tests d'API
 
+### La boîte à outils de test DRF
+
+| Outil | Nature | Usage |
+| --- | --- | --- |
+| **`APITestCase`** | Sous-classe de `django.test.TestCase` (transaction annulée à chaque test), avec `self.client` = `APIClient` | Test standard |
+| **`APIClient`** | Client HTTP complet (middleware, routage, auth) | Tests d'intégration d'endpoints |
+| **`APIRequestFactory`** | Fabrique de **requêtes** sans routage ni middleware | Tester une **vue** ou une **permission** isolée |
+| **`force_authenticate(request, user=…)`** | Contourne l'authentification d'une requête de la fabrique | Idem |
+| `client.force_authenticate(user)` | Contourne l'authentification du client | Tests qui ne portent pas sur l'authentification |
+| `client.credentials(HTTP_AUTHORIZATION=…)` | Ajoute des en-têtes à **toutes** les requêtes | Tester JWT pour de vrai |
+| `APITransactionTestCase`, `APISimpleTestCase`, `APILiveServerTestCase` | Variantes (transactions réelles, sans base, serveur réel) | Cas particuliers |
+| `RequestsClient` | Client basé sur `requests` | Serveur réel |
+
+> **`APITestClient` n'existe pas** dans DRF : le nom correct est **`APIClient`**. Méfiez-vous des noms qui « sonnent juste » : vérifiez toujours dans la documentation avant de l'utiliser.
+
+`APITestCase`, `APIClient` et `APIRequestFactory` sont **natifs** DRF ; `RefreshToken.for_user(user)` (pour fabriquer un jeton) vient de Simple JWT.
+
+### Fabriques et authentification dans les tests
+
 ```python
-# apps/blog/tests/test_api.py
+# apps/comptes/tests/helpers.py — fabriques réutilisables par tous les tests d'API
 from django.contrib.auth import get_user_model
-from rest_framework import status
-from rest_framework.test import APITestCase
+from django.contrib.auth.models import Group, Permission
+from rest_framework_simplejwt.tokens import RefreshToken
 
 User = get_user_model()
+PASSWORD = "Sup3r-Mot-de-passe!"
+
+
+def make_user(email="alice@exemple.fr", password=PASSWORD, **extra):
+    extra.setdefault("nom_complet", "Alice Martin")
+    return User.objects.create_user(email=email, password=password, **extra)
+
+
+def make_admin(email="admin@exemple.fr"):
+    return User.objects.create_user(email=email, password=PASSWORD, is_staff=True, nom_complet="Admin")
+
+
+def make_editor(email="editor@exemple.fr"):
+    group, _ = Group.objects.get_or_create(name="editeurs")
+    group.permissions.set(Permission.objects.filter(
+        codename__in=["publish_article", "add_categorie", "change_categorie", "delete_categorie"]))
+    user = make_user(email=email, nom_complet="Edith Éditrice")
+    user.groups.add(group)
+    return user
+
+
+def authenticate(client, user):
+    """Place un access token valide dans l'en-tête Authorization (sans passer par /login/)."""
+    client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}")
+```
+
+- `authenticate(client, user)` fabrique un **vrai** access token et le place dans `Authorization`, sans passer par `/login/` (plus rapide, mais **le chemin JWT complet est exercé**).
+- `format="json"` fixe le `Content-Type` ; sans lui, `APIClient` envoie du **multipart** par défaut (réglage `TEST_REQUEST_DEFAULT_FORMAT`).
+- `response.data` contient les **données avant rendu** ; `response.json()` le JSON réellement reçu.
+
+### Les outils un par un (tests exécutés)
+
+```python
+# apps/blog/tests/test_snippets.py — les outils de test DRF, un par un
+from datetime import timedelta
+
+from django.core.cache import cache
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.test import APIClient, APIRequestFactory, APITestCase, force_authenticate
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
+
+from apps.comptes.tests.helpers import make_admin, make_user
+from config.permissions import IsAdminOrReadOnly
+
+
+class WhoAmI(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        return Response({"email": request.user.email})
+
+
+class FactoryTests(APITestCase):
+    """APIRequestFactory : on appelle la vue DIRECTEMENT, sans routage ni middleware."""
+
+    def test_view_in_isolation(self):
+        factory = APIRequestFactory()
+        request = factory.get("/whoami/")
+        self.assertEqual(WhoAmI.as_view()(request).status_code, 401)           # anonyme
+        force_authenticate(request, user=make_user())                          # contourne l'authentification
+        response = WhoAmI.as_view()(request)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"email": "alice@exemple.fr"})
+
+    def test_permission_class_in_isolation(self):
+        request = APIRequestFactory().post("/x/")
+        request.user = make_user()                                             # simple utilisateur
+        self.assertFalse(IsAdminOrReadOnly().has_permission(request, view=None))
+        request.user = make_admin()
+        self.assertTrue(IsAdminOrReadOnly().has_permission(request, view=None))
+
+
+class ClientTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user()
+
+    def test_force_authenticate_skips_jwt(self):
+        self.client.force_authenticate(user=self.user)                         # pas de jeton : on « triche » volontairement
+        self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 200)
+        self.client.force_authenticate(user=None)                              # retour à l'anonyme
+        self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
+
+    def test_expired_access_token_is_rejected(self):
+        token = AccessToken.for_user(self.user)
+        token.set_exp(lifetime=-timedelta(seconds=1))                          # jeton déjà expiré
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        r = self.client.get("/api/v1/auth/me/")
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.data["erreur"]["details"]["code"], "token_not_valid")
+
+    def test_token_of_deactivated_user_is_rejected(self):
+        access = RefreshToken.for_user(self.user).access_token
+        self.user.is_active = False
+        self.user.save()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(self.client.get("/api/v1/auth/me/").status_code, 401)
+
+    def test_two_independent_clients(self):
+        admin_client = APIClient()
+        admin_client.force_authenticate(make_admin())
+        self.assertEqual(admin_client.get("/api/v1/users/").status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/users/").status_code, 401)   # self.client reste anonyme
+
+    def test_formats(self):
+        self.client.force_authenticate(self.user)
+        r = self.client.post("/api/v1/commentaires/", {"article": 1, "texte": "x"})   # format par défaut : multipart
+        self.assertEqual(r.status_code, 400)                                          # (article 1 n'existe pas)
+        r = self.client.post("/api/v1/commentaires/", {"article": 1, "texte": "x"}, format="json")
+        self.assertEqual(r.status_code, 400)
+```
+
+Résultats attendus : `WhoAmI` → **401** anonyme puis **200** avec `force_authenticate` ; la permission refuse l'utilisateur simple et accepte l'administrateur ; un access token **expiré** (`set_exp(lifetime=-1s)`) donne `401 token_not_valid` ; le jeton d'un compte **désactivé** est refusé ; deux clients restent **indépendants**.
+
+### Ce qu'on teste, et où
+
+| Domaine | Test du projet | Résultat attendu |
+| --- | --- | --- |
+| Sérialiseur (unitaire) | `ArticleSerializerTests` | Titre court → erreur sur `titre` seul ; `id`/`auteur` ignorés en entrée |
+| CRUD | `ArticleAPITests` | `POST` 201, `PATCH` 200, `DELETE` 204, `PUT` incomplet 400 |
+| Authentification | `RegisterTests`, `LoginAndTokensTests` | Inscription inactive + e-mail ; login 200 avec `user` ; mauvais identifiants 401 |
+| JWT | rotation, logout, expiration | Ancien refresh **401** ; access survit au logout ; refresh refusé comme access |
+| Permissions | `test_only_owner_or_admin_can_modify_or_delete` | anonyme 401, autre utilisateur 403, propriétaire 200, admin 204 |
+| Anonyme / connecté | `test_visibility_of_drafts` | 1 article visible (anonyme, Bob) ; 2 (Alice, admin) |
+| Erreurs | 400, 401, 403, 404 | Toujours `{"erreur": {"code": …}}` |
+| Pagination | `test_pagination_filter_search_ordering` | 25 articles → page 1 : 20 ; page 2 : 5 ; page 99 : **404** |
+| Filtrage / recherche / tri | idem | `categorie=django` → 5 ; `search=numero 07` → 1 ; `ordering=titre` |
+| Performances | `assertNumQueries(3)` | Aucun N+1 |
+| Intégration | `CommandeAPITests` | Commande → total, stock, rollback, isolation, payer/annuler |
+
+```bash
+python manage.py test                       # toute la suite : 68 tests (+ 2 tests d'extraits de ce chapitre)
+python manage.py test apps.comptes          # une application
+python manage.py test apps.blog.tests.test_api.ArticleAPITests.test_visibility_of_drafts
+```
+
+> **Vitesse.** Le hachage des mots de passe domine le temps d'exécution. En test, utilisez un hasher rapide : `PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]` dans un fichier de réglages de test (**jamais** en production). Videz le cache (`cache.clear()` dans `setUp`) dès que le **throttling** est actif, sinon les compteurs fuient d'un test à l'autre.
+
+### Tester pour de vrai un accès refusé
+
+Un bon test d'API vérifie **le refus autant que le succès** : anonyme, utilisateur ordinaire, propriétaire, administrateur — pour chaque route sensible. Ajoutez un test dès que vous écrivez une permission : c'est le seul moyen de garantir qu'un refactoring n'ouvre pas une faille.
+
+## Sécurité des API REST
+
+### Cartographie des risques
+
+| Risque | Protection dans ce chapitre |
+| --- | --- |
+| Accès non authentifié aux routes privées | `DEFAULT_PERMISSION_CLASSES` + `IsAuthenticated` ; 401 testés |
+| Accès à l'objet d'autrui (**IDOR/BOLA**) | `get_queryset()` filtré, permissions d'objet, `/auth/me/` sans identifiant |
+| Élévation de privilèges (**mass assignment**) | `fields` en liste blanche, `read_only_fields`, `is_staff` jamais modifiable par API |
+| Brute force, abus | `ScopedRateThrottle` (`login` 5/min), throttles globaux |
+| Vol / réutilisation de jeton | Access court, rotation + liste noire, HTTPS, stockage prudent |
+| Fuite de données | Sérialiseurs en liste blanche, message de connexion unique |
+| Entrées malveillantes | Validation par sérialiseur, ORM paramétré, `max_length` |
+| Surexploitation de ressources | Pagination bornée (`max_page_size`), `ListField(max_length=…)`, throttling |
+| Mauvaise configuration | `DEBUG=False`, navigable désactivé, `check --deploy`, documentation protégée |
+
+### CSRF et CORS : deux protections différentes
+
+| | **CSRF** | **CORS** |
+| --- | --- | --- |
+| Menace | Un site tiers fait **envoyer le cookie** de l'utilisateur à votre API (action à son insu) | Un script d'un autre **domaine** lit vos réponses dans le navigateur |
+| Concerne | **Authentification par cookie** (session) | Tout appel **inter-origines** depuis un navigateur |
+| Mécanisme | Jeton CSRF (`X-CSRFToken`) vérifié par `SessionAuthentication` | En-têtes `Access-Control-Allow-Origin` posés par le serveur |
+| Avec JWT en en-tête | **Sans objet** (le navigateur n'ajoute pas l'en-tête tout seul) | **Indispensable** si le front est sur un autre domaine |
+| Outil | Django (`CsrfViewMiddleware`), DRF | `django-cors-headers` |
+
+```python
+MIDDLEWARE.insert(0, "corsheaders.middleware.CorsMiddleware")      # avant CommonMiddleware
+CORS_ALLOWED_ORIGINS = ["https://app.exemple.fr"]                  # liste BLANCHE ; jamais CORS_ALLOW_ALL_ORIGINS en production
+```
+
+> **CORS n'est pas une sécurité côté serveur** : il instruit le *navigateur*. `curl` ignore CORS. Il ne remplace ni l'authentification ni les permissions. Voir aussi « CORS et API consommées par un front séparé » (section précédente).
+
+### Gérer les JWT en sécurité
+
+- **Clé de signature** : par défaut `SIGNING_KEY = SECRET_KEY`. Changer `SECRET_KEY` **invalide tous les jetons** ; utilisez une clé de signature **dédiée**, lue dans l'environnement, et planifiez sa rotation. Avec `RS256`/`EdDSA`, la clé publique peut être distribuée à d'autres services.
+- **Durées courtes** pour l'accès, rotation du refresh, liste noire, `flushexpiredtokens` planifié.
+- **Ne mettez rien de sensible** dans la charge (lisible par tous).
+- **Changement de mot de passe, compte désactivé** : révoquer les refresh (`revoke_all_refresh_tokens`) ; `is_active` est revérifié à chaque requête.
+- **Journaux** : masquez l'en-tête `Authorization` dans vos logs et outils de supervision.
+
+### Brute force, throttling, mots de passe
+
+- `login` : **5 tentatives/minute/client** (testé : la 6ᵉ donne `429`). Complétez par un verrouillage progressif par compte (paquet tiers `django-axes`) pour les services exposés.
+- Mots de passe : jamais en clair ni dans les journaux ; hachage par `set_password`/`create_user` (PBKDF2 par défaut ; **Argon2** recommandé avec `argon2-cffi`) ; **validateurs** (`AUTH_PASSWORD_VALIDATORS`) appliqués à l'inscription et au changement ; changement avec **ancien mot de passe** ; révocation des sessions ensuite.
+- Messages d'erreur de connexion **identiques** pour « inconnu » et « mauvais mot de passe ».
+
+### Exposition accidentelle de données sensibles
+
+- Jamais `fields = "__all__"` sur `Utilisateur` (`password`, `last_login`, `is_staff`…) ; un sérialiseur **public** et un sérialiseur **administrateur** distincts.
+- Les identifiants séquentiels facilitent l'énumération : utilisez **UUID** (comme `Commande`) ou un `slug` pour les ressources publiques, **et** contrôlez l'accès.
+- Ne renvoyez pas de traces d'erreur : `DEBUG = False`, renderer **JSON seul** en production (`DEFAULT_RENDERER_CLASSES`), gestionnaire d'erreurs uniforme.
+- Attention aux champs calculés qui fuient (compteurs sur des objets masqués) et aux filtres qui permettent de **déduire** des données privées (`?auteur=…` sur des brouillons).
+
+### HTTPS et secrets
+
+```python
+# settings/prod.py (voir la section « Déploiement » pour la liste complète)
+SECURE_SSL_REDIRECT = True
+SECURE_HSTS_SECONDS = 31536000
+SESSION_COOKIE_SECURE = CSRF_COOKIE_SECURE = True
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")      # derrière un proxy de confiance
+```
+
+Sans HTTPS, **tout** circule en clair : mots de passe, access tokens, refresh tokens. `SECRET_KEY`, clé JWT, mots de passe de base et clés d'API vivent dans l'**environnement** ou un gestionnaire de secrets, jamais dans Git. Lancez `python manage.py check --deploy` avant chaque mise en production.
+
+### OWASP API Security Top 10 (édition 2023) et notre API
+
+| Risque OWASP | En clair | Protection dans le projet |
+| --- | --- | --- |
+| **API1** Broken Object Level Authorization | Accès à l'objet d'un autre en changeant l'id | `get_queryset()` filtré, `IsOwnerOrAdminOrReadOnly`, 404 sur objets masqués |
+| **API2** Broken Authentication | Authentification faible/contournable | JWT court + rotation, throttle login, hachage fort, révocation |
+| **API3** Broken Object Property Level Authorization | Lecture/écriture de **champs** interdits | Sérialiseurs en liste blanche, `read_only_fields` |
+| **API4** Unrestricted Resource Consumption | Requêtes coûteuses, pas de limites | Throttling, `max_page_size`, `max_length` des listes, taille d'image |
+| **API5** Broken Function Level Authorization | Appeler une **fonction** admin sans droit | `IsAdminUser` sur `/users/`, `HasPublishPermission` |
+| **API6** Unrestricted Access to Sensitive Business Flows | Abus d'un flux métier (inscription, commande) | Throttle `register`, stock sous verrou, statuts non modifiables |
+| **API7** Server Side Request Forgery | Le serveur appelle une URL fournie par le client | Ne jamais fetcher une URL du client sans liste blanche |
+| **API8** Security Misconfiguration | `DEBUG`, CORS ouvert, en-têtes manquants | `check --deploy`, CORS en liste blanche, JSON seul |
+| **API9** Improper Inventory Management | Anciennes versions/documentation oubliées | Versionnement `v1`, schéma OpenAPI à jour, docs protégées |
+| **API10** Unsafe Consumption of APIs | Confiance aveugle envers une API tierce | Valider/limiter ce qu'on reçoit (voir « Consommer des API externes ») |
+
+> Cette liste correspond à l'édition **2023** du projet OWASP ; vérifiez sur owasp.org si une version plus récente a été publiée.
+
+## Projet pratique : l'API du blog et de la boutique
+
+Ce projet assemble **toutes** les notions précédentes en une API unique, cohérente et testée. Tout le code ci-dessous a été exécuté : `python manage.py test` passe, `python manage.py spectacular --validate` ne produit aucun avertissement.
+
+### Fonctionnalités
+
+| Exigence | Réalisation |
+| --- | --- |
+| Utilisateurs + JWT | `/auth/register`, `verify-email`, `login`, `token/refresh`, `logout`, `me`, `change-password` ; `/users/` |
+| CRUD **articles** | `ArticleViewSet` (+ `publier`, `archiver`) |
+| CRUD **catégories** | `CategorieViewSet` (permissions de modèle, `lookup_field="slug"`) |
+| CRUD **commentaires** | `CommentaireViewSet` |
+| CRUD **produits** | `ProduitViewSet` (image, filtres de prix et de stock) |
+| **Commandes** | `CommandeViewSet` (création imbriquée transactionnelle, `payer`, `annuler`) |
+| Relations | `Article`→`Utilisateur`, `Article`↔`Categorie`, `Commentaire`→`Article`, `LigneCommande`→`Commande`/`Produit` |
+| Sérialiseurs simples et imbriqués | `ArticleSerializer` / `ArticleDetailSerializer`, `CommandeSerializer` |
+| Permissions rôle + propriétaire | `config/permissions.py`, groupe `editeurs`, `get_queryset` |
+| Pagination, recherche, filtre, tri | `StandardPagination`, `ArticleFilter`, `ProduitFilter`, `SearchFilter`, `OrderingFilter` |
+| Swagger | `/api/docs/` (Swagger UI), `/api/redoc/`, `/api/schema/` |
+| Tests | 3 fichiers de tests d'API + sérialiseurs, JWT, permissions, N+1 |
+
+### Architecture
+
+```mermaid
+flowchart TB
+    subgraph config
+      S[settings.py]
+      U[urls.py]
+      V1[api_v1.py : routeur + /auth/]
+      API[api.py : pagination, erreurs]
+      PERM[permissions.py]
+    end
+    subgraph apps.comptes
+      CM[models : Utilisateur]
+      CS[serializers.py]
+      CV[views_api.py]
+      CSV[services.py]
+      CU[urls_auth.py]
+    end
+    subgraph apps.blog
+      BM[models : Categorie, Article, Commentaire]
+      BS[serializers.py]
+      BF[filters.py]
+      BV[views_api.py]
+    end
+    subgraph apps.boutique
+      OM[models : Produit, Commande, LigneCommande]
+      OS[serializers.py]
+      OF[filters.py]
+      OV[views_api.py]
+    end
+    U --> V1
+    V1 --> CV & BV & OV
+    CV --> CS --> CM
+    CV --> CSV
+    BV --> BS --> BM
+    BV --> BF
+    OV --> OS --> OM
+    OV --> OF
+    BV & OV --> PERM
+    S --> API
+```
+
+```text
+config/
+  settings.py        # réglages DRF, JWT, CORS, OpenAPI
+  urls.py            # admin, /api/v1/, schéma et documentation
+  api_v1.py          # version 1 : routeur unique + /auth/
+  api.py             # pagination standard, gestionnaire d'erreurs
+  permissions.py     # permissions réutilisables
+apps/
+  comptes/           # models.py (Utilisateur : voir section Authentification), services.py, serializers.py,
+                     # views_api.py, urls_auth.py, tests/ (helpers.py, test_auth.py)
+  blog/              # models.py, serializers.py, filters.py, views_api.py, tests/
+  boutique/          # models.py, serializers.py, filters.py, views_api.py, tests/
+```
+
+### Mise en route
+
+```bash
+uv add django djangorestframework djangorestframework-simplejwt django-filter drf-spectacular django-cors-headers pillow
+python manage.py makemigrations comptes blog boutique
+python manage.py migrate
+python manage.py createsuperuser           # un administrateur (is_staff)
+python manage.py runserver                 # http://localhost:8000/api/docs/
+python manage.py test
+```
+
+> **Ordre des migrations.** `AUTH_USER_MODEL` doit être défini **avant** la première migration (voir la section « Authentification et autorisation »). `token_blacklist` a ses propres migrations : lancez `migrate` après l'avoir ajouté à `INSTALLED_APPS`.
+
+### Réglages (`settings.py`)
+
+```python
+# config/settings.py (ajouts pour l'API)
+# ───────────────────────── API REST (DRF) ─────────────────────────
+from datetime import timedelta  # noqa: E402
+
+AUTH_USER_MODEL = "comptes.Utilisateur"
+MEDIA_URL = "/media/"
+MEDIA_ROOT = BASE_DIR / "media"
+
+MIDDLEWARE.insert(0, "corsheaders.middleware.CorsMiddleware")      # avant CommonMiddleware
+CORS_ALLOWED_ORIGINS = ["http://localhost:3000"]                   # front séparé autorisé
+
+REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework_simplejwt.authentication.JWTAuthentication"],
+    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticatedOrReadOnly"],
+    "DEFAULT_PAGINATION_CLASS": "config.api.StandardPagination",
+    "DEFAULT_FILTER_BACKENDS": [
+        "django_filters.rest_framework.DjangoFilterBackend",
+        "rest_framework.filters.SearchFilter",
+        "rest_framework.filters.OrderingFilter",
+    ],
+    "DEFAULT_THROTTLE_CLASSES": ["rest_framework.throttling.AnonRateThrottle", "rest_framework.throttling.UserRateThrottle"],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min", "user": "600/min",
+        "login": "5/min", "register": "10/hour", "password": "5/hour",     # scopes (ScopedRateThrottle)
+    },
+    "DEFAULT_VERSIONING_CLASS": "rest_framework.versioning.NamespaceVersioning",
+    "DEFAULT_VERSION": "v1",
+    "ALLOWED_VERSIONS": ["v1"],
+    "EXCEPTION_HANDLER": "config.api.error_handler",
+    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
+}
+
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=15),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,         # chaque /token/refresh/ renvoie un NOUVEAU refresh
+    "BLACKLIST_AFTER_ROTATION": True,      # …et met l'ancien sur liste noire (défaut : False)
+    "UPDATE_LAST_LOGIN": True,             # met à jour last_login à la connexion (défaut : False)
+    "AUTH_HEADER_TYPES": ("Bearer",),
+}
+
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Blog & Boutique API",
+    "DESCRIPTION": "API REST du blog et de la boutique (cours Django).",
+    "VERSION": "1.0.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": r"/api/v[0-9]",                      # tags : « articles », « auth »… au lieu de « api »
+    "ENUM_NAME_OVERRIDES": {                                    # deux champs « statut » : on nomme chaque énumération
+        "ArticleStatutEnum": "apps.blog.models.Article.Statut",
+        "CommandeStatutEnum": "apps.boutique.models.Commande.Statut",
+    },
+}
+
+DEFAULT_FROM_EMAIL = "no-reply@exemple.fr"
+FRONTEND_URL = "http://localhost:3000"
+PASSWORD_RESET_TIMEOUT = 60 * 60 * 24                              # validité des liens signés : 24 h
+```
+
+### Fichiers de configuration
+
+```python
+# config/api.py
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.views import exception_handler
+
+
+class StandardPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"      # ?page_size=50 (le client peut choisir…)
+    max_page_size = 100                      # …dans une limite : protège le serveur
+
+
+def error_handler(exc, context):
+    """Format d'erreur uniforme : {"erreur": {"code": <HTTP>, "details": <détails>}}."""
+    response = exception_handler(exc, context)          # gère APIException, Http404, PermissionDenied
+    if response is not None:
+        response.data = {"erreur": {"code": response.status_code, "details": response.data}}
+    return response
+```
+
+```python
+# config/permissions.py
+from rest_framework.permissions import SAFE_METHODS, BasePermission
+
+
+class IsAdminOrReadOnly(BasePermission):
+    """Lecture pour tous ; écriture réservée aux administrateurs (is_staff)."""
+
+    def has_permission(self, request, view):
+        return request.method in SAFE_METHODS or bool(request.user and request.user.is_staff)
+
+
+class IsOwnerOrAdminOrReadOnly(BasePermission):
+    """Lecture libre ; modification/suppression par le propriétaire ou un administrateur."""
+
+    def has_object_permission(self, request, view, obj):
+        if request.method in SAFE_METHODS:
+            return True
+        user = request.user
+        owner = getattr(obj, getattr(view, "owner_field", "auteur"), None)
+        return bool(user and user.is_authenticated and (user.is_staff or owner == user))
+
+
+class HasPublishPermission(BasePermission):
+    """Autorisation Django « blog.publish_article » (accordée au groupe « editeurs »)."""
+    message = "Vous n'avez pas le droit de publier des articles."
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.has_perm("blog.publish_article"))
+```
+
+```python
+# config/api_v1.py — point d'entrée unique de l'API version 1
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+
+from apps.blog.views_api import ArticleViewSet, BlogStatsView, CategorieViewSet, CommentaireViewSet
+from apps.boutique.views_api import CommandeViewSet, ProduitViewSet
+from apps.comptes.views_api import UserViewSet
+
+app_name = "v1"                                   # devient le NAMESPACE lu par NamespaceVersioning
+
+router = DefaultRouter()
+router.register("users", UserViewSet, basename="user")
+router.register("articles", ArticleViewSet, basename="article")
+router.register("categories", CategorieViewSet, basename="categorie")
+router.register("commentaires", CommentaireViewSet, basename="commentaire")
+router.register("produits", ProduitViewSet, basename="produit")
+router.register("commandes", CommandeViewSet, basename="commande")
+
+urlpatterns = [
+    path("auth/", include("apps.comptes.urls_auth")),
+    path("blog/stats/", BlogStatsView.as_view(), name="blog-stats"),
+    *router.urls,
+]
+```
+
+```python
+from django.conf import settings
+from django.conf.urls.static import static
+from django.contrib import admin
+from django.urls import include, path
+from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
+
+urlpatterns = [
+    path("admin/", admin.site.urls),
+    path("api/v1/", include("config.api_v1")),
+    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
+] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+```
+
+### Modèles complétés de la boutique
+
+Les sections précédentes ne définissent que la clé de `Commande`. Pour l'API nous la complétons, et nous donnons à `LigneCommande` une clé simple : les clés primaires composites ne sont pas adaptées à une ressource exposée en `ModelSerializer` (consultez la documentation avant de les utiliser dans une API).
+
+```python
+import uuid
+from decimal import Decimal
+
+from django.conf import settings
+from django.db import models
+
+
+class Produit(models.Model):
+    nom = models.CharField(max_length=150)
+    prix_ht = models.DecimalField(max_digits=10, decimal_places=2)
+    tva = models.DecimalField(max_digits=4, decimal_places=3, default=Decimal("0.200"))
+    prix_ttc = models.GeneratedField(
+        expression=models.F("prix_ht") * (1 + models.F("tva")),
+        output_field=models.DecimalField(max_digits=12, decimal_places=2),
+        db_persist=True,
+    )
+    quantite = models.PositiveIntegerField(default=0)
+    metadonnees = models.JSONField(default=dict, blank=True)
+    image = models.ImageField(upload_to="produits/", blank=True)
+
+    def __str__(self):
+        return self.nom
+
+
+class Commande(models.Model):
+    class Statut(models.TextChoices):
+        PANIER = "panier", "Panier"
+        PAYEE = "payee", "Payée"
+        ANNULEE = "annulee", "Annulée"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    client = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="commandes")
+    statut = models.CharField(max_length=10, choices=Statut, default=Statut.PANIER)
+    cree_le = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-cree_le"]
+
+
+class LigneCommande(models.Model):
+    commande = models.ForeignKey(Commande, on_delete=models.CASCADE, related_name="lignes")
+    produit = models.ForeignKey(Produit, on_delete=models.PROTECT)
+    quantite = models.PositiveIntegerField()
+    prix_unitaire_ht = models.DecimalField(max_digits=10, decimal_places=2)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["commande", "produit"], name="unique_produit_par_commande")]
+```
+
+`on_delete=PROTECT` sur `Commande.client` interdit de supprimer physiquement un utilisateur qui a des commandes : une raison de plus pour la **suppression logique**. Le champ `image` a été ajouté à `Produit`.
+
+### Blog : filtres, vues
+
+```python
+# apps/blog/filters.py
+import django_filters
+
+from .models import Article
+
+
+class ArticleFilter(django_filters.FilterSet):
+    depuis = django_filters.DateTimeFilter(field_name="publie_le", lookup_expr="gte")
+    titre = django_filters.CharFilter(lookup_expr="icontains")
+    categorie = django_filters.CharFilter(field_name="categories__slug", distinct=True)   # distinct : évite les doublons du JOIN
+
+    class Meta:
+        model = Article
+        fields = ["statut", "auteur"]
+```
+
+```python
+# apps/blog/views_api.py
+from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import cache_page
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import permissions, serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from config.permissions import HasPublishPermission, IsOwnerOrAdminOrReadOnly
+
+from .filters import ArticleFilter
+from .models import Article, Categorie, Commentaire
+from .serializers import (ArticleDetailSerializer, ArticleSerializer, BulkArchiveSerializer,
+                          CategorieSerializer, CommentaireSerializer)
+
+
+class ArticleViewSet(viewsets.ModelViewSet):
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrAdminOrReadOnly]
+    owner_field = "auteur"                                   # lu par IsOwnerOrAdminOrReadOnly
+    filterset_class = ArticleFilter
+    search_fields = ["titre", "contenu"]
+    ordering_fields = ["publie_le", "titre", "nb_commentaires"]
+    ordering = ["-publie_le"]
+
+    def get_queryset(self):
+        qs = (Article.objects.select_related("auteur").prefetch_related("categories")
+              .annotate(nb_commentaires=Count("commentaires", distinct=True)))
+        if self.action == "retrieve":
+            qs = qs.prefetch_related(Prefetch(
+                "commentaires", queryset=Commentaire.objects.filter(valide=True).select_related("auteur"),
+                to_attr="commentaires_valides"))
+        user = self.request.user
+        if user.is_staff or user.has_perm("blog.publish_article"):
+            return qs                                        # administrateurs et éditeurs : tout voir
+        if user.is_authenticated:                            # publiés + ses propres brouillons
+            return qs.filter(Q(statut=Article.Statut.PUBLIE, publie_le__lte=timezone.now()) | Q(auteur=user))
+        return qs.publies()                                  # anonyme : publiés seulement
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return ArticleDetailSerializer
+        if self.action == "archiver":
+            return BulkArchiveSerializer
+        return ArticleSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(auteur=self.request.user)            # l'auteur vient du JWT, jamais du corps
+
+    @extend_schema(request=None, responses=inline_serializer("PublishResult", {
+        "statut": serializers.CharField(), "publie_le": serializers.DateTimeField()}))
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated, HasPublishPermission])
+    def publier(self, request, pk=None):                     # POST /articles/{id}/publier/
+        article = self.get_object()
+        article.publier()
+        return Response({"statut": article.statut, "publie_le": article.publie_le})
+
+    @extend_schema(request=BulkArchiveSerializer,
+                   responses=inline_serializer("BulkArchiveResult", {"archives": serializers.IntegerField()}))
+    @action(detail=False, methods=["post"], permission_classes=[permissions.IsAuthenticated])
+    def archiver(self, request):                             # POST /articles/archiver/  {"ids": [1, 2, 3]}
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        qs = Article.objects.filter(pk__in=serializer.validated_data["ids"])
+        if not request.user.is_staff:
+            qs = qs.filter(auteur=request.user)              # on n'archive que ses propres articles
+        count = qs.update(statut=Article.Statut.ARCHIVE, modifie_le=timezone.now())   # update() contourne auto_now
+        return Response({"archives": count}, status=status.HTTP_200_OK)
+
+
+class CommentaireViewSet(viewsets.ModelViewSet):
+    serializer_class = CommentaireSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly, IsOwnerOrAdminOrReadOnly]
+    owner_field = "auteur"
+    filterset_fields = ["article"]
+    ordering_fields = ["cree_le"]
+
+    def get_queryset(self):
+        qs = Commentaire.objects.select_related("auteur", "article")
+        return qs if self.request.user.is_staff else qs.filter(valide=True)
+
+    def perform_create(self, serializer):
+        serializer.save(auteur=self.request.user)
+
+
+class CategorieViewSet(viewsets.ModelViewSet):
+    queryset = Categorie.objects.all()                       # exigé par DjangoModelPermissions
+    serializer_class = CategorieSerializer
+    permission_classes = [permissions.DjangoModelPermissionsOrAnonReadOnly]
+    lookup_field = "slug"                                    # /categories/python/ au lieu de /categories/3/
+    search_fields = ["nom"]
+
+
+@method_decorator(cache_page(60), name="dispatch")           # réponse mise en cache 60 s (identique pour tous)
+class BlogStatsView(APIView):
+    authentication_classes = []
+    permission_classes = [permissions.AllowAny]
+
+    @extend_schema(responses=inline_serializer("BlogStats", {"articles_publies": serializers.IntegerField(),
+                                                             "categories": serializers.IntegerField()}))
+    def get(self, request):
+        return Response({"articles_publies": Article.objects.publies().count(), "categories": Categorie.objects.count()})
+```
+
+Les sérialiseurs du blog ont été présentés au chapitre des sérialiseurs (`ArticleSerializer`, `ArticleDetailSerializer`, `CommentaireSerializer`, `CategorieSerializer`, `BulkArchiveSerializer`). Fichier complet :
+
+```python
+# apps/blog/serializers.py
+from django.utils import timezone
+from rest_framework import serializers
+
+from .models import Article, Categorie, Commentaire
+
+
+class CategorieSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Categorie
+        fields = ["id", "nom", "slug"]
+
+
+class CommentaireSerializer(serializers.ModelSerializer):
+    auteur = serializers.StringRelatedField(read_only=True)                 # fixé par la vue, jamais par le client
+
+    class Meta:
+        model = Commentaire
+        fields = ["id", "article", "auteur", "texte", "cree_le", "valide"]
+        read_only_fields = ["id", "cree_le", "valide"]
+
+    def validate_article(self, article):
+        if self.instance is not None and article != self.instance.article:   # on ne « déménage » pas un commentaire
+            raise serializers.ValidationError("L'article d'un commentaire ne peut pas être modifié.")
+        if article.statut != Article.Statut.PUBLIE:
+            raise serializers.ValidationError("Les commentaires sont réservés aux articles publiés.")
+        return article
+
+
+class ArticleSerializer(serializers.ModelSerializer):
+    auteur = serializers.StringRelatedField(read_only=True)
+    categories = serializers.SlugRelatedField(slug_field="slug", many=True, queryset=Categorie.objects.all(), required=False)
+    nb_commentaires = serializers.IntegerField(read_only=True)             # annotation du QuerySet
+
+    class Meta:
+        model = Article
+        fields = ["id", "titre", "slug", "contenu", "auteur", "categories", "statut", "publie_le", "nb_commentaires"]
+        read_only_fields = ["id", "publie_le"]
+        validators = []          # désactive l'UniqueForDateValidator auto-généré (il exige slug ET publie_le, même en PATCH)
+
+    def validate_titre(self, value: str) -> str:
+        if len(value) < 5:
+            raise serializers.ValidationError("Titre trop court.")
+        return value
+
+    def validate_statut(self, value):
+        user = self.context["request"].user
+        if value == Article.Statut.PUBLIE and not (user.is_staff or user.has_perm("blog.publish_article")):
+            raise serializers.ValidationError("Vous n'avez pas le droit de publier : utilisez le statut « brouillon ».")
+        return value
+
+    def validate(self, attrs):
+        statut = attrs.get("statut", getattr(self.instance, "statut", None))
+        contenu = attrs.get("contenu", getattr(self.instance, "contenu", ""))
+        if statut == Article.Statut.PUBLIE and not contenu:
+            raise serializers.ValidationError("Contenu requis pour publier.")
+        self._check_slug_unique_for_day(attrs)
+        return attrs
+
+    def _check_slug_unique_for_day(self, attrs):
+        """Reproduit unique_for_date="publie_le" : un slug ne peut servir qu'une fois par jour."""
+        slug = attrs.get("slug", getattr(self.instance, "slug", None))
+        day = (self.instance.publie_le if self.instance else timezone.now()).date()
+        duplicates = Article.objects.filter(slug=slug, publie_le__date=day)
+        if self.instance:
+            duplicates = duplicates.exclude(pk=self.instance.pk)
+        if duplicates.exists():
+            raise serializers.ValidationError({"slug": "Ce slug est déjà utilisé pour cette date."})
+
+
+class ArticleDetailSerializer(ArticleSerializer):
+    """Lecture d'un article : catégories et commentaires validés imbriqués (objets complets)."""
+    categories = CategorieSerializer(many=True, read_only=True)
+    commentaires = CommentaireSerializer(many=True, read_only=True, source="commentaires_valides")
+
+    class Meta(ArticleSerializer.Meta):
+        fields = ArticleSerializer.Meta.fields + ["commentaires", "cree_le", "modifie_le"]
+
+
+class BulkArchiveSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.IntegerField(min_value=1), allow_empty=False, max_length=100)
+```
+
+### Boutique : filtres, vues
+
+```python
+# apps/boutique/filters.py
+import django_filters
+
+from .models import Produit
+
+
+class ProduitFilter(django_filters.FilterSet):
+    prix_min = django_filters.NumberFilter(field_name="prix_ttc", lookup_expr="gte")
+    prix_max = django_filters.NumberFilter(field_name="prix_ttc", lookup_expr="lte")
+    en_stock = django_filters.BooleanFilter(method="filter_en_stock")
+
+    class Meta:
+        model = Produit
+        fields = []
+
+    def filter_en_stock(self, queryset, name, value):
+        return queryset.filter(quantite__gt=0) if value else queryset.filter(quantite=0)
+```
+
+```python
+# apps/boutique/views_api.py
+from django.db import transaction
+from django.db.models import Prefetch
+from drf_spectacular.utils import extend_schema, inline_serializer
+from rest_framework import mixins, permissions, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
+from rest_framework.response import Response
+
+from config.permissions import IsAdminOrReadOnly
+
+from .filters import ProduitFilter
+from .models import Commande, LigneCommande, Produit
+from .serializers import CommandeSerializer, ProduitSerializer
+
+
+STATUT_RESPONSE = inline_serializer("CommandeStatut", {"statut": serializers.CharField()})     # défini UNE fois : même nom = même composant
+
+
+class ProduitViewSet(viewsets.ModelViewSet):
+    queryset = Produit.objects.order_by("nom")
+    serializer_class = ProduitSerializer
+    permission_classes = [IsAdminOrReadOnly]
+    filterset_class = ProduitFilter
+    search_fields = ["nom"]
+    ordering_fields = ["nom", "prix_ht", "prix_ttc"]
+
+
+class CommandeViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
+                      viewsets.GenericViewSet):
+    """Pas de PUT/PATCH/DELETE : une commande évolue par des ACTIONS métier (payer, annuler)."""
+    serializer_class = CommandeSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    filterset_fields = ["statut"]
+    ordering_fields = ["cree_le"]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):          # génération du schéma : pas d'utilisateur réel
+            return Commande.objects.none()
+        qs = (Commande.objects.select_related("client")
+              .prefetch_related(Prefetch("lignes", queryset=LigneCommande.objects.select_related("produit"))))
+        return qs if self.request.user.is_staff else qs.filter(client=self.request.user)   # isolation des données
+
+    @extend_schema(request=None, responses=STATUT_RESPONSE)
+    @action(detail=True, methods=["post"])
+    def payer(self, request, pk=None):
+        commande = self.get_object()
+        if commande.statut != Commande.Statut.PANIER:
+            raise ValidationError("Seule une commande en attente peut être payée.")
+        commande.statut = Commande.Statut.PAYEE
+        commande.save(update_fields=["statut"])
+        return Response({"statut": commande.statut})
+
+    @extend_schema(request=None, responses=STATUT_RESPONSE)
+    @action(detail=True, methods=["post"])
+    def annuler(self, request, pk=None):
+        commande = self.get_object()
+        if commande.statut != Commande.Statut.PANIER:
+            raise ValidationError("Seule une commande en attente peut être annulée.")
+        with transaction.atomic():
+            for ligne in commande.lignes.all():                 # remise en stock
+                Produit.objects.filter(pk=ligne.produit_id).update(quantite=ligne.produit.quantite + ligne.quantite)
+            commande.statut = Commande.Statut.ANNULEE
+            commande.save(update_fields=["statut"])
+        return Response({"statut": commande.statut})
+```
+
+Les sérialiseurs de la boutique (`ProduitSerializer`, `LigneCommandeSerializer`, `CommandeSerializer`) sont au chapitre des sérialiseurs ; ceux des comptes, les vues et les routes d'authentification au chapitre « Gestion des comptes ».
+
+### Scénario complet en HTTP
+
+```bash
+# 1. Inscription, puis clic sur le lien reçu par e-mail
+curl -X POST localhost:8000/api/v1/auth/register/ -H "Content-Type: application/json" \
+  -d '{"email":"alice@exemple.fr","nom_complet":"Alice","password":"Sup3r-Mot-de-passe!","password_confirm":"Sup3r-Mot-de-passe!"}'
+curl -X POST localhost:8000/api/v1/auth/verify-email/ -H "Content-Type: application/json" -d '{"uid":"MQ","token":"…"}'
+
+# 2. Connexion : on récupère access + refresh
+curl -X POST localhost:8000/api/v1/auth/login/ -H "Content-Type: application/json" \
+  -d '{"email":"alice@exemple.fr","password":"Sup3r-Mot-de-passe!"}'
+export ACCESS=eyJ…   REFRESH=eyJ…
+
+# 3. Créer un brouillon (l'auteur vient du jeton)
+curl -X POST localhost:8000/api/v1/articles/ -H "Authorization: Bearer $ACCESS" -H "Content-Type: application/json" \
+  -d '{"titre":"Apprendre DRF","slug":"apprendre-drf","contenu":"…","statut":"brouillon"}'
+
+# 4. Lecture publique, filtrée, paginée
+curl "localhost:8000/api/v1/articles/?search=drf&ordering=-publie_le&page=1"
+
+# 5. Commander (administrateur : créer le produit d'abord)
+curl -X POST localhost:8000/api/v1/commandes/ -H "Authorization: Bearer $ACCESS" -H "Content-Type: application/json" \
+  -d '{"lignes":[{"produit":1,"quantite":2}]}'
+curl -X POST localhost:8000/api/v1/commandes/<uuid>/payer/ -H "Authorization: Bearer $ACCESS"
+
+# 6. Renouveler puis se déconnecter
+curl -X POST localhost:8000/api/v1/auth/token/refresh/ -H "Content-Type: application/json" -d "{\"refresh\":\"$REFRESH\"}"
+curl -X POST localhost:8000/api/v1/auth/logout/ -H "Content-Type: application/json" -d "{\"refresh\":\"$REFRESH\"}"
+```
+
+### Tests automatisés du projet
+
+Les trois fichiers ci-dessous couvrent les comptes, le blog et la boutique ; `helpers.py` (chapitre « Tests d'API ») fournit les fabriques.
+
+**`apps/comptes/tests/test_auth.py`** : inscription, vérification, JWT, profil, CRUD administrateur (27 tests).
+
+```python
+# apps/comptes/tests/test_auth.py
+import re
+
+from django.core import mail
+from django.core.cache import cache
+from rest_framework import status
+from rest_framework.test import APITestCase
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from .helpers import PASSWORD, User, authenticate, make_admin, make_user
+
+REGISTER = "/api/v1/auth/register/"
+LOGIN = "/api/v1/auth/login/"
+REFRESH = "/api/v1/auth/token/refresh/"
+LOGOUT = "/api/v1/auth/logout/"
+ME = "/api/v1/auth/me/"
+
+
+class RegisterTests(APITestCase):
+    def setUp(self):
+        cache.clear()                                   # le throttling s'appuie sur le cache : on repart de zéro
+
+    def payload(self, **over):
+        data = {"email": "bob@exemple.fr", "nom_complet": "Bob", "password": PASSWORD, "password_confirm": PASSWORD}
+        return {**data, **over}
+
+    def test_register_creates_inactive_user_and_sends_mail(self):
+        r = self.client.post(REGISTER, self.payload(), format="json")
+        self.assertEqual(r.status_code, status.HTTP_201_CREATED)
+        self.assertNotIn("password", r.data["user"])
+        user = User.objects.get(email="bob@exemple.fr")
+        self.assertFalse(user.is_active)                        # inactif tant que l'e-mail n'est pas confirmé
+        self.assertNotEqual(user.password, PASSWORD)            # haché, jamais en clair
+        self.assertTrue(user.password.startswith(("pbkdf2_", "argon2", "scrypt", "bcrypt")))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_register_cannot_set_privileges(self):
+        self.client.post(REGISTER, self.payload(is_staff=True, is_superuser=True), format="json")
+        user = User.objects.get(email="bob@exemple.fr")
+        self.assertFalse(user.is_staff or user.is_superuser)    # mass assignment impossible
+
+    def test_duplicate_email_is_case_insensitive(self):
+        make_user("bob@exemple.fr")
+        r = self.client.post(REGISTER, self.payload(email="BOB@exemple.fr"), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("email", r.data["erreur"]["details"])
+
+    def test_password_confirmation_and_strength(self):
+        r = self.client.post(REGISTER, self.payload(password_confirm="autre"), format="json")
+        self.assertIn("password_confirm", r.data["erreur"]["details"])
+        r = self.client.post(REGISTER, self.payload(password="12345678", password_confirm="12345678"), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("password", r.data["erreur"]["details"])
+
+    def test_verify_email_activates_account_once(self):
+        self.client.post(REGISTER, self.payload(), format="json")
+        match = re.search(r"uid=(?P<uid>[^&]+)&token=(?P<token>\S+)", mail.outbox[0].body)
+        body = {"uid": match["uid"], "token": match["token"]}
+        r = self.client.post("/api/v1/auth/verify-email/", body, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(User.objects.get(email="bob@exemple.fr").is_active)
+        r = self.client.post("/api/v1/auth/verify-email/", body, format="json")      # lien à usage unique
+        self.assertEqual(r.status_code, 400)
+
+    def test_garbage_token_on_public_route_is_ignored(self):
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer n-importe-quoi")
+        r = self.client.post(REGISTER, self.payload(), format="json")
+        self.assertEqual(r.status_code, 201)                     # authentication_classes = [] sur la route publique
+
+
+class LoginAndTokensTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user()
+
+    def login(self, password=PASSWORD):
+        return self.client.post(LOGIN, {"email": self.user.email, "password": password}, format="json")
+
+    def test_login_returns_tokens_and_user(self):
+        r = self.login()
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual({"refresh", "access", "user"}, set(r.data))
+        self.assertEqual(r.data["user"]["email"], "alice@exemple.fr")
+        self.assertNotIn("password", r.data["user"])
+
+    def test_bad_credentials_and_inactive_account_give_401(self):
+        self.assertEqual(self.login("mauvais").status_code, 401)
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.login().status_code, 401)
+
+    def test_login_is_throttled(self):
+        codes = [self.login("mauvais").status_code for _ in range(6)]
+        self.assertEqual(codes[:5], [401] * 5)
+        self.assertEqual(codes[5], 429)                          # 6e tentative dans la minute
+
+    def test_protected_route_requires_valid_bearer(self):
+        self.assertEqual(self.client.get(ME).status_code, 401)   # pas d'en-tête
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer abc.def.ghi")
+        r = self.client.get(ME)
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.data["erreur"]["details"]["code"], "token_not_valid")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.login().data['access']}")
+        self.assertEqual(self.client.get(ME).status_code, 200)
+
+    def test_refresh_token_cannot_be_used_as_access_token(self):
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {self.login().data['refresh']}")
+        self.assertEqual(self.client.get(ME).status_code, 401)
+
+    def test_refresh_rotates_and_blacklists_old_token(self):
+        old = self.login().data["refresh"]
+        r = self.client.post(REFRESH, {"refresh": old}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertNotEqual(r.data["refresh"], old)              # ROTATE_REFRESH_TOKENS
+        again = self.client.post(REFRESH, {"refresh": old}, format="json")
+        self.assertEqual(again.status_code, 401)                 # BLACKLIST_AFTER_ROTATION : ancien refresh mort
+
+    def test_logout_blacklists_refresh_token(self):
+        refresh = self.login().data["refresh"]
+        self.assertEqual(self.client.post(LOGOUT, {"refresh": refresh}, format="json").status_code, 204)
+        self.assertEqual(BlacklistedToken.objects.count(), 1)
+        self.assertEqual(self.client.post(REFRESH, {"refresh": refresh}, format="json").status_code, 401)
+        self.assertEqual(self.client.post(LOGOUT, {"refresh": "xxx"}, format="json").status_code, 400)
+
+    def test_access_token_survives_logout_until_expiry(self):
+        """Limite à connaître : on ne peut pas « révoquer » un access token déjà émis."""
+        data = self.login().data
+        self.client.post(LOGOUT, {"refresh": data["refresh"]}, format="json")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {data['access']}")
+        self.assertEqual(self.client.get(ME).status_code, 200)
+
+
+class ProfileTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user()
+        authenticate(self.client, self.user)
+
+    def test_get_me(self):
+        r = self.client.get(ME)
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["role"], "user")
+
+    def test_patch_me_updates_name_and_ignores_privileges(self):
+        r = self.client.patch(ME, {"nom_complet": "Alice M.", "is_staff": True, "groups": [1]}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.nom_complet, "Alice M.")
+        self.assertFalse(self.user.is_staff)
+
+    def test_email_change_requires_current_password(self):
+        r = self.client.patch(ME, {"email": "nouveau@exemple.fr"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = self.client.patch(ME, {"email": "nouveau@exemple.fr", "current_password": PASSWORD}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["email"], "nouveau@exemple.fr")
+
+    def test_email_change_to_existing_address_fails(self):
+        make_user("bob@exemple.fr")
+        r = self.client.patch(ME, {"email": "Bob@exemple.fr", "current_password": PASSWORD}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_change_password(self):
+        refresh = str(RefreshToken.for_user(self.user))
+        url = "/api/v1/auth/change-password/"
+        bad = {"old_password": "faux", "new_password": "Nouveau-Mdp-9876!", "new_password_confirm": "Nouveau-Mdp-9876!"}
+        self.assertEqual(self.client.post(url, bad, format="json").status_code, 400)
+        good = {**bad, "old_password": PASSWORD}
+        self.assertEqual(self.client.post(url, good, format="json").status_code, 200)
+        self.assertEqual(self.client.post(REFRESH, {"refresh": refresh}, format="json").status_code, 401)   # sessions révoquées
+        self.client.credentials()
+        ok = self.client.post(LOGIN, {"email": self.user.email, "password": "Nouveau-Mdp-9876!"}, format="json")
+        self.assertEqual(ok.status_code, 200)
+
+    def test_delete_me_is_soft_delete(self):
+        self.assertEqual(self.client.delete(ME).status_code, 204)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.is_active)
+        self.assertTrue(User.objects.filter(pk=self.user.pk).exists())   # la ligne existe toujours
+        self.client.credentials()
+        r = self.client.post(LOGIN, {"email": self.user.email, "password": PASSWORD}, format="json")
+        self.assertEqual(r.status_code, 401)
+
+    def test_admin_cannot_delete_own_account_through_api(self):
+        authenticate(self.client, make_admin())
+        self.assertEqual(self.client.delete(ME).status_code, 403)
+
+
+class UserAdminTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = make_user()
+        self.other = make_user("bob@exemple.fr", nom_complet="Bob")
+        self.admin = make_admin()
+
+    def test_list_is_admin_only(self):
+        self.assertEqual(self.client.get("/api/v1/users/").status_code, 401)       # anonyme
+        authenticate(self.client, self.user)
+        self.assertEqual(self.client.get("/api/v1/users/").status_code, 403)       # connecté mais pas admin
+        authenticate(self.client, self.admin)
+        r = self.client.get("/api/v1/users/")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data["count"], 3)
+        self.assertNotIn("password", r.data["results"][0])
+
+    def test_retrieve_self_or_admin_only(self):
+        authenticate(self.client, self.user)
+        self.assertEqual(self.client.get(f"/api/v1/users/{self.user.pk}/").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/v1/users/{self.other.pk}/").status_code, 403)
+        self.assertEqual(self.client.get("/api/v1/users/9999/").status_code, 404)
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.get(f"/api/v1/users/{self.other.pk}/").status_code, 200)
+
+    def test_only_admin_can_patch_users_and_cannot_grant_staff(self):
+        url = f"/api/v1/users/{self.other.pk}/"
+        authenticate(self.client, self.user)
+        self.assertEqual(self.client.patch(url, {"nom_complet": "X"}, format="json").status_code, 403)
+        authenticate(self.client, self.admin)
+        r = self.client.patch(url, {"nom_complet": "Robert", "is_staff": True, "is_active": False}, format="json")
+        self.assertEqual(r.status_code, 200)
+        self.other.refresh_from_db()
+        self.assertEqual(self.other.nom_complet, "Robert")
+        self.assertFalse(self.other.is_active)
+        self.assertFalse(self.other.is_staff)                                       # is_staff est en lecture seule
+
+    def test_staff_cannot_modify_superuser(self):
+        boss = User.objects.create_superuser(email="root@exemple.fr", password=PASSWORD)
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.patch(f"/api/v1/users/{boss.pk}/", {"nom_complet": "x"}, format="json").status_code, 403)
+
+    def test_admin_soft_deletes_user_but_admin_accounts_are_protected(self):
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.delete(f"/api/v1/users/{self.other.pk}/").status_code, 204)
+        self.other.refresh_from_db()
+        self.assertFalse(self.other.is_active)
+        other_admin = make_admin("admin2@exemple.fr")
+        self.assertEqual(self.client.delete(f"/api/v1/users/{other_admin.pk}/").status_code, 403)
+
+    def test_put_is_not_allowed(self):
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.put(f"/api/v1/users/{self.other.pk}/", {}, format="json").status_code, 405)
+```
+
+**`apps/blog/tests/test_api.py`** : sérialiseur, CRUD, visibilité, permissions, filtres, pagination, N+1, cache (21 tests).
+
+```python
+# apps/blog/tests/test_api.py
+from datetime import timedelta
+
+from django.core.cache import cache
+from django.utils import timezone
+from rest_framework.test import APIRequestFactory, APITestCase
+
+from apps.blog.models import Article, Categorie, Commentaire
+from apps.blog.serializers import ArticleSerializer
+from apps.comptes.tests.helpers import authenticate, make_admin, make_editor, make_user
+
+ARTICLES = "/api/v1/articles/"
+
+
+def make_article(auteur, titre="Un titre valide", statut="publie", **extra):
+    extra.setdefault("slug", titre.lower().replace(" ", "-"))
+    return Article.objects.create(auteur=auteur, titre=titre, contenu="Contenu…", statut=statut, **extra)
+
+
+class ArticleSerializerTests(APITestCase):
+    """Tests unitaires de sérialiseur : pas de HTTP, juste la validation."""
+
+    def setUp(self):
+        self.user = make_user()
+        request = APIRequestFactory().post("/")
+        request.user = self.user
+        self.context = {"request": request}
+
+    def test_short_title_is_rejected(self):
+        s = ArticleSerializer(data={"titre": "abc", "slug": "abc", "contenu": "x"}, context=self.context)
+        self.assertFalse(s.is_valid())
+        self.assertEqual(list(s.errors), ["titre"])
+
+    def test_ordinary_user_cannot_publish(self):
+        s = ArticleSerializer(data={"titre": "Titre valide", "slug": "t", "contenu": "x", "statut": "publie"}, context=self.context)
+        self.assertFalse(s.is_valid())
+        self.assertIn("statut", s.errors)
+
+    def test_read_only_fields_are_ignored_on_input(self):
+        s = ArticleSerializer(data={"titre": "Titre valide", "slug": "t", "contenu": "x", "id": 99, "auteur": "pirate"},
+                              context=self.context)
+        self.assertTrue(s.is_valid(), s.errors)
+        self.assertNotIn("id", s.validated_data)
+        self.assertNotIn("auteur", s.validated_data)
+
 
 class ArticleAPITests(APITestCase):
     def setUp(self):
-        self.user = User.objects.create_user("alice", "alice@exemple.fr", "x")
-        self.client.force_authenticate(self.user)
+        cache.clear()
+        self.alice = make_user()
+        self.bob = make_user("bob@exemple.fr", nom_complet="Bob")
+        self.admin = make_admin()
+        self.editor = make_editor()
 
-    def test_creation(self):
-        donnees = {"titre": "Titre valide", "slug": "titre-valide", "contenu": "…", "statut": "brouillon"}
-        r = self.client.post("/api/v1/articles/", donnees, format="json")
-        self.assertEqual(r.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(r.data["auteur"], str(self.user))
+    # ── création ──
+    def test_anonymous_cannot_create(self):
+        r = self.client.post(ARTICLES, {}, format="json")
+        self.assertEqual(r.status_code, 401)
+        self.assertEqual(r.data["erreur"]["code"], 401)
 
-    def test_anonyme_ne_peut_pas_creer(self):
-        self.client.force_authenticate(None)
-        self.assertEqual(self.client.post("/api/v1/articles/", {}).status_code, 401)
+    def test_create_sets_author_from_token_and_ignores_client_value(self):
+        authenticate(self.client, self.alice)
+        data = {"titre": "Titre valide", "slug": "titre-valide", "contenu": "Corps", "statut": "brouillon",
+                "auteur": self.bob.pk}                               # tentative de mass assignment
+        r = self.client.post(ARTICLES, data, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(Article.objects.get().auteur, self.alice)
+
+    def test_validation_errors_use_uniform_format(self):
+        authenticate(self.client, self.alice)
+        r = self.client.post(ARTICLES, {"titre": "abc", "slug": "x", "contenu": "y"}, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.data["erreur"]["details"]["titre"], ["Titre trop court."])
+
+    def test_ordinary_user_cannot_create_published_article(self):
+        authenticate(self.client, self.alice)
+        r = self.client.post(ARTICLES, {"titre": "Titre valide", "slug": "t", "contenu": "c", "statut": "publie"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    # ── visibilité ──
+    def test_visibility_of_drafts(self):
+        make_article(self.alice, "Article public")
+        draft = make_article(self.alice, "Brouillon prive", statut="brouillon")
+        self.assertEqual(self.client.get(ARTICLES).data["count"], 1)           # anonyme
+        authenticate(self.client, self.bob)
+        self.assertEqual(self.client.get(ARTICLES).data["count"], 1)           # autre utilisateur
+        self.assertEqual(self.client.get(f"{ARTICLES}{draft.pk}/").status_code, 404)   # 404, pas 403 : on ne révèle rien
+        authenticate(self.client, self.alice)
+        self.assertEqual(self.client.get(ARTICLES).data["count"], 2)           # l'auteur voit son brouillon
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.get(ARTICLES).data["count"], 2)
+
+    # ── permissions objet ──
+    def test_only_owner_or_admin_can_modify_or_delete(self):
+        article = make_article(self.alice)
+        url = f"{ARTICLES}{article.pk}/"
+        self.assertEqual(self.client.patch(url, {"titre": "Nouveau titre"}, format="json").status_code, 401)
+        authenticate(self.client, self.bob)
+        self.assertEqual(self.client.patch(url, {"titre": "Nouveau titre"}, format="json").status_code, 403)
+        self.assertEqual(self.client.delete(url).status_code, 403)
+        authenticate(self.client, self.alice)
+        self.assertEqual(self.client.patch(url, {"titre": "Nouveau titre"}, format="json").status_code, 200)
+        authenticate(self.client, self.admin)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+        self.assertFalse(Article.objects.exists())
+
+    def test_put_requires_all_required_fields_but_patch_does_not(self):
+        article = make_article(self.alice)
+        authenticate(self.client, self.alice)
+        url = f"{ARTICLES}{article.pk}/"
+        self.assertEqual(self.client.put(url, {"titre": "Nouveau titre"}, format="json").status_code, 400)
+        self.assertEqual(self.client.patch(url, {"titre": "Nouveau titre"}, format="json").status_code, 200)
+
+    def test_slug_must_be_unique_per_day(self):
+        make_article(self.alice, "Premier article", slug="mon-slug")
+        authenticate(self.client, self.alice)
+        data = {"titre": "Deuxième article", "slug": "mon-slug", "contenu": "c", "statut": "brouillon"}
+        r = self.client.post(ARTICLES, data, format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("slug", r.data["erreur"]["details"])
+
+    def test_not_found_uses_uniform_format(self):
+        r = self.client.get(f"{ARTICLES}9999/")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.data["erreur"]["code"], 404)
+
+    # ── actions ──
+    def test_publish_requires_django_permission(self):
+        article = make_article(self.alice, statut="brouillon")
+        url = f"{ARTICLES}{article.pk}/publier/"
+        authenticate(self.client, self.alice)
+        self.assertEqual(self.client.post(url).status_code, 403)               # son propre brouillon, mais pas la permission
+        authenticate(self.client, self.editor)
+        r = self.client.post(url)
+        self.assertEqual(r.status_code, 200)
+        article.refresh_from_db()
+        self.assertEqual(article.statut, "publie")
+
+    def test_bulk_archive_only_touches_own_articles(self):
+        mine = make_article(self.alice, "Mon article un")
+        theirs = make_article(self.bob, "Article de Bob")
+        authenticate(self.client, self.alice)
+        r = self.client.post(f"{ARTICLES}archiver/", {"ids": [mine.pk, theirs.pk]}, format="json")
+        self.assertEqual(r.data, {"archives": 1})
+        mine.refresh_from_db(); theirs.refresh_from_db()
+        self.assertEqual((mine.statut, theirs.statut), ("archive", "publie"))
+        self.assertEqual(self.client.post(f"{ARTICLES}archiver/", {"ids": []}, format="json").status_code, 400)
+
+    # ── détail imbriqué ──
+    def test_detail_nests_categories_and_valid_comments(self):
+        article = make_article(self.alice)
+        article.categories.add(Categorie.objects.create(nom="Python", slug="python"))
+        Commentaire.objects.create(article=article, auteur=self.bob, texte="Bravo")
+        Commentaire.objects.create(article=article, auteur=self.bob, texte="Spam", valide=False)
+        r = self.client.get(f"{ARTICLES}{article.pk}/")
+        self.assertEqual(r.data["categories"], [{"id": 1, "nom": "Python", "slug": "python"}])
+        self.assertEqual([c["texte"] for c in r.data["commentaires"]], ["Bravo"])
+
+    # ── pagination, filtre, recherche, tri ──
+    def test_pagination_filter_search_ordering(self):
+        cat = Categorie.objects.create(nom="Django", slug="django")
+        now = timezone.now()
+        for i in range(25):
+            a = make_article(self.alice, f"Article numero {i:02d}", publie_le=now - timedelta(days=i))
+            if i % 5 == 0:
+                a.categories.add(cat)
+        page1 = self.client.get(ARTICLES).data
+        self.assertEqual((page1["count"], len(page1["results"])), (25, 20))
+        self.assertIsNotNone(page1["next"])
+        self.assertEqual(len(self.client.get(ARTICLES, {"page": 2}).data["results"]), 5)
+        self.assertEqual(self.client.get(ARTICLES, {"page": 99}).status_code, 404)             # page hors limites
+        self.assertEqual(len(self.client.get(ARTICLES, {"page_size": 5}).data["results"]), 5)
+        self.assertEqual(self.client.get(ARTICLES, {"categorie": "django"}).data["count"], 5)
+        self.assertEqual(self.client.get(ARTICLES, {"search": "numero 07"}).data["count"], 1)
+        first = self.client.get(ARTICLES, {"ordering": "titre"}).data["results"][0]
+        self.assertEqual(first["titre"], "Article numero 00")
+
+    def test_list_uses_constant_number_of_queries(self):
+        for i in range(10):
+            a = make_article(self.alice, f"Article numero {i:02d}")
+            a.categories.add(Categorie.objects.create(nom=f"Cat {i}", slug=f"cat-{i}"))
+        with self.assertNumQueries(3):            # count + articles(+auteur) + categories ; pas de N+1
+            self.client.get(ARTICLES)
+
+    def test_stats_endpoint_is_cached(self):
+        make_article(self.alice)
+        self.assertEqual(self.client.get("/api/v1/blog/stats/").data["articles_publies"], 1)
+        make_article(self.alice, "Un autre article")
+        self.assertEqual(self.client.get("/api/v1/blog/stats/").data["articles_publies"], 1)   # réponse en cache
+
+
+class CommentaireAndCategorieTests(APITestCase):
+    def setUp(self):
+        cache.clear()
+        self.alice = make_user()
+        self.bob = make_user("bob@exemple.fr", nom_complet="Bob")
+        self.article = make_article(self.alice)
+
+    def test_comment_flow_and_ownership(self):
+        authenticate(self.client, self.bob)
+        r = self.client.post("/api/v1/commentaires/", {"article": self.article.pk, "texte": "Super"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["auteur"], "bob@exemple.fr")
+        url = f"/api/v1/commentaires/{r.data['id']}/"
+        authenticate(self.client, self.alice)
+        self.assertEqual(self.client.delete(url).status_code, 403)             # l'auteur de l'ARTICLE n'est pas l'auteur du commentaire
+        authenticate(self.client, self.bob)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_cannot_comment_on_draft(self):
+        draft = make_article(self.alice, "Brouillon prive", statut="brouillon")
+        authenticate(self.client, self.bob)
+        r = self.client.post("/api/v1/commentaires/", {"article": draft.pk, "texte": "x"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_categories_use_model_permissions(self):
+        self.assertEqual(self.client.get("/api/v1/categories/").status_code, 200)                      # lecture anonyme
+        self.assertEqual(self.client.post("/api/v1/categories/", {"nom": "X", "slug": "x"}, format="json").status_code, 401)
+        authenticate(self.client, self.bob)
+        self.assertEqual(self.client.post("/api/v1/categories/", {"nom": "X", "slug": "x"}, format="json").status_code, 403)
+        authenticate(self.client, make_editor())
+        r = self.client.post("/api/v1/categories/", {"nom": "Python", "slug": "python"}, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(self.client.get("/api/v1/categories/python/").status_code, 200)               # lookup_field = "slug"
+```
+
+**`apps/boutique/tests/test_api.py`** : produits, upload, commandes transactionnelles (13 tests).
+
+```python
+# apps/boutique/tests/test_api.py
+import io
+import shutil
+import tempfile
+from decimal import Decimal
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import override_settings
+from PIL import Image
+from rest_framework.test import APITestCase
+
+from apps.boutique.models import Commande, Produit
+from apps.comptes.tests.helpers import authenticate, make_admin, make_user
+
+PRODUITS = "/api/v1/produits/"
+COMMANDES = "/api/v1/commandes/"
+
+
+def make_image(name="photo.png"):
+    buffer = io.BytesIO()
+    Image.new("RGB", (10, 10), "red").save(buffer, format="PNG")
+    return SimpleUploadedFile(name, buffer.getvalue(), content_type="image/png")
+
+
+class ProduitAPITests(APITestCase):
+    def setUp(self):
+        self.admin, self.user = make_admin(), make_user()
+        self.media = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.media, ignore_errors=True)
+
+    def test_read_public_write_admin_only(self):
+        self.assertEqual(self.client.get(PRODUITS).status_code, 200)
+        data = {"nom": "Clavier", "prix_ht": "50.00", "quantite": 10}
+        self.assertEqual(self.client.post(PRODUITS, data, format="json").status_code, 401)
+        authenticate(self.client, self.user)
+        self.assertEqual(self.client.post(PRODUITS, data, format="json").status_code, 403)
+        authenticate(self.client, self.admin)
+        r = self.client.post(PRODUITS, data, format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(Decimal(r.data["prix_ttc"]), Decimal("60.00"))      # colonne générée, en lecture seule
+
+    def test_client_cannot_write_generated_price(self):
+        authenticate(self.client, self.admin)
+        r = self.client.post(PRODUITS, {"nom": "X", "prix_ht": "10.00", "prix_ttc": "1.00"}, format="json")
+        self.assertEqual(Decimal(r.data["prix_ttc"]), Decimal("12.00"))
+
+    def test_invalid_price(self):
+        authenticate(self.client, self.admin)
+        r = self.client.post(PRODUITS, {"nom": "X", "prix_ht": "-5"}, format="json")
+        self.assertEqual(r.status_code, 400)
+
+    def test_image_upload_multipart(self):
+        authenticate(self.client, self.admin)
+        with override_settings(MEDIA_ROOT=self.media):
+            r = self.client.post(PRODUITS, {"nom": "Souris", "prix_ht": "20.00", "image": make_image()}, format="multipart")
+        self.assertEqual(r.status_code, 201)
+        self.assertTrue(r.data["image"].endswith(".png"))
+
+    def test_non_image_upload_is_rejected(self):
+        authenticate(self.client, self.admin)
+        fake = SimpleUploadedFile("virus.png", b"pas une image", content_type="image/png")
+        r = self.client.post(PRODUITS, {"nom": "Souris", "prix_ht": "20.00", "image": fake}, format="multipart")
+        self.assertEqual(r.status_code, 400)
+
+    def test_filters(self):
+        Produit.objects.create(nom="Clavier", prix_ht="50", quantite=3)
+        Produit.objects.create(nom="Écran", prix_ht="200", quantite=0)
+        self.assertEqual(self.client.get(PRODUITS, {"prix_max": 100}).data["count"], 1)
+        self.assertEqual(self.client.get(PRODUITS, {"en_stock": "true"}).data["count"], 1)
+        self.assertEqual(self.client.get(PRODUITS, {"search": "cran"}).data["count"], 1)
+
+
+class CommandeAPITests(APITestCase):
+    def setUp(self):
+        self.alice, self.bob = make_user(), make_user("bob@exemple.fr", nom_complet="Bob")
+        self.clavier = Produit.objects.create(nom="Clavier", prix_ht="50.00", quantite=5)
+        self.ecran = Produit.objects.create(nom="Écran", prix_ht="200.00", quantite=1)
+
+    def order(self, *lines):
+        return {"lignes": [{"produit": p.pk, "quantite": q} for p, q in lines]}
+
+    def test_create_order_computes_total_and_decrements_stock(self):
+        authenticate(self.client, self.alice)
+        r = self.client.post(COMMANDES, self.order((self.clavier, 2), (self.ecran, 1)), format="json")
+        self.assertEqual(r.status_code, 201)
+        self.assertEqual(r.data["statut"], "panier")
+        self.assertEqual(r.data["total_ttc"], "360.00")                    # (2×50 + 200) × 1,2
+        self.assertEqual(r.data["lignes"][0]["produit_nom"], "Clavier")
+        self.clavier.refresh_from_db()
+        self.assertEqual(self.clavier.quantite, 3)
+
+    def test_client_cannot_choose_price_or_status(self):
+        authenticate(self.client, self.alice)
+        body = {"statut": "payee", "lignes": [{"produit": self.clavier.pk, "quantite": 1, "prix_unitaire_ht": "0.01"}]}
+        r = self.client.post(COMMANDES, body, format="json")
+        self.assertEqual(r.data["statut"], "panier")
+        self.assertEqual(r.data["lignes"][0]["prix_unitaire_ht"], "50.00")
+
+    def test_insufficient_stock_rolls_back_everything(self):
+        authenticate(self.client, self.alice)
+        r = self.client.post(COMMANDES, self.order((self.clavier, 2), (self.ecran, 5)), format="json")
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(Commande.objects.exists())                       # la transaction a tout annulé
+        self.clavier.refresh_from_db()
+        self.assertEqual(self.clavier.quantite, 5)                        # stock du premier produit intact
+
+    def test_validation_of_lines(self):
+        authenticate(self.client, self.alice)
+        self.assertEqual(self.client.post(COMMANDES, {"lignes": []}, format="json").status_code, 400)
+        dup = self.order((self.clavier, 1), (self.clavier, 1))
+        self.assertEqual(self.client.post(COMMANDES, dup, format="json").status_code, 400)
+        self.assertEqual(self.client.post(COMMANDES, self.order((self.clavier, 0)), format="json").status_code, 400)
+
+    def test_orders_are_private(self):
+        authenticate(self.client, self.alice)
+        order_id = self.client.post(COMMANDES, self.order((self.clavier, 1)), format="json").data["id"]
+        authenticate(self.client, self.bob)
+        self.assertEqual(self.client.get(COMMANDES).data["count"], 0)
+        self.assertEqual(self.client.get(f"{COMMANDES}{order_id}/").status_code, 404)
+        self.client.credentials()
+        self.assertEqual(self.client.get(COMMANDES).status_code, 401)
+        authenticate(self.client, make_admin())
+        self.assertEqual(self.client.get(f"{COMMANDES}{order_id}/").status_code, 200)
+
+    def test_pay_and_cancel_actions(self):
+        authenticate(self.client, self.alice)
+        oid = self.client.post(COMMANDES, self.order((self.clavier, 2)), format="json").data["id"]
+        self.assertEqual(self.client.post(f"{COMMANDES}{oid}/annuler/").data, {"statut": "annulee"})
+        self.clavier.refresh_from_db()
+        self.assertEqual(self.clavier.quantite, 5)                        # remis en stock
+        self.assertEqual(self.client.post(f"{COMMANDES}{oid}/payer/").status_code, 400)   # plus payable
+        self.assertEqual(self.client.delete(f"{COMMANDES}{oid}/").status_code, 405)       # pas de DELETE exposé
+
+    def test_n_plus_one_on_list(self):
+        authenticate(self.client, self.alice)
+        for _ in range(3):
+            self.client.post(COMMANDES, self.order((self.clavier, 1)), format="json")
+        with self.assertNumQueries(4):     # utilisateur (JWT) + count + commandes + lignes (produit en JOIN)
+            self.client.get(COMMANDES)
 ```
 
 ## Bonnes pratiques DRF
 
-- **Optimisez** `get_queryset()` (`select_related`, `prefetch_related`, annotations) : le **N+1** est le piège n°1 (un sérialiseur qui accède à une relation l'exécute pour chaque objet).
-- Séparez les sérialiseurs de **lecture** et d'**écriture** si nécessaire (`get_serializer_class`).
-- **Versionnez** l'API, **paginez** toujours les listes, **limitez** le débit.
-- Ne divulguez pas d'**identifiants séquentiels** sensibles (UUID / slug) ni de champs internes ; vérifiez la **propriété** des objets (IDOR).
-- Documentez avec **drf-spectacular** et testez avec `APIClient`.
+- **Optimisez** `get_queryset()` (`select_related`, `prefetch_related`, annotations) : le **N+1** est le piège n°1 (un sérialiseur qui accède à une relation l'exécute pour chaque objet). Prouvez-le avec `assertNumQueries`.
+- Séparez les sérialiseurs de **lecture** et d'**écriture** si nécessaire (`get_serializer_class`), et ne renvoyez jamais plus de champs que nécessaire.
+- **Versionnez** l'API, **paginez** toujours les listes, **limitez** le débit, **uniformisez** les erreurs.
+- Ne divulguez pas d'**identifiants séquentiels** sensibles (UUID / slug) ni de champs internes ; vérifiez la **propriété** des objets (IDOR) dans `get_queryset()` **et** dans les permissions.
+- **Fermé par défaut** : permission globale restrictive, routes publiques déclarées explicitement.
+- Exprimez le **métier** par des `@action` (`publier`, `payer`) plutôt que par des `PATCH` de champs de statut.
+- Posez les valeurs sensibles **côté serveur** (`perform_create`), jamais depuis le corps.
+- Documentez avec **drf-spectacular** (schéma sans avertissement en CI) et testez avec `APIClient` : succès **et** refus.
+- Sortez les effets de bord (e-mails, tâches) **après** le commit (`transaction.on_commit`).
 
 ## À retenir
 
-- DRF = sérialiseurs (validation) + ViewSets (actions) + routeurs (URL) + réglages globaux.
+- DRF = parsers + authentification + permissions + throttling + sérialiseurs (validation) + ViewSets (actions) + routeurs (URL) + renderers + réglages globaux ; une exception est toujours convertie en réponse.
+- **Authentification ≠ autorisation** : 401 (qui êtes-vous ?) contre 403 (vous n'avez pas le droit) ; `has_object_permission` ne protège pas les listes.
+- **JWT** : accès court + refresh avec rotation et liste noire ; l'accès déjà émis ne se révoque pas ; stockage prudent ; HTTPS obligatoire.
+- Les comptes se gèrent par **deux familles** d'endpoints : actions sur *soi* (`/auth/…`) et ressource administrée (`/users/…`), avec suppression **logique** et comptes administrateurs protégés.
+- Protégez-vous du **mass assignment** (liste blanche, `read_only`, valeurs serveur) et des **IDOR**.
 - Pagination, filtres, throttling et versionnement sont des **fondamentaux**, pas des options.
-- Optimisez le QuerySet ; testez les cas refusés.
+- Optimisez le QuerySet ; **testez les cas refusés** autant que les cas réussis.
 
 ---
 
