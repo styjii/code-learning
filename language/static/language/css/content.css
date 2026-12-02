@@ -472,13 +472,30 @@
 .markdown-body tbody tr:last-child td { border-bottom: 0; }
 .markdown-body tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--doc-row-alt) 80%, transparent); }
 .markdown-body tbody tr:hover td { background: color-mix(in srgb, var(--accent) 6%, transparent); }
-.markdown-body td code { font-size: 0.85em; }
+/* Code dans les cellules : jamais coupé au milieu d'un identifiant. `overflow-wrap: anywhere`
+   (règle du code en ligne) abaisse la largeur minimale de la colonne à une lettre : la colonne
+   s'écrase et le mot est découpé verticalement. Ici la largeur minimale = le plus long identifiant ;
+   si le tableau est plus large que l'écran, c'est .table-scroll qui défile. Le code contenant des
+   espaces (ex. `a b c`) peut toujours passer à la ligne entre ses mots. */
+.markdown-body :is(th, td) code {
+    font-size: 0.85em;
+    overflow-wrap: normal;
+    word-break: keep-all;
+    white-space: normal;
+}
+
+/* Texte courant : coupure aux espaces ; un mot seul trop long ne sera jamais haché lettre par lettre */
+.markdown-body :is(th, td) {
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: manual;
+}
 .markdown-body table caption { padding: 0.6rem 1rem; color: var(--muted); font-size: 0.86rem; text-align: left; caption-side: bottom; }
 
 @media (max-width: 599.98px) {
     .markdown-body table { font-size: 0.88rem; }
     .markdown-body :is(th, td) { padding: 0.55rem 0.75rem; }
-    .markdown-body td { min-width: 8rem; }
+    .markdown-body td { min-width: 7rem; }
 }
 
 /* ---------- Images et figures ---------- */
