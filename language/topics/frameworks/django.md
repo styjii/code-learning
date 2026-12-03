@@ -2997,8 +2997,8 @@ class Profil(models.Model):
 | Relation | Champ | Exemple |
 | --- | --- | --- |
 | **Plusieurs → un** | `ForeignKey` (sur le côté « plusieurs ») | Un article a un auteur, un auteur a plusieurs articles |
-| **Un → un** | `OneToOneField` | Utilisateur ↔ profil |
-| **Plusieurs → plusieurs** | `ManyToManyField` (+ `through` pour porter des données) | Article ↔ catégories |
+| **Un → un** | `OneToOneField` | Utilisateur → profil |
+| **Plusieurs → plusieurs** | `ManyToManyField` (+ `through` pour porter des données) | Article → catégories |
 
 `related_name` nomme la **relation inverse** (`article.commentaires`) ; sans lui, Django utilise `commentaire_set`. On peut référencer un modèle par chaîne (`"blog.Article"`) pour éviter les imports circulaires.
 
@@ -5768,7 +5768,7 @@ class MonMiddleware:
         return await self.get_response(request)
 ```
 
-Un middleware **synchrone** placé dans une pile asynchrone force des **conversions** thread ↔ boucle coûteuses : déclarez `sync_capable` et `async_capable` pour éviter ces passages.
+Un middleware **synchrone** placé dans une pile asynchrone force des **conversions** thread → boucle coûteuses : déclarez `sync_capable` et `async_capable` pour éviter ces passages.
 
 ## Exemples de middlewares personnalisés *(ajout)*
 
@@ -6182,64 +6182,809 @@ with timezone.override("Indian/Antananarivo"):
 
 ## Objectifs d'apprentissage
 
-Créer une commande `manage.py` (arguments, sorties colorées, erreurs) ; savoir quand en utiliser une ; la rendre **idempotente** et journalisée ; l'appeler depuis le code ; choisir entre commande, cron et file de tâches.
+Comprendre ce qu'est une commande de gestion et comment Django la découvre ; écrire une commande complète avec `BaseCommand` (arguments, options, sous-commandes, sorties colorées, verbosité) ; signaler les erreurs avec `CommandError` et des codes de sortie exploitables ; écrire des commandes **idempotentes**, transactionnelles, avec simulation (`--dry-run`) et protégées contre les exécutions simultanées ; traiter de gros volumes sans saturer la mémoire ; utiliser `LabelCommand` et `AppCommand` ; appeler une commande depuis le code avec `call_command` ; la tester ; la planifier (cron, `systemd`, Kubernetes) ; choisir entre commande, cron et file de tâches.
 
-## Créer une commande
+## Vue d'ensemble : ce qu'est une commande de gestion
 
-Une **commande de gestion** est un script exécutable via `python manage.py <nom>` avec **tout l'environnement Django chargé** (modèles, réglages).
+> **Définition.** Une **commande de gestion** (*management command*) est un script Python lancé par `python manage.py <nom>` (ou `django-admin <nom>`) dans un processus où **Django est entièrement configuré** : réglages chargés, applications enregistrées, modèles et ORM disponibles, connexion à la base prête.
+
+Vous utilisez déjà des commandes sans le savoir : `runserver`, `migrate`, `makemigrations`, `shell`, `test`, `collectstatic`, `createsuperuser`. Écrire la vôtre revient à ajouter un verbe à ce vocabulaire. Une commande est le bon outil dès que vous avez besoin d'une action **hors du cycle requête/réponse** : import de données, nettoyage, rapport, recalcul, synchronisation, initialisation d'un environnement, diagnostic.
+
+**Découvrir les commandes disponibles :**
+
+```bash
+python manage.py help                  # liste toutes les commandes, regroupées par application
+python manage.py help archiver_articles   # aide détaillée d'une commande
+python manage.py archiver_articles --help # équivalent
+```
+
+**Commandes natives utiles à l'exploitation :**
+
+| Commande | Rôle |
+| --- | --- |
+| `check` / `check --deploy` | Vérifie la configuration ; `--deploy` ajoute les contrôles de sécurité de production |
+| `migrate --check` | Code de sortie non nul s'il reste des migrations non appliquées (utile en CI et au démarrage) |
+| `makemigrations --check --dry-run` | Échoue si des modèles ont changé sans migration |
+| `showmigrations`, `sqlmigrate` | Voir l'état des migrations, lire le SQL d'une migration |
+| `collectstatic --noinput` | Rassemble les fichiers statiques sans poser de question |
+| `createsuperuser --noinput` | Crée un administrateur non interactif (mot de passe et champs requis fournis par les variables `DJANGO_SUPERUSER_PASSWORD`, `DJANGO_SUPERUSER_<CHAMP>`) |
+| `dumpdata` / `loaddata` | Exporter / importer des données sérialisées (fixtures) |
+| `clearsessions` | Supprime les sessions expirées (à planifier) |
+| `sendtestemail` | Teste la configuration e-mail |
+| `diffsettings` | Affiche les réglages qui diffèrent des valeurs par défaut |
+| `inspectdb` | Génère des modèles à partir d'une base existante |
+| `dbshell`, `shell` | Console SQL, console Python avec Django chargé |
+
+## Anatomie d'une commande
+
+### Arborescence et découverte
+
+Django cherche les commandes dans le sous-dossier `management/commands/` de **chaque application listée dans `INSTALLED_APPS`**.
+
+```text
+apps/
+├── blog/
+│   ├── management/
+│   │   ├── __init__.py
+│   │   └── commands/
+│   │       ├── __init__.py
+│   │       ├── archiver_articles.py
+│   │       ├── exporter_articles.py
+│   │       └── _utilitaires.py       # ignoré : le nom commence par « _ »
+│   └── models.py
+└── boutique/
+    └── management/
+        ├── __init__.py
+        └── commands/
+            ├── __init__.py
+            └── importer_produits.py
+```
+
+Règles de découverte :
+
+- Le **nom du fichier** (sans `.py`) devient le **nom de la commande** : `archiver_articles.py` donne `python manage.py archiver_articles`.
+- Le fichier doit définir une classe nommée exactement **`Command`**, qui hérite de `BaseCommand` (ou d'une de ses sous-classes).
+- Les fichiers dont le nom **commence par `_`** ne sont pas des commandes : c'est l'endroit idéal pour des fonctions partagées.
+- Utilisez des **underscores**, pas de tirets : le nom du fichier est aussi un nom de module Python, il doit être importable.
+- Les dossiers `management/` et `management/commands/` doivent contenir un fichier `__init__.py`.
+- L'application doit être dans `INSTALLED_APPS`, sinon la commande est invisible.
+- Il n'y a **pas d'espace de noms** : deux applications qui définissent la même commande entrent en conflit (voir « Remplacer ou étendre une commande existante »). Préfixez les noms génériques (`blog_nettoyer` plutôt que `nettoyer`).
+
+### Une première commande minimale
+
+```python
+# apps/blog/management/commands/bonjour.py
+from django.core.management.base import BaseCommand
+
+class Command(BaseCommand):
+    help = "Affiche le nombre d'articles publiés."
+
+    def handle(self, *args, **options):
+        from apps.blog.models import Article
+
+        n = Article.objects.publies().count()
+        self.stdout.write(f"{n} article(s) publié(s).")
+```
+
+```bash
+python manage.py bonjour
+```
+
+Deux éléments suffisent : l'attribut `help` (affiché par `--help`) et la méthode `handle()`, qui contient la logique.
+
+### `BaseCommand` : attributs et méthodes
+
+| Élément | Rôle |
+| --- | --- |
+| `help` | Texte d'aide affiché par `manage.py help <nom>` et `--help` |
+| `add_arguments(self, parser)` | Déclare les arguments et options (objet `argparse`) |
+| `handle(self, *args, **options)` | **Obligatoire.** Logique de la commande ; `options` contient les valeurs lues |
+| `self.stdout`, `self.stderr` | Flux de sortie enveloppés (méthode `write`, couleurs, capture en test) |
+| `self.style` | Fonctions de coloration : `SUCCESS`, `WARNING`, `ERROR`, `NOTICE`, etc. |
+| `requires_system_checks` | Contrôles exécutés avant `handle()` ; `"__all__"` par défaut, `[]` pour les désactiver |
+| `requires_migrations_checks` | Si `True`, avertit lorsque des migrations ne sont pas appliquées (`False` par défaut) |
+| `output_transaction` | Si `True`, entoure la chaîne renvoyée par `handle()` de `BEGIN;` / `COMMIT;` (commandes qui produisent du SQL) |
+| `missing_args_message` | Message affiché quand des arguments obligatoires manquent |
+| `suppressed_base_arguments` | Ensemble d'options de base à masquer de l'aide (par exemple `{"--settings"}`) |
+
+### Cycle d'exécution
+
+Lorsque vous tapez `python manage.py archiver_articles --jours 30`, Django enchaîne :
+
+1. `manage.py` définit `DJANGO_SETTINGS_MODULE` et appelle `execute_from_command_line`.
+2. Django trouve la classe `Command` correspondante et crée l'analyseur d'arguments (`create_parser`), qui appelle votre `add_arguments`.
+3. Les arguments sont analysés ; une erreur de syntaxe affiche l'aide et s'arrête (code de sortie 2).
+4. Les **contrôles système** (`check`) s'exécutent si `requires_system_checks` le demande (sauf avec `--skip-checks`).
+5. `handle()` est appelé avec les valeurs analysées. Si elle **renvoie une chaîne**, celle-ci est écrite sur la sortie standard.
+6. Une `CommandError` est affichée proprement sur `stderr` et termine le processus avec un code de sortie non nul ; toute autre exception produit une trace complète.
+
+## Arguments et options
+
+`add_arguments` reçoit un objet de la bibliothèque standard `argparse` : tout ce que `parser.add_argument(...)` sait faire est disponible.
+
+### Les principaux motifs
+
+| Besoin | Déclaration | Lecture dans `options` |
+| --- | --- | --- |
+| Argument obligatoire | `parser.add_argument("fichier")` | `options["fichier"]` |
+| Plusieurs valeurs (au moins une) | `parser.add_argument("slugs", nargs="+")` | liste de chaînes |
+| Valeur optionnelle | `parser.add_argument("--jours", type=int, default=365)` | `options["jours"]` |
+| Interrupteur | `parser.add_argument("--dry-run", action="store_true")` | `options["dry_run"]` (booléen) |
+| Interrupteur inverse | `parser.add_argument("--no-input", action="store_false", dest="interactive")` | `options["interactive"]` |
+| Valeurs restreintes | `parser.add_argument("--format", choices=["csv", "json"], default="csv")` | `options["format"]` |
+| Option répétable | `parser.add_argument("--exclure", action="append", default=[])` | liste |
+| Compteur | `parser.add_argument("-q", "--silencieux", action="count", default=0)` | entier |
+| Option obligatoire | `parser.add_argument("--auteur", required=True)` | `options["auteur"]` |
+| Conversion en chemin | `parser.add_argument("fichier", type=Path)` | objet `pathlib.Path` |
+
+Points d'attention :
+
+- Les tirets du nom d'option deviennent des **underscores** dans `options` : `--dry-run` est lu par `options["dry_run"]`. Le paramètre `dest=` permet de choisir un autre nom.
+- Un argument `type=int` rejette automatiquement une valeur non numérique avec un message d'erreur clair.
+- Ajoutez toujours `help=` : c'est la documentation de votre commande.
+
+### Options fournies par Django
+
+Toutes les commandes héritent d'options de base, sans rien écrire :
+
+| Option | Effet |
+| --- | --- |
+| `-v` / `--verbosity` `{0,1,2,3}` | Niveau de détail (0 minimal, 1 normal par défaut, 2 détaillé, 3 très détaillé) ; lisible par `options["verbosity"]` |
+| `--settings` | Module de réglages à utiliser (`--settings=config.settings.prod`) |
+| `--pythonpath` | Ajoute un dossier au chemin de recherche Python |
+| `--traceback` | Affiche la trace complète même pour une `CommandError` |
+| `--no-color` / `--force-color` | Désactive ou force la coloration |
+| `--skip-checks` | Ne lance pas les contrôles système |
+| `--version` | Affiche la version de Django |
+
+### Groupes exclusifs et sous-commandes
+
+Deux options qui s'excluent mutuellement :
+
+```python
+def add_arguments(self, parser):
+    groupe = parser.add_mutually_exclusive_group(required=True)
+    groupe.add_argument("--tous", action="store_true", help="Tous les articles")
+    groupe.add_argument("--auteur", help="E-mail de l'auteur")
+```
+
+Une commande à **sous-commandes**, à la manière de `git` ou `pip` :
+
+```python
+# apps/blog/management/commands/gerer_categories.py
+from django.core.management.base import BaseCommand
+from django.utils.text import slugify
+
+from apps.blog.models import Categorie
+
+class Command(BaseCommand):
+    help = "Liste ou ajoute des catégories."
+
+    def add_arguments(self, parser):
+        sous_commandes = parser.add_subparsers(dest="action", required=True)
+        sous_commandes.add_parser("lister", help="Affiche les catégories")
+        ajouter = sous_commandes.add_parser("ajouter", help="Crée une catégorie si elle n'existe pas")
+        ajouter.add_argument("nom")
+
+    def handle(self, *args, **options):
+        if options["action"] == "lister":
+            for categorie in Categorie.objects.all():
+                self.stdout.write(f"{categorie.slug}\t{categorie.nom}")
+            return
+        categorie, creee = Categorie.objects.get_or_create(
+            slug=slugify(options["nom"]), defaults={"nom": options["nom"]}
+        )
+        self.stdout.write(("Créée" if creee else "Déjà présente") + f" : {categorie.nom}")
+```
+
+```bash
+python manage.py gerer_categories lister
+python manage.py gerer_categories ajouter "Programmation Python"
+```
+
+Relancer deux fois la sous-commande `ajouter` ne crée qu'une seule catégorie : grâce à `get_or_create`, la commande est idempotente (voir plus bas).
+
+## Sorties, couleurs et verbosité
+
+**N'utilisez pas `print()`** dans une commande : utilisez `self.stdout` et `self.stderr`. Ces flux sont des enveloppes qui ajoutent le saut de ligne final, gèrent la coloration et peuvent être **remplacés** (par un `StringIO` dans les tests, par un fichier avec `call_command(..., stdout=...)`).
+
+```python
+self.stdout.write("Traitement en cours…")                       # texte normal
+self.stdout.write(self.style.SUCCESS("Terminé."))                # vert
+self.stdout.write(self.style.WARNING("Attention : 3 doublons"))  # jaune
+self.stdout.write(self.style.NOTICE("Information"))              # style de notice
+self.stderr.write("Quelque chose a échoué")                      # stderr : automatiquement en rouge
+self.stdout.write("Sans saut de ligne", ending="")               # supprimer le saut de ligne final
+```
+
+- `self.style.ERROR(...)`, `SUCCESS`, `WARNING`, `NOTICE` retournent la chaîne colorée. La coloration est **désactivée automatiquement** lorsque la sortie n'est pas un terminal (redirection vers un fichier, cron) ou avec `--no-color`.
+- `self.stdout.write(texte, style_func)` applique un style directement : `self.stdout.write("OK", self.style.SUCCESS)`.
+- **Séparez les données des messages** : si une commande produit un résultat exploitable par un autre programme (CSV, JSON), écrivez les données sur `stdout` et les messages d'état sur `stderr`, pour que `python manage.py exporter_articles > articles.csv` ne contienne que des données.
+
+**Respecter la verbosité :**
+
+```python
+verbosite = options["verbosity"]
+if verbosite >= 2:
+    self.stdout.write(f"Article {article.pk} : {article.titre}")
+if verbosite >= 1:
+    self.stdout.write(self.style.SUCCESS(f"{n} article(s) traité(s)."))
+```
+
+Avec `-v 0`, la commande reste silencieuse (pratique en cron : seules les erreurs génèrent un courriel) ; avec `-v 2`, elle détaille chaque étape.
+
+**Renvoyer une chaîne** depuis `handle()` est aussi possible : Django l'écrit sur la sortie standard. C'est le comportement que `LabelCommand` et `AppCommand` exploitent (voir plus bas).
+
+## Erreurs et codes de sortie
+
+> **Définition.** Le **code de sortie** d'un processus est un entier que le programme renvoie à son lanceur : `0` signifie « succès », toute autre valeur signifie « échec ». Cron, `systemd`, Kubernetes, les scripts shell et les outils d'intégration continue s'appuient dessus pour détecter une panne.
+
+```python
+from django.core.management.base import CommandError
+
+raise CommandError("Le fichier est introuvable.")                  # code de sortie 1
+raise CommandError("Un autre traitement est en cours.", returncode=75)  # code personnalisé
+```
+
+- Une `CommandError` affiche un **message propre** (« CommandError: … ») sur `stderr`, sans trace, et termine avec un code non nul. Ajoutez `--traceback` pour voir la trace complète pendant le débogage.
+- Toute **autre exception** non rattrapée produit la trace complète et un code non nul : acceptable pour un bogue, mais lancez `CommandError` pour toutes les erreurs **attendues** (mauvais argument, fichier absent, donnée invalide).
+- Appelée par `call_command`, une `CommandError` est **levée normalement** : l'appelant peut l'attraper.
+- Validez les arguments **au début** de `handle()`, avant toute modification des données.
+
+## Interactivité et confirmations
+
+Une commande destructive (suppression, purge) gagne à demander confirmation, mais ne doit **jamais bloquer** dans un contexte automatique : `input()` plante avec `EOFError` sous cron. Imitez les commandes natives avec une option `--no-input` :
+
+```python
+def add_arguments(self, parser):
+    parser.add_argument(
+        "--no-input", "--noinput", action="store_false", dest="interactive",
+        help="Ne pose aucune question (pour les scripts et la planification).",
+    )
+
+def confirmer(self, question: str) -> bool:
+    reponse = input(f"{question} [o/N] ").strip().lower()
+    return reponse in {"o", "oui", "y", "yes"}
+
+def handle(self, *args, **options):
+    if options["interactive"] and not self.confirmer("Supprimer définitivement ces données ?"):
+        raise CommandError("Opération annulée.")
+    ...
+```
+
+Dans les tests, passez `interactive=False` à `call_command`.
+
+## Écrire une commande fiable
+
+### Idempotence
+
+> **Définition.** Une commande est **idempotente** quand l'exécuter une fois ou dix fois produit le même état final. C'est indispensable pour une commande planifiée : un redémarrage, un double lancement ou une reprise après panne ne doivent pas corrompre les données.
+
+Techniques courantes :
+
+| Technique | Exemple |
+| --- | --- |
+| Créer seulement si absent | `get_or_create(...)` |
+| Créer ou mettre à jour | `update_or_create(clé, defaults={...})` |
+| Filtrer sur l'état à changer | `Article.objects.filter(statut="publie", ...).update(statut="archive")` : un second passage ne trouve plus rien |
+| Ignorer les doublons en masse | `bulk_create(objets, ignore_conflicts=True)` (avec une contrainte d'unicité en base) |
+| Marquer le travail effectué | colonne `traite_le`, table de journal, fichier de reprise |
+
+### Transactions et simulation
+
+`transaction.atomic()` garantit le « tout ou rien » : si une erreur survient au milieu d'un import, aucune ligne n'est conservée. Il permet aussi d'implémenter une **simulation fidèle** : on exécute tout le traitement, puis on **annule** la transaction.
+
+```python
+from django.db import transaction
+
+with transaction.atomic():
+    effectuer_le_travail()
+    if options["dry_run"]:
+        transaction.set_rollback(True)      # tout est annulé à la sortie du bloc
+```
+
+Cette approche est supérieure à un simple `if dry_run: return` : le traitement réel est exercé (contraintes, validations), mais rien n'est conservé. Attention : un effet de bord **hors base** (e-mail, appel d'API, écriture de fichier) n'est pas annulé ; protégez-le par `if not options["dry_run"]`, ou différez-le avec `transaction.on_commit()`.
+
+### Gros volumes
+
+Un traitement sur des centaines de milliers de lignes doit rester **économe en mémoire** et ne pas garder de verrou trop longtemps :
+
+```python
+# Lecture en flux : ne charge pas tout en mémoire
+for article in Article.objects.filter(statut="publie").iterator(chunk_size=2000):
+    ...
+
+# Traitement par lots, reprise facile grâce à la clé primaire
+dernier_pk = 0
+while True:
+    lot = list(Article.objects.filter(pk__gt=dernier_pk).order_by("pk")[:1000])
+    if not lot:
+        break
+    for article in lot:
+        article.titre = article.titre.strip()
+    Article.objects.bulk_update(lot, ["titre"])        # une requête pour tout le lot
+    dernier_pk = lot[-1].pk
+```
+
+- `iterator(chunk_size=...)` lit par paquets ; `bulk_create` et `bulk_update` écrivent par paquets (`batch_size=`).
+- **`DEBUG = True` conserve en mémoire toutes les requêtes SQL** exécutées (`connection.queries`) : une commande longue qui tourne avec `DEBUG` actif consomme de plus en plus de mémoire. Exécutez les traitements lourds avec `DEBUG = False`.
+- Découpez en **plusieurs petites transactions** (une par lot) plutôt qu'une transaction géante qui verrouille des tables pendant des heures ; la reprise après échec devient possible si la commande est idempotente.
+- Affichez une progression avec `-v 2`, pas en permanence.
+
+### Éviter les exécutions simultanées
+
+Si une exécution dure plus longtemps que l'intervalle de planification, deux instances se chevauchent. Deux protections complémentaires :
+
+**Au niveau du système** (une seule machine) : `flock` empêche un second lancement.
+
+```bash
+flock -n /tmp/archiver_articles.lock python manage.py archiver_articles --jours 365
+```
+
+**Au niveau de l'application** (plusieurs machines) : un verrou dans un cache **partagé** (Redis, Memcached, cache en base). L'opération `cache.add` n'écrit que si la clé n'existe pas, c'est donc atomique :
+
+```python
+from django.core.cache import cache
+from django.core.management.base import BaseCommand, CommandError
+
+class Command(BaseCommand):
+    def handle(self, *args, **options):
+        if not cache.add("verrou:archiver_articles", "1", timeout=3600):
+            raise CommandError("Un autre traitement est déjà en cours.", returncode=75)
+        try:
+            self.traiter(**options)
+        finally:
+            cache.delete("verrou:archiver_articles")
+```
+
+Le délai d'expiration (`timeout`) évite qu'un plantage laisse le verrou en place indéfiniment. Ce verrou ne fonctionne qu'avec un cache **partagé** entre les processus : le cache en mémoire locale (`LocMemCache`) est propre à chaque processus.
+
+### Journalisation
+
+La sortie de `self.stdout` s'adresse à la personne qui lance la commande ; la **trace durable** passe par le module `logging` (réglages dans la section « Cache, e-mail, journalisation ») :
+
+```python
+import logging
+
+logger = logging.getLogger(__name__)
+
+# dans handle()
+logger.info("Archivage terminé : %d article(s)", n)
+logger.exception("Échec de l'import")        # dans un bloc except : enregistre aussi la trace
+```
+
+Journalisez le début, la fin, le nombre d'éléments traités et chaque erreur : c'est ce qui permettra de comprendre, des semaines plus tard, pourquoi un rapport nocturne est vide.
+
+## Commande complète : `archiver_articles`
+
+Version aboutie de la commande d'archivage : validation, simulation, verbosité, journalisation, mise à jour de `modifie_le`.
 
 ```python
 # apps/blog/management/commands/archiver_articles.py
-# (créer aussi management/__init__.py et management/commands/__init__.py)
+import logging
 from datetime import timedelta
+
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
+
 from apps.blog.models import Article
+
+logger = logging.getLogger(__name__)
 
 class Command(BaseCommand):
     help = "Archive les articles publiés depuis plus de N jours."
 
     def add_arguments(self, parser):
-        parser.add_argument("--jours", type=int, default=365)
-        parser.add_argument("--dry-run", action="store_true", help="Simuler sans modifier")
+        parser.add_argument("--jours", type=int, default=365, help="Ancienneté minimale en jours (défaut : 365)")
+        parser.add_argument("--dry-run", action="store_true", help="Simuler sans modifier la base")
 
     def handle(self, *args, **options):
-        if options["jours"] < 1:
+        jours = options["jours"]
+        if jours < 1:
             raise CommandError("Le nombre de jours doit être positif.")
-        limite = timezone.now() - timedelta(days=options["jours"])
-        qs = Article.objects.filter(statut="publie", publie_le__lt=limite)
+
+        limite = timezone.now() - timedelta(days=jours)
+        a_archiver = Article.objects.filter(statut=Article.Statut.PUBLIE, publie_le__lt=limite)
+
         if options["dry_run"]:
-            self.stdout.write(f"{qs.count()} article(s) seraient archivés.")
+            self.stdout.write(f"[simulation] {a_archiver.count()} article(s) seraient archivés.")
             return
-        n = qs.update(statut="archive")
-        self.stdout.write(self.style.SUCCESS(f"{n} article(s) archivé(s)."))
+
+        # update() n'appelle pas save() : auto_now ne joue pas, on renseigne modifie_le nous-mêmes
+        n = a_archiver.update(statut=Article.Statut.ARCHIVE, modifie_le=timezone.now())
+        logger.info("Archivage : %d article(s) plus anciens que %d jour(s)", n, jours)
+        if options["verbosity"] >= 1:
+            self.stdout.write(self.style.SUCCESS(f"{n} article(s) archivé(s)."))
 ```
 
 ```bash
 python manage.py archiver_articles --jours 180 --dry-run
+python manage.py archiver_articles --jours 180
+python manage.py archiver_articles --jours 180 -v 0     # silencieux
 ```
 
-- Le **nom du fichier** devient le nom de la commande ; la classe doit s'appeler `Command`.
-- `add_arguments` utilise `argparse` (options, valeurs par défaut, aide automatique `--help`).
-- `handle()` contient la logique ; `CommandError` produit un message propre et un code de sortie non nul ; `self.stdout.write` et `self.style.SUCCESS/WARNING/ERROR` gèrent l'affichage coloré.
-- Le paramètre `--dry-run` (simulation) est une excellente habitude pour toute opération destructive.
+Cette commande est idempotente : un second passage ne trouve plus d'article publié assez ancien et affiche « 0 article(s) archivé(s) ».
 
-## Usages
+## Commande complète : `importer_produits`
 
-| Usage | Exemple |
+Import d'un fichier CSV de colonnes `nom`, `prix_ht`, `quantite` dans le catalogue de la boutique. Le fichier est lu en entier **dans une seule transaction** : une ligne invalide annule tout l'import.
+
+```python
+# apps/boutique/management/commands/importer_produits.py
+import csv
+from decimal import Decimal, InvalidOperation
+from pathlib import Path
+
+from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
+
+from apps.boutique.models import Produit
+
+COLONNES = {"nom", "prix_ht", "quantite"}
+
+class Command(BaseCommand):
+    help = "Importe ou met à jour des produits depuis un CSV (colonnes : nom, prix_ht, quantite)."
+
+    def add_arguments(self, parser):
+        parser.add_argument("fichier", type=Path, help="Chemin du fichier CSV (UTF-8)")
+        parser.add_argument("--delimiteur", default=",", help="Séparateur de colonnes (défaut : virgule)")
+        parser.add_argument("--dry-run", action="store_true", help="Valider le fichier sans rien enregistrer")
+
+    def handle(self, *args, **options):
+        fichier: Path = options["fichier"]
+        if not fichier.is_file():
+            raise CommandError(f"Fichier introuvable : {fichier}")
+
+        crees = modifies = 0
+        with fichier.open(newline="", encoding="utf-8") as flux, transaction.atomic():
+            lecteur = csv.DictReader(flux, delimiter=options["delimiteur"])
+            manquantes = COLONNES - set(lecteur.fieldnames or [])
+            if manquantes:
+                raise CommandError("Colonnes manquantes : " + ", ".join(sorted(manquantes)))
+
+            for numero, ligne in enumerate(lecteur, start=2):          # la ligne 1 est l'en-tête
+                try:
+                    prix = Decimal(ligne["prix_ht"])
+                    quantite = int(ligne["quantite"])
+                except (InvalidOperation, ValueError):
+                    raise CommandError(f"Ligne {numero} : prix ou quantité invalide.")
+                if prix < 0 or quantite < 0:
+                    raise CommandError(f"Ligne {numero} : valeurs négatives interdites.")
+
+                _, cree = Produit.objects.update_or_create(
+                    nom=ligne["nom"].strip(),
+                    defaults={"prix_ht": prix, "quantite": quantite},
+                )
+                crees += cree
+                modifies += not cree
+                if options["verbosity"] >= 2:
+                    self.stdout.write(f"  ligne {numero} : {ligne['nom']} ({'créé' if cree else 'mis à jour'})")
+
+            if options["dry_run"]:
+                transaction.set_rollback(True)
+
+        prefixe = "[simulation] " if options["dry_run"] else ""
+        self.stdout.write(self.style.SUCCESS(f"{prefixe}{crees} produit(s) créé(s), {modifies} mis à jour."))
+```
+
+```bash
+python manage.py importer_produits catalogue.csv --dry-run
+python manage.py importer_produits catalogue.csv -v 2
+```
+
+Remarques de conception :
+
+- `update_or_create` rend l'import **rejouable** : un second passage du même fichier ne crée rien de plus. La **clé d'identification** (ici `nom`) doit désigner un seul produit ; dans un vrai projet, on ajoute au modèle une référence unique (`reference = models.CharField(unique=True)`) et on s'appuie sur elle, sinon `update_or_create` lève `MultipleObjectsReturned` en cas de homonymes.
+- `prix_ttc` est un `GeneratedField` calculé par la base : la commande n'a pas à le renseigner.
+- Lever une `CommandError` **à l'intérieur** du bloc `transaction.atomic()` provoque l'annulation de tout ce qui a été écrit avant.
+- Le fichier est ouvert avec `newline=""` et un encodage explicite, comme l'exige le module `csv`.
+
+## Commande complète : `exporter_articles`
+
+Une commande qui **produit des données** : elle écrit dans un fichier si on le demande, sinon sur la sortie standard, de sorte qu'on puisse la brancher dans un tube (`|`) ou la rediriger (`>`).
+
+```python
+# apps/blog/management/commands/exporter_articles.py
+import csv
+from pathlib import Path
+
+from django.core.management.base import BaseCommand
+
+from apps.blog.models import Article
+
+class Command(BaseCommand):
+    help = "Exporte les articles publiés au format CSV (fichier ou sortie standard)."
+
+    def add_arguments(self, parser):
+        parser.add_argument("--sortie", type=Path, help="Fichier de destination (sinon : sortie standard)")
+        parser.add_argument("--categorie", help="Slug d'une catégorie pour filtrer")
+
+    def handle(self, *args, **options):
+        articles = Article.objects.publies().select_related("auteur").order_by("publie_le")
+        if options["categorie"]:
+            articles = articles.filter(categories__slug=options["categorie"])
+
+        sortie = options["sortie"]
+        if sortie:
+            with sortie.open("w", newline="", encoding="utf-8") as flux:
+                n = self.ecrire(flux, articles)
+        else:
+            n = self.ecrire(self.stdout, articles)
+
+        if options["verbosity"] >= 1:
+            # message d'état sur stderr : la sortie standard ne contient que les données
+            self.stderr.write(f"{n} article(s) exporté(s).", self.style.NOTICE)
+
+    def ecrire(self, flux, articles) -> int:
+        redacteur = csv.writer(flux, lineterminator="\n")
+        redacteur.writerow(["id", "titre", "auteur", "publie_le"])
+        n = 0
+        for article in articles.iterator(chunk_size=500):
+            redacteur.writerow([article.pk, article.titre, article.auteur.get_username(), article.publie_le.isoformat()])
+            n += 1
+        return n
+```
+
+```bash
+python manage.py exporter_articles --sortie articles.csv
+python manage.py exporter_articles --categorie python > python.csv
+python manage.py exporter_articles -v 0 | head -5
+```
+
+## Autres classes de base : `LabelCommand` et `AppCommand`
+
+Lorsque la commande reçoit **une liste d'éléments** à traiter un par un, deux sous-classes évitent la boucle manuelle.
+
+**`LabelCommand`** : chaque argument est un « label » traité par `handle_label()`. Les chaînes renvoyées sont assemblées, une par ligne, et écrites sur la sortie standard.
+
+```python
+# apps/blog/management/commands/compter_articles_categorie.py
+from django.core.management.base import CommandError, LabelCommand
+
+from apps.blog.models import Article, Categorie
+
+class Command(LabelCommand):
+    help = "Affiche le nombre d'articles publiés pour chaque catégorie indiquée (par son slug)."
+    label = "slug de catégorie"
+
+    def handle_label(self, label, **options):
+        try:
+            categorie = Categorie.objects.get(slug=label)
+        except Categorie.DoesNotExist:
+            raise CommandError(f"Catégorie inconnue : {label}")
+        n = Article.objects.publies().filter(categories=categorie).count()
+        return f"{categorie.nom} : {n} article(s) publié(s)"
+```
+
+```bash
+python manage.py compter_articles_categorie python django
+```
+
+**`AppCommand`** : chaque argument est le **label d'une application installée** ; la méthode `handle_app_config()` reçoit l'objet `AppConfig` correspondant.
+
+```python
+# apps/accueil/management/commands/lister_modeles.py
+from django.core.management.base import AppCommand
+
+class Command(AppCommand):
+    help = "Liste les modèles de chaque application indiquée."
+
+    def handle_app_config(self, app_config, **options):
+        noms = ", ".join(modele.__name__ for modele in app_config.get_models())
+        return f"{app_config.label} : {noms}"
+```
+
+```bash
+python manage.py lister_modeles blog boutique
+```
+
+Une erreur de label (application inconnue) est signalée par Django avant l'appel de votre code.
+
+## Appeler une commande depuis le code
+
+`call_command` exécute une commande **sans passer par le terminal** : dans un test, une autre commande, une tâche, un script de déploiement.
+
+```python
+from io import StringIO
+
+from django.core.management import call_command
+
+# Options nommées : on utilise le nom « dest » (dry_run, pas dry-run)
+call_command("archiver_articles", jours=30)
+
+# Arguments positionnels en premier ; ligne de commande sous forme de chaînes également acceptée
+call_command("importer_produits", "catalogue.csv", dry_run=True)
+call_command("archiver_articles", "--jours=30", "--dry-run")
+
+# Capturer la sortie
+sortie = StringIO()
+call_command("archiver_articles", jours=30, stdout=sortie)
+print(sortie.getvalue())
+
+# Capturer aussi les erreurs, désactiver la couleur
+erreurs = StringIO()
+call_command("exporter_articles", stderr=erreurs, no_color=True)
+```
+
+- Les **valeurs par défaut** déclarées dans `add_arguments` s'appliquent comme en ligne de commande.
+- Une option déclarée `required=True` doit être fournie par mot-clé.
+- Les contrôles système sont **ignorés** par défaut dans `call_command` (`skip_checks=True`) ; passez `skip_checks=False` pour les exécuter.
+- Une `CommandError` est **levée** vers l'appelant, qui peut l'attraper.
+- Appeler une commande depuis une **vue web** est un signal d'alerte : un traitement long bloque la requête ; confiez-le à une tâche de fond (section « Tâches en arrière-plan »).
+
+## Tester ses commandes
+
+Une commande est du code comme un autre : on la teste avec `call_command` et un `StringIO` pour capturer la sortie.
+
+```python
+# apps/blog/tests/test_commandes.py
+from datetime import timedelta
+from io import StringIO
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+from django.utils import timezone
+
+from apps.blog.models import Article
+
+class ArchiverArticlesTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        auteur = get_user_model().objects.create_user("alice@exemple.fr", "motdepasse-solide")
+        maintenant = timezone.now()
+        cls.ancien = Article.objects.create(
+            titre="Ancien", slug="ancien", contenu="Texte", auteur=auteur,
+            statut=Article.Statut.PUBLIE, publie_le=maintenant - timedelta(days=400),
+        )
+        cls.recent = Article.objects.create(
+            titre="Récent", slug="recent", contenu="Texte", auteur=auteur,
+            statut=Article.Statut.PUBLIE, publie_le=maintenant - timedelta(days=10),
+        )
+
+    def lancer(self, **options) -> str:
+        sortie = StringIO()
+        call_command("archiver_articles", stdout=sortie, **options)
+        return sortie.getvalue()
+
+    def test_archive_seulement_les_articles_anciens(self):
+        message = self.lancer(jours=365)
+        self.ancien.refresh_from_db()
+        self.recent.refresh_from_db()
+        self.assertEqual(self.ancien.statut, Article.Statut.ARCHIVE)
+        self.assertEqual(self.recent.statut, Article.Statut.PUBLIE)
+        self.assertIn("1 article(s) archivé(s)", message)
+
+    def test_simulation_ne_modifie_rien(self):
+        message = self.lancer(jours=365, dry_run=True)
+        self.ancien.refresh_from_db()
+        self.assertEqual(self.ancien.statut, Article.Statut.PUBLIE)
+        self.assertIn("simulation", message)
+
+    def test_commande_idempotente(self):
+        self.lancer(jours=365)
+        message = self.lancer(jours=365)
+        self.assertIn("0 article(s) archivé(s)", message)
+
+    def test_jours_invalides(self):
+        with self.assertRaisesMessage(CommandError, "positif"):
+            self.lancer(jours=0)
+```
+
+Bonnes pratiques de test :
+
+- Testez le **cas nominal**, la **simulation**, l'**idempotence** et les **erreurs** (`assertRaisesMessage`).
+- Mettez la logique métier dans des **fonctions ou services** (`services.py`) que la commande se contente d'appeler : elles se testent sans passer par `call_command` et se réutilisent dans les vues et les tâches.
+- Évitez toute dépendance au temps réel : construisez les données de test **relativement** à `timezone.now()` comme ci-dessus.
+
+## Planifier l'exécution
+
+Django ne contient **pas de planificateur** : une commande se lance à la main, ou par un outil extérieur.
+
+| Outil | Quand l'utiliser |
 | --- | --- |
-| **Tâches planifiées** (cron, Kubernetes CronJob) | Nettoyage, rapports, synchronisations |
-| **Import / export** de données | CSV, API externes |
-| **Maintenance** | Réindexation, recalcul de champs |
-| **Démarrage** | Création de données initiales (`loaddata`, fixtures) |
+| **cron** | Un seul serveur, tâches simples et périodiques |
+| **Minuteur `systemd`** | Serveur Linux moderne : journaux centralisés (`journalctl`), reprise après arrêt, dépendances |
+| **Kubernetes `CronJob`** | Application conteneurisée : même image, commande différente |
+| **Planificateur de tâches de fond** (Celery beat, tâches planifiées) | Besoin de reprises automatiques, de résultats, de files d'attente |
 
-> Rendez les commandes **idempotentes** (rejouables sans dommage) et **journalisées** ; pour des traitements longs, répétés ou déclenchés par l'utilisateur, préférez une **file de tâches** (section « Tâches en arrière-plan »). Appel depuis le code (tests, autres commandes) : `call_command("archiver_articles", jours=30)`.
+**Exemple cron** (tous les jours à 3 h, sans chevauchement, avec journal) :
+
+```text
+0 3 * * * cd /srv/site && flock -n /tmp/archiver.lock /srv/site/.venv/bin/python manage.py archiver_articles --jours 365 -v 0 >> /var/log/site/archiver.log 2>&1
+```
+
+Points à vérifier dans tout contexte planifié :
+
+- Utilisez des **chemins absolus** (interpréteur du virtualenv, dossier du projet) : l'environnement cron est minimal.
+- Fournissez le **module de réglages** (`DJANGO_SETTINGS_MODULE=config.settings.prod` ou `--settings`) et les **variables d'environnement** nécessaires (secrets, URL de base) ; cron ne lit pas votre profil de session.
+- Ne passez **jamais de secrets en argument** de commande : ils apparaissent dans la liste des processus.
+- Attention au **fuseau horaire** du serveur : cron suit l'heure du système, alors que Django stocke en UTC.
+- Redirigez la sortie (`>> fichier 2>&1`) ou configurez la journalisation, sinon les erreurs se perdent.
+- Utilisez `--no-input` ou rendez la commande non interactive.
+
+**Commande, cron ou file de tâches ?**
+
+| Situation | Choix |
+| --- | --- |
+| Action périodique simple (nettoyage, rapport), un serveur | Commande + cron |
+| Action déclenchée par un utilisateur ou un événement (envoi d'e-mail, export à la demande) | File de tâches (Celery, framework de tâches de Django 6.0) |
+| Traitement long qui doit être repris ou répété automatiquement en cas d'échec | File de tâches |
+| Opération manuelle d'exploitation (import, migration de données, diagnostic) | Commande |
+
+Les deux approches se combinent : le planificateur déclenche une tâche qui appelle la même fonction métier que la commande.
+
+## Commandes et code asynchrone
+
+`handle()` est une méthode **synchrone**. Pour exécuter du code asynchrone, enveloppez-le avec `async_to_sync` : l'ORM asynchrone (méthodes préfixées par `a` : `acount`, `aget`, `acreate`…) peut alors être utilisé dans la coroutine.
+
+```python
+# apps/blog/management/commands/compter_publies.py
+from asgiref.sync import async_to_sync
+from django.core.management.base import BaseCommand
+
+from apps.blog.models import Article
+
+class Command(BaseCommand):
+    help = "Compte les articles publiés avec l'ORM asynchrone."
+
+    def handle(self, *args, **options):
+        total = async_to_sync(self.compter)()
+        self.stdout.write(f"{total} article(s) publié(s).")
+
+    async def compter(self) -> int:
+        return await Article.objects.publies().acount()
+```
+
+N'utilisez l'asynchrone que si la commande attend réellement plusieurs opérations d'entrée-sortie en parallèle (appels d'API) ; pour un traitement purement base de données, le code synchrone reste plus simple.
+
+## Remplacer ou étendre une commande existante
+
+Si deux applications définissent une commande du même nom, **l'application listée la première dans `INSTALLED_APPS` l'emporte**, et une application peut ainsi remplacer une commande native de Django. C'est le mécanisme qu'emploient `django.contrib.staticfiles` pour son propre `runserver` ou des serveurs ASGI comme Daphne.
+
+```python
+# apps/accueil/management/commands/runserver.py
+from django.contrib.staticfiles.management.commands.runserver import Command as RunserverCommand
+
+class Command(RunserverCommand):
+    def add_arguments(self, parser):
+        super().add_arguments(parser)
+        parser.add_argument("--bavard", action="store_true", help="Message supplémentaire au démarrage")
+
+    def handle(self, *args, **options):
+        if options["bavard"]:
+            self.stdout.write("Démarrage du serveur de développement du site…")
+        super().handle(*args, **options)
+```
+
+Pour que cette version prenne le pas, `apps.accueil` doit figurer **avant** `django.contrib.staticfiles` dans `INSTALLED_APPS`. Étendez en héritant de la commande d'origine plutôt qu'en la réécrivant, et réservez cette technique à de vrais besoins : remplacer silencieusement une commande native surprend les autres développeurs.
+
+## Pièges fréquents
+
+- **`print()` au lieu de `self.stdout`** : la sortie échappe à la capture des tests et à `call_command(stdout=...)`.
+- **Classe mal nommée** : si la classe ne s'appelle pas exactement `Command`, Django lève une erreur au chargement.
+- **Dossiers sans `__init__.py`**, **nom de fichier avec un tiret**, **nom commençant par `_`**, **application absente de `INSTALLED_APPS`** : la commande n'apparaît pas dans `manage.py help`.
+- **`update()` et `bulk_update()` ne déclenchent ni `save()` ni les signaux** : `auto_now` n'est pas mis à jour (renseignez `modifie_le` vous-même) et les `post_save` ne partent pas.
+- **Commande non idempotente planifiée** : chaque relance dégrade les données (doublons, cumul).
+- **Transaction géante** sur un très gros volume : verrous prolongés, annulation coûteuse ; préférez des lots.
+- **`DEBUG = True` en traitement lourd** : la mémoire gonfle à cause de l'historique des requêtes.
+- **`input()` sous cron** : `EOFError` ; prévoyez `--no-input`.
+- **Effets de bord non annulables en simulation** (e-mails, appels d'API) : gardez-les derrière `if not dry_run`.
+- **Secrets en argument de ligne de commande** : visibles par tous les utilisateurs de la machine ; passez-les par l'environnement.
+- **Code lourd au niveau du module** : la commande est importée pour afficher son aide ; ne lancez ni requête ni connexion à l'import, uniquement dans `handle()`.
+- **Commande appelée depuis une vue** pour un traitement long : bloque le serveur web ; utilisez une tâche de fond.
 
 ## À retenir
 
-- Un fichier `management/commands/<nom>.py` + une classe `Command` suffisent.
-- Prévoyez `--dry-run`, des messages clairs et l'idempotence.
-
+- Un fichier `management/commands/<nom>.py` contenant une classe `Command(BaseCommand)` suffit ; ajoutez les `__init__.py` et inscrivez l'application dans `INSTALLED_APPS`.
+- `add_arguments` décrit l'interface (arguments, options, sous-commandes) avec `argparse` ; `handle` contient la logique et lit `options`.
+- Écrivez avec `self.stdout` / `self.stderr` et `self.style` ; respectez `verbosity` ; séparez données (stdout) et messages (stderr).
+- Signalez les erreurs attendues par `CommandError` (code de sortie non nul, `returncode` personnalisable) ; validez les arguments avant toute modification.
+- Rendez les commandes **idempotentes**, **transactionnelles**, dotées d'un `--dry-run`, protégées contre le chevauchement, et traitez les gros volumes par lots avec `iterator()` et `bulk_*`.
+- `LabelCommand` et `AppCommand` simplifient les commandes qui traitent une liste de labels ou d'applications.
+- `call_command` appelle une commande depuis le code et les tests ; testez succès, simulation, idempotence et erreurs.
+- Django ne planifie rien : utilisez cron, `systemd`, un `CronJob` Kubernetes ou une file de tâches, avec chemins absolus, variables d'environnement et sorties journalisées.
 ---
 
 # API REST avec Django REST Framework
@@ -6335,7 +7080,7 @@ flowchart LR
 | **Permissions** | Décident si cet utilisateur peut faire *cette* action | `DEFAULT_PERMISSION_CLASSES` |
 | **Throttles** | Limitent la fréquence des appels | `DEFAULT_THROTTLE_CLASSES` |
 | **Négociation de contenu** | Choisit le renderer selon l'en-tête `Accept` | `DEFAULT_CONTENT_NEGOTIATION_CLASS` |
-| **Sérialiseurs** | Objet ↔ données JSON + validation | (par vue) |
+| **Sérialiseurs** | Objet → données JSON + validation | (par vue) |
 | **Renderers** | Transforment `Response.data` en octets (JSON, HTML navigable…) | `DEFAULT_RENDERER_CLASSES` |
 | **Versioning / pagination / filtres** | Évolution de l'API, découpage et filtrage des listes | `DEFAULT_VERSIONING_CLASS`, `DEFAULT_PAGINATION_CLASS`, `DEFAULT_FILTER_BACKENDS` |
 | **Gestionnaire d'exceptions** | Convertit toute exception en `Response` d'erreur | `EXCEPTION_HANDLER` |
@@ -6446,7 +7191,7 @@ Retournez toujours un code explicite plutôt que de compter sur le défaut : `Re
 
 ## Sérialiseurs
 
-Un **sérialiseur** convertit **objets ↔ JSON** et **valide** les entrées (rôle comparable à celui d'un formulaire pour une API).
+Un **sérialiseur** convertit **objets → JSON** et **valide** les entrées (rôle comparable à celui d'un formulaire pour une API).
 
 - **Sérialisation** (objet → données JSON) : `ArticleSerializer(article).data`.
 - **Désérialisation** (JSON → données validées) : `ArticleSerializer(data=request.data)`, puis `is_valid()` et `serializer.save()`.
@@ -11139,7 +11884,7 @@ Exemples de suppressions courantes lors des migrations récentes : `DEFAULT_FILE
 | **Migration** | Fichier versionné décrivant une évolution du schéma |
 | **MTV** | Modèle–Template–Vue : le motif architectural de Django |
 | **N+1** | 1 requête + N requêtes pour charger des relations |
-| **ORM** | Correspondance classes ↔ tables, objets ↔ lignes |
+| **ORM** | Correspondance classes → tables, objets → lignes |
 | **PRG** | Post/Redirect/Get : rediriger après un POST réussi |
 | **Signal** | Notification découplée entre composants (motif observateur) |
 | **SSRF** | Faire appeler une adresse interne par le serveur |
