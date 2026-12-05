@@ -25,6 +25,7 @@ Include this extension when converting Markdown:
     )
 """
 
+import html
 import re
 import textwrap
 from typing import List
@@ -34,11 +35,33 @@ from markdown.extensions.codehilite import CodeHilite
 from markdown.preprocessors import Preprocessor
 
 
+# Langages dont le bloc n'est pas du code à colorer mais un diagramme à dessiner dans le navigateur.
+DIAGRAM_LANGUAGES = frozenset({"mermaid"})
+
+
+def render_mermaid_figure(source: str) -> str:
+    """
+    Gabarit HTML d'un diagramme Mermaid (rendu par ``MermaidDiagrams.js``).
+
+    Le texte du diagramme reste dans le HTML (échappé) : c'est la source que Mermaid.js interprète,
+    le bouton « Code » du lecteur, et le repli affiché si le rendu est impossible (JavaScript
+    désactivé, erreur de syntaxe). Aucune ligne vide : le bloc est inséré tel quel par Markdown.
+    """
+    escaped = html.escape(source.strip("\n"), quote=False)
+    return (
+        '<figure class="mermaid-figure" data-state="pending">'
+        '<div class="mermaid-canvas" role="img" aria-label="Diagramme Mermaid"></div>'
+        f'<pre><code class="language-mermaid" data-run="false">{escaped}\n</code></pre>'
+        "</figure>"
+    )
+
+
 class HighlightedCodePreprocessor(Preprocessor):
     """
     A Markdown preprocessor that highlights indented or fenced code blocks.
 
     Adds syntax highlighting using Pygments and injects language-specific CSS classes.
+    Les blocs « mermaid » ne sont pas colorés : ils deviennent une figure de diagramme.
     """
 
     fenced_block_regex: re.Pattern = re.compile(
@@ -61,6 +84,11 @@ class HighlightedCodePreprocessor(Preprocessor):
             indent = match.group('indent') or ''
             language = match.group('lang') or ''
             code = textwrap.dedent(match.group('code'))
+
+            if language.lower() in DIAGRAM_LANGUAGES:
+                # Mis de côté (htmlStash) : ni Pygments ni le parseur Markdown n'y touchent.
+                placeholder = self.md.htmlStash.store(render_mermaid_figure(code))
+                return f"\n\n{indent}{placeholder}\n\n"
 
             highlighter = CodeHilite(
                 src=code,

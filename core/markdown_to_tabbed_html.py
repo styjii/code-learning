@@ -43,7 +43,7 @@ from markdown.extensions.tables import TableExtension
 from core.highlighted_code_extension import CodeHiliteWithLanguage
 
 # À incrémenter quand le format du HTML produit change : les pages en base sont régénérées.
-CONVERTER_VERSION = "5"
+CONVERTER_VERSION = "6"
 
 _NON_SLUG_CHARS = re.compile(r"[^\w\s-]", re.UNICODE)
 _SPACES = re.compile(r"\s")
@@ -91,11 +91,44 @@ def callout_type(label: str) -> str:
     return _DEFAULT_CALLOUT
 
 
+# Alertes GitHub : « > [!NOTE] » (NOTE, TIP, IMPORTANT, WARNING, CAUTION) -> type d'encadré + libellé.
+_GITHUB_ALERTS = {
+    "note": ("note", "Note"),
+    "tip": ("tip", "Astuce"),
+    "important": ("important", "Important"),
+    "warning": ("warning", "Attention"),
+    "caution": ("danger", "Danger"),
+}
+_GITHUB_ALERT_MARK = re.compile(r"^\s*\[!(note|tip|important|warning|caution)\][ \t]*\n?", re.IGNORECASE)
+
+
+def _convert_github_alert(soup: BeautifulSoup, paragraph: Tag) -> Optional[str]:
+    """Transforme le marqueur « [!NOTE] » d'un paragraphe en libellé en gras ; retourne le type d'encadré."""
+    first = next((c for c in paragraph.contents if not (isinstance(c, NavigableString) and not c.strip())), None)
+    if not isinstance(first, NavigableString):
+        return None
+    match = _GITHUB_ALERT_MARK.match(str(first))
+    if not match:
+        return None
+    kind, label = _GITHUB_ALERTS[match.group(1).lower()]
+    strong = soup.new_tag("strong")
+    strong.string = label
+    first.replace_with(NavigableString(str(first)[match.end():]))
+    paragraph.insert(0, strong)
+    return kind
+
+
 def _decorate_callouts(soup: BeautifulSoup) -> None:
     """Ajoute les classes ``callout callout-<type>`` aux citations introduites par un libellé en gras."""
     for quote in soup.find_all("blockquote"):
         first = next((c for c in quote.children if isinstance(c, Tag)), None)
         if first is None or first.name != "p":
+            continue
+        alert_kind = _convert_github_alert(soup, first)
+        if alert_kind is not None:
+            quote["class"] = (quote.get("class") or []) + ["callout", f"callout-{alert_kind}"]
+            quote["data-callout"] = alert_kind
+            first.find("strong")["class"] = ["callout-label"]
             continue
         lead = next((c for c in first.contents if not (isinstance(c, NavigableString) and not c.strip())), None)
         if not isinstance(lead, Tag) or lead.name != "strong":
@@ -193,6 +226,54 @@ def _decorate_task_lists(soup: BeautifulSoup) -> None:
             lst["class"] = (lst.get("class") or []) + ["task-list"]
 
 
+# Extensions GitHub que Python-Markdown ne connaît pas : ~~barré~~ et liens automatiques (https://…).
+_INLINE_EXTRAS = re.compile(
+    r"~~(?P<del>(?=\S)[^~\n]+?(?<=\S))~~|(?<![\w/@=\"'])(?P<url>https?://[^\s<>\"'`]+)"
+)
+_SKIP_INLINE_IN = {"code", "pre", "a", "kbd", "script", "style", "samp"}
+_URL_TRAILING = ".,;:!?*_"
+
+
+def _split_url(url: str):
+    """Retire la ponctuation finale d'une URL (point de phrase, parenthèse fermante non appariée)."""
+    tail = ""
+    while url and (url[-1] in _URL_TRAILING or (url[-1] == ")" and url.count(")") > url.count("("))):
+        tail = url[-1] + tail
+        url = url[:-1]
+    return url, tail
+
+
+def _decorate_inline_extras(soup: BeautifulSoup) -> None:
+    """Applique le texte barré et les liens automatiques hors code, liens et blocs préformatés."""
+    for node in list(soup.find_all(string=True)):
+        if not isinstance(node, NavigableString) or type(node) is not NavigableString:
+            continue  # commentaires, CDATA…
+        if ("~~" not in node and "http" not in node) or any(p.name in _SKIP_INLINE_IN for p in node.parents):
+            continue
+
+        parts, cursor, text = [], 0, str(node)
+        for match in _INLINE_EXTRAS.finditer(text):
+            if match.group("del") is not None:
+                element = soup.new_tag("del")
+                element.string = match.group("del")
+                trailing = ""
+            else:
+                url, trailing = _split_url(match.group("url"))
+                if not url or url.endswith("://"):
+                    continue
+                element = soup.new_tag("a", href=url)
+                element.string = url
+            parts.append(NavigableString(text[cursor:match.start()]))
+            parts.append(element)
+            cursor = match.end() - len(trailing)
+        if not parts:
+            continue
+        parts.append(NavigableString(text[cursor:]))
+        for part in reversed(parts):
+            node.insert_after(part)
+        node.extract()
+
+
 class _TabTransformer:
     """Transforme le HTML brut en documents à sections (voir l'en-tête du module)."""
 
@@ -250,6 +331,7 @@ class _TabTransformer:
 
         used_ids: Set[str] = {t["id"] for t in soup.find_all(id=True)}
 
+        _decorate_inline_extras(soup)
         _decorate_callouts(soup)
         _decorate_task_lists(soup)
         _decorate_code_blocks(soup)

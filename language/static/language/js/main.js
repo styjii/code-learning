@@ -1,5 +1,6 @@
 import { CodeBlockUtils } from "./codeBlockUtils/CodeBlockUtils.js";
 import { MarkdownEnhancer } from "./markdownEnhancer/MarkdownEnhancer.js";
+import { MermaidDiagrams } from "./mermaid/MermaidDiagrams.js";
 import { Reveal } from "./motion/Reveal.js";
 import { PageOutline } from "./outline/PageOutline.js";
 import { RunnableBlocks } from "./runner/RunnableBlocks.js";
@@ -14,6 +15,7 @@ document.addEventListener("DOMContentLoaded", () => {
     ScrollToTop.init();
     MarkdownEnhancer.init();
     CodeBlockUtils.initCodeBlockHeaders();
+    MermaidDiagrams.init();
     RunnableBlocks.init();
 
     const sections = new SectionNav();

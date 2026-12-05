@@ -89,3 +89,23 @@ class RunnablePagesTests(TestCase):
             for key in ("python", "javascript", "typescript"):
                 body = self.client.get(reverse(key)).content.decode()
                 self.assertEqual(body.count('data-run="false"'), 1, key)  # seul le bloc « norun » d'origine
+
+
+class MermaidWiringTests(TestCase):
+    """La page de cours charge Mermaid.js (copie locale) et la feuille de style des diagrammes."""
+
+    def test_page_exposes_local_mermaid_engine(self):
+        from django.contrib.auth import get_user_model
+        from django.urls import reverse
+
+        get_user_model().objects.create_user("lecteur3", password="Mot-de-passe-solide-42")
+        self.client.login(username="lecteur3", password="Mot-de-passe-solide-42")
+        with mock.patch("language.views.get_page_html", return_value="<p>x</p>"):
+            body = self.client.get(reverse("python")).content.decode()
+        self.assertIn('data-mermaid="/static/vendor/mermaid/mermaid.esm.min.mjs"', body)
+        self.assertIn("language/css/mermaid.css", body)
+
+    def test_vendored_engine_files_exist(self):
+        root = Path(__file__).resolve().parent.parent / "static" / "vendor" / "mermaid"
+        self.assertTrue((root / "mermaid.esm.min.mjs").is_file())
+        self.assertTrue(any((root / "chunks" / "mermaid.esm.min").glob("*.mjs")))

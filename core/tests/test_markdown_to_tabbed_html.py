@@ -234,3 +234,93 @@ def test_code_blocks_are_decorated_server_side(tmp_path: Path) -> None:
         assert block.select_one(".code-header .code-actions button.copy-button")
         assert block.find("pre") and block.find("pre").find_previous_sibling(class_="code-header")
     assert len(soup.select(".code-block .code-block")) == 0
+
+
+# ---------------------------------------------------------------------------
+# Diagrammes Mermaid
+# ---------------------------------------------------------------------------
+def _convert(tmp_path: Path, text: str) -> BeautifulSoup:
+    md = tmp_path / "doc.md"
+    md.write_text(text, encoding="utf-8")
+    return BeautifulSoup(MarkdownToTabbedHTML(md).convert(), "html.parser")
+
+
+def test_mermaid_block_becomes_a_diagram_figure(tmp_path: Path) -> None:
+    """Un bloc ```mermaid devient une figure à dessiner par Mermaid.js, pas un bloc de code coloré."""
+    soup = _convert(tmp_path, "# A\n\n```mermaid\ngraph TD\n  A[Début] --> B{Test <b>x</b>}\n```\n")
+    figure = soup.select_one("figure.mermaid-figure")
+    assert figure is not None and figure["data-state"] == "pending"
+    assert figure.select_one(".mermaid-canvas")
+    # la source (échappée) reste disponible : repli, bouton « Code » et entrée de Mermaid.js
+    code = figure.select_one("pre > code.language-mermaid")
+    assert code["data-run"] == "false"
+    assert code.get_text() == "graph TD\n  A[Début] --> B{Test <b>x</b>}\n"
+    assert "<b>" not in str(code)  # échappé : jamais interprété comme du HTML
+    # pas de coloration Pygments sur la source du diagramme
+    assert not code.select("span")
+    assert not soup.select("div.codehilite")
+
+
+def test_mermaid_source_keeps_blank_lines_and_indentation(tmp_path: Path) -> None:
+    soup = _convert(tmp_path, "# A\n\n~~~mermaid\nsequenceDiagram\n    A->>B: Salut\n\n    B-->>A: Ok\n~~~\n")
+    code = soup.select_one("figure.mermaid-figure code")
+    assert code.get_text() == "sequenceDiagram\n    A->>B: Salut\n\n    B-->>A: Ok\n"
+
+
+def test_mermaid_block_inside_a_list_and_other_languages_untouched(tmp_path: Path) -> None:
+    soup = _convert(
+        tmp_path,
+        "# A\n\n- Étape\n\n    ```mermaid\n    pie\n      \"A\" : 1\n    ```\n\n```python\nprint(1)\n```\n",
+    )
+    assert soup.select_one("li figure.mermaid-figure")
+    assert len(soup.select("figure.mermaid-figure")) == 1
+    python = soup.select_one("div.code-block code.language-python")
+    assert python is not None and python.find("span")  # Pygments continue de colorer les autres langages
+
+
+def test_mermaid_source_is_decorated_like_other_code_blocks(tmp_path: Path) -> None:
+    """La source reçoit l'en-tête « Mermaid » + bouton Copier, sans double enveloppe."""
+    soup = _convert(tmp_path, "# A\n\n```mermaid\ngraph TD\n  A --> B\n```\n")
+    block = soup.select_one("figure.mermaid-figure > div.code-block")
+    assert block.select_one(".code-lang").text == "Mermaid"
+    assert block.select_one("button.copy-button")
+    assert not soup.select(".code-block .code-block")
+
+
+# ---------------------------------------------------------------------------
+# Compatibilité README GitHub
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("marker, kind, label", [
+    ("NOTE", "note", "Note"), ("TIP", "tip", "Astuce"), ("IMPORTANT", "important", "Important"),
+    ("WARNING", "warning", "Attention"), ("CAUTION", "danger", "Danger"), ("note", "note", "Note"),
+])
+def test_github_alerts_become_callouts(tmp_path: Path, marker: str, kind: str, label: str) -> None:
+    soup = _convert(tmp_path, f"# A\n\n> [!{marker}]\n> Le message.\n")
+    quote = soup.select_one("blockquote.callout")
+    assert quote is not None and f"callout-{kind}" in quote["class"] and quote["data-callout"] == kind
+    assert quote.select_one("strong.callout-label").text == label
+    assert "[!" not in quote.get_text()
+    assert "Le message." in quote.get_text()
+
+
+def test_plain_blockquote_and_bold_label_callouts_still_work(tmp_path: Path) -> None:
+    soup = _convert(tmp_path, "# A\n\n> Une citation.\n\nTexte.\n\n> **Attention.** Un piège.\n")
+    quotes = soup.find_all("blockquote")
+    assert "callout" not in (quotes[0].get("class") or [])
+    assert "callout-warning" in quotes[1]["class"]
+
+
+def test_strikethrough_and_bare_urls(tmp_path: Path) -> None:
+    soup = _convert(
+        tmp_path,
+        "# A\n\n~~barré~~ voir https://example.com/doc. Et `https://exemple.test/code` "
+        "ou [lien](https://example.org) et (https://example.net/x).\n\n```\nhttps://dans-un-bloc.test ~~non~~\n```\n",
+    )
+    assert soup.find("del").text == "barré"
+    links = {a["href"]: a.text for a in soup.find_all("a")}
+    assert links["https://example.com/doc"] == "https://example.com/doc"      # point final exclu
+    assert links["https://example.org"] == "lien"                              # lien Markdown inchangé
+    assert links["https://example.net/x"] == "https://example.net/x"          # parenthèse fermante exclue
+    assert "https://exemple.test/code" not in links                            # code en ligne : intact
+    assert "https://dans-un-bloc.test" not in links                            # bloc de code : intact
+    assert "~~non~~" in soup.select_one("pre").get_text()

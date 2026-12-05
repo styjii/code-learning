@@ -1,0 +1,230 @@
+/* =====================================================================
+   Diagrammes Mermaid des cours (rendus par js/mermaid/MermaidDiagrams.js).
+
+   Les couleurs internes du diagramme sont calculées en JavaScript à partir des variables de
+   static/css/theme.css ; ce fichier ne style que le cadre : barre d'outils, zone de dessin,
+   états (chargement, erreur), code source de repli et visionneuse plein écran.
+   ===================================================================== */
+
+.mermaid-figure {
+    position: relative;
+    margin: 1.75rem 0;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: var(--shadow-sm);
+}
+
+/* ---------- Barre d'outils ---------- */
+.mermaid-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+    padding: 0.2rem 0.5rem 0.2rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--code-header-bg);
+    font-family: var(--font-sans);
+    font-size: 0.78rem;
+}
+
+.mermaid-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--text);
+    font-weight: 650;
+    letter-spacing: 0.02em;
+}
+
+.mermaid-kind::before {
+    content: "";
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--c-example);
+    box-shadow: 0.8rem 0 0 -0.08rem var(--c-tip), 1.6rem 0 0 -0.08rem var(--c-warning);
+    margin-right: 1.5rem;
+}
+
+.mermaid-actions { display: flex; gap: 0.15rem; }
+
+.mermaid-btn,
+.mv-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.32rem 0.65rem;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font: inherit;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: background-color 0.15s, color 0.15s;
+}
+
+.mermaid-btn svg,
+.mv-btn svg { flex: none; width: 14px; height: 14px; }
+.mermaid-btn:hover,
+.mv-btn:hover { background: var(--surface-3); color: var(--text-strong); }
+.mermaid-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.mermaid-btn[hidden] { display: none; }
+.mermaid-figure[data-state="error"] [data-action="source"] { display: none; }
+
+/* ---------- Zone de dessin ---------- */
+.mermaid-canvas {
+    min-height: 7rem;
+    padding: 1.25rem 1rem;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    background-image: radial-gradient(color-mix(in srgb, var(--faint) 22%, transparent) 1px, transparent 1.2px);
+    background-size: 18px 18px;
+}
+
+.mermaid-canvas:focus-visible { outline-offset: -2px; }
+.mermaid-svg { display: block; }
+
+.mermaid-svg svg {
+    display: block;
+    height: auto;
+    margin: 0 auto;
+    overflow: visible;
+    font-family: inherit;
+}
+
+/* Chargement : bandeau animé tant que le diagramme n'est pas dessiné */
+.mermaid-figure:is([data-state="pending"], [data-state="loading"]) .mermaid-canvas:empty {
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-size: 0.9rem;
+}
+
+.mermaid-figure:is([data-state="pending"], [data-state="loading"]) .mermaid-canvas:empty::before {
+    content: "Chargement du diagramme…";
+    animation: mermaid-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes mermaid-pulse { 50% { opacity: 0.4; } }
+
+.mermaid-figure[data-state="error"] .mermaid-canvas { display: none; }
+
+/* ---------- Erreur ---------- */
+.mermaid-error {
+    margin: 0;
+    padding: 0.9rem 1.1rem 1rem;
+    border-left: 4px solid var(--c-danger);
+    background: color-mix(in srgb, var(--c-danger) 9%, var(--surface));
+}
+
+.markdown-body .mermaid-error-title { display: block; color: var(--c-danger); font-family: var(--font-heading); font-size: 1rem; }
+
+.mermaid-error-detail {
+    margin: 0.4rem 0 0;
+    padding: 0;
+    overflow-x: auto;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    line-height: 1.55;
+    white-space: pre-wrap;
+}
+
+/* ---------- Code source (repli, ou bouton « Code ») ---------- */
+.mermaid-figure .code-block {
+    margin: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+}
+
+/* Avec JavaScript, la source n'apparaît que sur demande ou si le dessin est impossible */
+.js .mermaid-figure:not([data-state="error"]):not([data-source-open]) .code-block { display: none; }
+html:not(.js) .mermaid-canvas { display: none; }
+
+/* ---------- Visionneuse plein écran ---------- */
+.mermaid-viewer {
+    width: min(97vw, 1500px);
+    max-width: none;
+    height: min(94vh, 960px);
+    max-height: none;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    background: var(--surface);
+    color: var(--text);
+    box-shadow: var(--shadow-lg);
+}
+
+.mermaid-viewer[open] { display: flex; flex-direction: column; }
+.mermaid-viewer::backdrop { background: rgb(8 12 20 / 0.7); backdrop-filter: blur(3px); }
+
+.mv-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.4rem 0.6rem 0.4rem 1rem;
+    border-bottom: 1px solid var(--border);
+    background: var(--code-header-bg);
+}
+
+.mv-title { color: var(--text-strong); font-family: var(--font-heading); font-weight: 650; }
+.mv-actions { display: flex; flex-wrap: wrap; gap: 0.15rem; }
+.mv-close:hover { background: color-mix(in srgb, var(--c-danger) 16%, transparent); color: var(--c-danger); }
+
+.mv-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    cursor: grab;
+    touch-action: none;
+    background-image: radial-gradient(color-mix(in srgb, var(--faint) 22%, transparent) 1px, transparent 1.2px);
+    background-size: 18px 18px;
+}
+
+.mv-stage.is-dragging { cursor: grabbing; user-select: none; }
+.mv-stage:focus-visible { outline-offset: -3px; }
+
+.mv-sheet {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: max-content;
+    min-width: 100%;
+    min-height: 100%;
+    padding: 20px;
+}
+
+.mv-sheet svg { flex: none; display: block; overflow: visible; font-family: inherit; }
+
+/* ---------- Mobile ---------- */
+@media (max-width: 599.98px) {
+    .mermaid-figure { margin-inline: -0.35rem; border-radius: 10px; }
+    .mermaid-canvas { padding: 1rem 0.5rem; }
+    .mermaid-btn span,
+    .mv-btn:not(.mv-close) span { display: none; }
+    .mermaid-btn,
+    .mv-btn { padding: 0.45rem 0.55rem; }
+    .mermaid-viewer { width: 100vw; height: 100dvh; border: 0; border-radius: 0; }
+}
+
+/* ---------- Impression : le dessin seulement ---------- */
+@media print {
+    .mermaid-figure { break-inside: avoid; box-shadow: none; }
+    .mermaid-toolbar { display: none; }
+    .mermaid-canvas { overflow: visible; background: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .mermaid-figure .mermaid-canvas:empty::before { animation: none; }
+}
