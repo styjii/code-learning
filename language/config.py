@@ -61,6 +61,8 @@ _PAGES: List[Page] = [
          "Le framework de Google pour des applications web robustes."),
     Page("frameworks/django", "frameworks/django.md", "Django", "frameworks", "icons/django.svg", "#44b78b",
          "Le framework Python « batteries included » pour le web."),
+    Page("frameworks/express", "frameworks/express.md", "Express.js", "frameworks", "icons/express.svg", "#8b949e",
+         "Le framework web minimaliste de Node.js : routage, middlewares, API REST et sécurité."),
     Page("frameworks/laravel", "frameworks/laravel.md", "Laravel", "frameworks", "icons/laravel.svg", "#ff2d20",
          "Le framework PHP élégant pour des applications web modernes."),
     Page("frameworks/nextjs", "frameworks/nextjs.md", "Next.js", "frameworks", "icons/nextjs.svg", "#8b949e",
