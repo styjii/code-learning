@@ -87,11 +87,9 @@ jobs:
       - name: Vérifier qu'aucune migration ne manque
         run: python manage.py makemigrations --check --dry-run
 
-      - name: Tests Django (accounts, editor, language)
-        run: python manage.py test accounts editor language
+      - name: Tests Django (accounts, editor, language, webapp)
+        run: python manage.py test accounts editor language webapp
 
-      - name: Tests de la conversion Markdown
-        run: python -m pytest core -q
 
   javascript:
     name: Syntaxe JavaScript

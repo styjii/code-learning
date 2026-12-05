@@ -397,9 +397,7 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 Les tests ont besoin d'une clé secrète : avec un `.env` en place, rien à faire ; sinon `export DJANGO_SECRET_KEY=test DJANGO_DEBUG=1` (PowerShell : `$env:DJANGO_SECRET_KEY="test"; $env:DJANGO_DEBUG="1"`).
 
 ```bash
-python manage.py test accounts editor language   # authentification, isolation des projets, CSRF, config Monaco, import zip, cache des cours, éditeur TypeScript
-python manage.py test editor.test_typescript     # un seul module : options du compilateur, projets TS, zip TS, aperçu en module
-python -m pytest core                            # conversion Markdown
+python manage.py test accounts editor language webapp   # vues et URLs : connexion, éditeurs, pages de cours, accueil
 python manage.py makemigrations --check --dry-run  # un modèle modifié sans migration fait échouer la commande
 ```
 
@@ -412,7 +410,7 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se lance à c
 | Job | Quand | Rôle |
 |---|---|---|
 | `Contexte (gh)` | toujours | vérifie le dépôt visé (`styjii/code-learning`) et évite les doublons push / PR |
-| `Tests (Python 3.12 / 3.13)` | push, PR | `manage.py check`, migrations manquantes, tests Django, `pytest core` |
+| `Tests (Python 3.12 / 3.13)` | push, PR | `manage.py check`, migrations manquantes, tests Django |
 | `Syntaxe JavaScript` | push, PR | `node --check` sur tous les modules du site |
 | `Vérifications de la PR (gh)` | PR | `.github/scripts/pr-checks.sh` : fichiers interdits (`.env`, `db.sqlite3`, caches), titre et description, taille, code sans test, étiquettes automatiques |
 | `Commentaire de synthèse` | PR du dépôt | un seul commentaire mis à jour à chaque push |
