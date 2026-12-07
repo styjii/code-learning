@@ -118,6 +118,8 @@ _PAGES: List[Page] = [
          "icons/c.svg", "#5c6bc0", "Exercices et mini-projets en langage C."),
     Page("exercises/algorithm", "exercises/algorithm.md", "Exercices d'algorithmique", "exercises",
          "icons/algorithm.svg", "#8b5cf6", "Problèmes classiques, résolus avec Python."),
+    Page("exercises/reseaux-informatiques", "system/exercice/reseaux-informatiques.md", "Exercices de réseaux", "exercises",
+         "icons/network.svg", "#14b8a6", "Calculs, analyses, études de cas et travaux pratiques sur les réseaux."),
     # --- Corrigés ---
     Page("solutions/javascript", "solutions/javascript.md", "Corrigés JavaScript", "solutions",
          "icons/javascript.svg", "#f7df1e", "Solutions commentées des défis JavaScript."),
@@ -127,6 +129,8 @@ _PAGES: List[Page] = [
          "icons/c.svg", "#5c6bc0", "Solutions commentées des exercices C."),
     Page("solutions/algorithm", "solutions/algorithm.md", "Corrigés d'algorithmique", "solutions",
          "icons/algorithm.svg", "#8b5cf6", "Solutions commentées des problèmes d'algorithmique."),
+    Page("solutions/reseaux-informatiques", "system/solutions/reseaux-informatiques.md", "Corrigés de réseaux", "solutions",
+         "icons/network.svg", "#14b8a6", "Corrections détaillées des exercices de réseaux, avec raisonnement et calculs."),
     # --- Projets ---
     Page("projects/javascript", "projects/javascript.md", "Projets JavaScript", "projects",
          "icons/javascript.svg", "#f7df1e", "Des projets en ligne de commande avec Node.js."),

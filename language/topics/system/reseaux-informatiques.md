@@ -16,7 +16,7 @@
 
 **Fil rouge.** Tous les exemples s'appuient sur une même entreprise fictive de 40 collaborateurs, **Atlas Conseil**, et sur un même plan d'adressage : postes en VLAN 10 et 20 (`192.168.10.0/24`, `192.168.20.0/24`), serveurs en VLAN 30 (`192.168.30.0/24`), zone DMZ en VLAN 40, invités en VLAN 50, imprimantes en VLAN 60 et administration en VLAN 99. Vous retrouvez donc toujours les mêmes noms : `srv-infra`, `srv-fic`, `srv-web`, `srv-mon`, `rb-gw`, `sw1`, `sw2`. Les travaux pratiques (section « Travaux pratiques et laboratoires ») utilisent une version réduite du réseau en machines virtuelles (`srv-lab`, `cli-ubuntu`, `192.168.10.0/24`) et le projet final (section « Projet final : infrastructure réseau d'une entreprise de 40 collaborateurs ») assemble l'ensemble. Deux noms de domaine DNS apparaissent : `entreprise.local` (exemples de cours et TP) et `int.atlas.example` (projet final) ; en production, on évite `.local` (réservé à mDNS) au profit d'un sous-domaine d'un nom que l'on possède.
 
-**Structure de chaque section.** Chaque section suit le même schéma : *objectifs d'apprentissage* → *concepts et définitions* → *exemples commentés (commandes, configurations, résultats)* → *pièges et bonnes pratiques* → *à retenir*. Les exercices et leurs corrections sont regroupés dans deux sections dédiées (« Exercices » et « Corrections des exercices et des laboratoires ») afin de ne pas révéler les réponses.
+**Structure de chaque section.** Chaque section suit le même schéma : *objectifs d'apprentissage* → *concepts et définitions* → *exemples commentés (commandes, configurations, résultats)* → *pièges et bonnes pratiques* → *à retenir*. Les exercices et leurs corrections sont regroupés dans deux sections dédiées (« Exercices » et « Corrections des exercices et des laboratoires ») afin de ne pas révéler les réponses. Une série complémentaire, plus complète et organisée par thème, est proposée dans des pages séparées : les énoncés d'un côté, les corrections de l'autre, avec le même numéro pour les associer (voir la carte des exercices ci-dessous).
 
 **Légende.** *(à jour)* = pratique moderne qui remplace une ancienne ; *(ajout)* = notion absente du plan d'origine. Les marqueurs suivants servent dans tous les exemples :
 
@@ -29,6 +29,8 @@
 | **Droits admin** | Commande qui demande une session administrateur ou `sudo` |
 | **Obsolète** | Commande ancienne, remplacée par une alternative moderne |
 | **Risque** | Modification pouvant couper la connexion : prévoir un retour arrière |
+
+**Carte des exercices.** Chaque page d'exercices a sa correction détaillée dans une page distincte portant le même numéro. 
 
 > Règle d'or : avant toute modification de configuration réseau sur une machine distante, sauvegardez la configuration actuelle et prévoyez un moyen de retour arrière (accès console, délai d'annulation automatique, second accès d'administration).
 
@@ -106,6 +108,31 @@ Les données sont découpées en **paquets** (ou **trames** selon la couche). Ch
 
 En entreprise, on utilise une **étoile étendue** (hiérarchique) : accès, distribution, cœur de réseau.
 
+```mermaid
+flowchart LR
+    subgraph ETOILE["Étoile"]
+        S1["Switch"] --- E1["PC 1"]
+        S1 --- E2["PC 2"]
+        S1 --- E3["Serveur"]
+        S1 --- E4["Imprimante"]
+    end
+    subgraph ANNEAU["Anneau"]
+        A1["Nœud A"] --- A2["Nœud B"]
+        A2 --- A3["Nœud C"]
+        A3 --- A4["Nœud D"]
+        A4 --- A1
+    end
+    subgraph MAILLAGE["Maillage partiel"]
+        M1["R1"] --- M2["R2"]
+        M1 --- M3["R3"]
+        M2 --- M3
+        M2 --- M4["R4"]
+        M3 --- M4
+    end
+```
+
+Ces trois schémas sont des topologies **logiques** simplifiées. La topologie **physique** décrit le câblage réel (emplacement des prises, des baies, des liens) ; la topologie **logique** décrit le chemin suivi par les données (VLAN, routage). Un réseau câblé en étoile peut très bien fonctionner logiquement comme un bus partagé (cas d'un hub). Le nombre de liens d'un maillage complet de n équipements vaut n(n-1)/2 : 10 équipements demandent 45 liens, ce qui explique que le maillage complet soit réservé aux équipements critiques.
+
 ## Le modèle OSI (7 couches)
 
 Le modèle OSI (ISO/IEC 7498-1) est un modèle de référence pour décrire les communications.
@@ -145,6 +172,154 @@ Le modèle TCP/IP, utilisé réellement sur Internet, comporte 4 couches (parfoi
 | Internet | 3 | IP (v4, v6), ICMP, IPsec |
 | Accès réseau | 1, 2 | Ethernet, Wi-Fi, ARP |
 
+## Grandeurs de performance d'un réseau
+
+Avant de parler de protocoles, il faut savoir mesurer la qualité d'une liaison. Quatre grandeurs reviennent dans tous les diagnostics.
+
+| Grandeur | Définition | Unité | Remarque |
+|---|---|---|---|
+| Bande passante (débit nominal) | Capacité maximale théorique d'une liaison | bit/s (Mbit/s, Gbit/s) | Un « 1 Gbit/s » est un plafond, pas une garantie |
+| Débit utile (goodput) | Données d'application réellement transmises par seconde | bit/s | Toujours inférieur au débit nominal à cause des en-têtes et des retransmissions |
+| Latence | Temps qu'un paquet met pour aller d'un point à un autre (on mesure souvent l'aller-retour, le **RTT**) | ms | Dépend de la distance, du nombre d'équipements et de la congestion |
+| Gigue (jitter) | Variation de la latence d'un paquet à l'autre | ms | Critique pour la voix et la visioconférence |
+| Taux de perte | Part des paquets qui n'arrivent pas | % | Au-delà de 1 %, TCP ralentit nettement ; la voix devient inaudible |
+
+Attention aux unités : les débits se comptent en **bits** par seconde, les fichiers en **octets** (1 octet = 8 bits). Un lien de 100 Mbit/s transfère au mieux 12,5 Mo/s.
+
+La latence se décompose en quatre délais :
+
+| Délai | Cause | Ordre de grandeur |
+|---|---|---|
+| Transmission | Temps de « poser » tous les bits d'une trame sur le support : taille ÷ débit | 1500 octets à 100 Mbit/s : 120 µs ; à 1 Gbit/s : 12 µs |
+| Propagation | Vitesse du signal dans le support, environ 200 000 km/s en fibre | 5 µs par km, soit 5 ms pour 1000 km |
+| Traitement | Décisions de l'équipement (commutation, routage, filtrage) | Quelques µs à quelques centaines de µs |
+| Attente (file) | Paquets en attente quand une interface est saturée | De 0 à plusieurs centaines de ms en cas de congestion |
+
+> **Exemple.** Transférer un fichier de 500 Mo sur un lien Ethernet à 100 Mbit/s. Volume : 500 x 10^6 octets x 8 = 4 x 10^9 bits. Durée théorique : 4 x 10^9 ÷ 100 x 10^6 = 40 s. Avec un MTU de 1500 octets, chaque trame transporte 1460 octets de données TCP (1500 - 20 d'en-tête IP - 20 d'en-tête TCP) mais occupe 1538 octets sur le fil (1500 + 38 octets de préambule, en-tête Ethernet, FCS et espace inter-trame). Le rendement est 1460 ÷ 1538, soit environ 94,9 %, d'où une durée réelle d'environ 42 s.
+
+Le **produit bande passante x délai** donne la quantité de données « en vol » sur une liaison : 1 Gbit/s avec un RTT de 20 ms représente 20 Mbit, soit 2,5 Mo. TCP doit pouvoir envoyer cette quantité avant de recevoir le premier accusé de réception pour remplir le lien, ce qui explique la lenteur des transferts sur des liaisons longues avec une petite fenêtre TCP.
+
+## Modes de communication : unicast, broadcast, multicast, anycast
+
+Un émetteur peut s'adresser à un seul destinataire, à tous, ou à un groupe. Chaque mode a une adresse de destination particulière.
+
+| Mode | Destinataires | Adresse IPv4 | Adresse MAC | Exemple |
+|---|---|---|---|---|
+| Unicast | Un seul hôte | Adresse de l'hôte | MAC de l'hôte | Navigation web, SSH |
+| Broadcast | Tous les hôtes du réseau local | `255.255.255.255` (local) ou dernière adresse du sous-réseau (dirigé) | `FF:FF:FF:FF:FF:FF` | ARP Request, DHCPDISCOVER |
+| Multicast | Les membres d'un groupe | `224.0.0.0/4` | `01:00:5E:xx:xx:xx` (IPv4), `33:33:xx:xx:xx:xx` (IPv6) | OSPF (`224.0.0.5`), IPTV |
+| Anycast | Le plus proche d'un ensemble de serveurs partageant la même adresse | Adresse partagée annoncée par plusieurs sites | MAC du voisin le plus proche | Serveurs DNS racine, résolveurs publics |
+
+Le broadcast est limité au réseau local : un routeur ne le transmet pas. C'est pourquoi un relais DHCP est nécessaire pour atteindre un serveur situé dans un autre sous-réseau. IPv6 supprime le broadcast et le remplace par le multicast.
+
+## Commutation de circuits et commutation de paquets
+
+| Critère | Commutation de circuits | Commutation de paquets |
+|---|---|---|
+| Principe | Un chemin dédié est réservé pour toute la durée de la communication | Les données sont découpées en paquets acheminés indépendamment |
+| Ressources | Réservées même si personne ne parle | Partagées entre tous les flux |
+| Exemple | Téléphone fixe historique (RTC) | Internet, réseaux d'entreprise |
+| Avantage | Qualité constante, pas de gigue | Meilleure utilisation des liens, résistance aux pannes (autre chemin possible) |
+| Inconvénient | Gaspillage, établissement du circuit | Latence et gigue variables, congestion possible |
+
+Les réseaux IP utilisent la commutation de paquets. La voix sur IP compense l'absence de réservation par des mécanismes de qualité de service (QoS) qui donnent la priorité aux paquets sensibles.
+
+## Internet, intranet, extranet
+
+| Terme | Définition | Accès | Exemple |
+|---|---|---|---|
+| Internet | Réseau mondial qui interconnecte des milliers de réseaux (systèmes autonomes) | Public | Sites web, messagerie |
+| Intranet | Réseau interne d'une organisation, utilisant les technologies d'Internet | Salariés | Portail interne d'Atlas Conseil |
+| Extranet | Partie de l'intranet ouverte à des partenaires | Partenaires authentifiés | Espace client, portail fournisseurs |
+| VPN | Tunnel chiffré qui prolonge un réseau privé à travers un réseau public | Utilisateurs ou sites autorisés | Télétravail, liaison entre agences |
+
+## Architecture hiérarchique en trois couches
+
+Les réseaux d'entreprise sont conçus en couches pour faciliter l'extension, le dépannage et la redondance. Ne confondez pas ces trois couches de **conception** avec les couches du modèle OSI.
+
+```mermaid
+flowchart TB
+    INT["Internet"] --- FW["Pare-feu / routeur de bordure"]
+    FW --- C1["Cœur 1"]
+    FW --- C2["Cœur 2"]
+    C1 --- C2
+    C1 --- D1["Distribution A"]
+    C1 --- D2["Distribution B"]
+    C2 --- D1
+    C2 --- D2
+    D1 --- A1["Accès étage 1"]
+    D1 --- A2["Accès étage 2"]
+    D2 --- A3["Accès étage 3"]
+    D2 --- A4["Accès salle serveurs"]
+    A1 --- P1["Postes, téléphones"]
+    A2 --- P2["Postes, imprimantes"]
+    A3 --- P3["Points d'accès Wi-Fi"]
+    A4 --- P4["Serveurs"]
+```
+
+| Couche | Rôle | Équipements typiques |
+|---|---|---|
+| Accès | Connecter les terminaux, appliquer VLAN, PoE, sécurité de port | Switchs 24/48 ports |
+| Distribution | Agréger les switchs d'accès, routage inter-VLAN, ACL, redondance | Switchs de niveau 3 |
+| Cœur | Transporter le trafic le plus vite possible entre les blocs, sans filtrage lourd | Switchs de niveau 3 rapides, liens 10 Gbit/s et plus |
+
+Dans une PME comme Atlas Conseil, les couches cœur et distribution sont souvent fusionnées (**cœur réduit**, ou *collapsed core*) : deux switchs de niveau 3 redondants jouent les deux rôles.
+
+## Rôle détaillé des couches et diagnostic associé
+
+Chaque couche a ses identifiants, ses équipements et ses pannes types. Savoir dans quelle couche se situe un symptôme est la base du dépannage.
+
+| Couche | Identifiant | Équipement typique | Panne typique | Outil de diagnostic |
+|---|---|---|---|---|
+| 7 Application | URL, nom d'utilisateur, nom de domaine | Serveur, proxy applicatif | Erreur HTTP 500, authentification refusée | `curl`, journaux du service |
+| 6 Présentation | Format, jeu de caractères, certificat | Passerelle TLS | Certificat expiré, encodage illisible | `openssl s_client`, navigateur |
+| 5 Session | Identifiant de session | Serveur d'application | Session expirée, déconnexion intempestive | Journaux applicatifs |
+| 4 Transport | Numéro de port | Pare-feu à états | Port filtré, connexion refusée ou expirée | `ss`, `netstat`, `nc`, `Test-NetConnection` |
+| 3 Réseau | Adresse IP | Routeur, switch de niveau 3 | Mauvaise passerelle, route manquante | `ping`, `tracert`, `ip route` |
+| 2 Liaison | Adresse MAC, VLAN | Switch, point d'accès | Mauvais VLAN, boucle, conflit MAC | `arp -a`, `show mac address-table` |
+| 1 Physique | Aucun (signal) | Câble, fibre, prise, SFP | Câble défectueux, port éteint, duplex incorrect | Testeur de câble, voyants, `ethtool` |
+
+### OSI et TCP/IP : différences à connaître
+
+| Critère | Modèle OSI | Modèle TCP/IP |
+|---|---|---|
+| Origine | ISO, modèle de référence théorique | Né des protocoles réellement déployés sur ARPANET |
+| Nombre de couches | 7 | 4 (ou 5 en séparant physique et liaison) |
+| Couches hautes | Application, Présentation, Session séparées | Une seule couche Application |
+| Usage | Vocabulaire commun (« problème de couche 2 ») | Architecture réelle d'Internet |
+| Protocoles | Le modèle décrit des fonctions, pas des protocoles | Les protocoles (IP, TCP, UDP) définissent le modèle |
+
+Dans ce cours, on **décrit** avec OSI (couche 2, couche 3, couche 4) et on **implémente** avec TCP/IP.
+
+## Trajet complet d'un message dans le réseau d'Atlas Conseil
+
+Suivons un paquet envoyé par un poste du VLAN 10 (`192.168.10.54`) vers le serveur de fichiers `srv-fic` du VLAN 30 (`192.168.30.20`), à travers la passerelle `rb-gw`.
+
+```mermaid
+flowchart LR
+    PC["PC 192.168.10.54<br/>MAC ...53:54"] -->|"Trame 1"| SW["Switch sw1"]
+    SW -->|"Trame 1"| GW["rb-gw<br/>VLAN 10: 192.168.10.1<br/>VLAN 30: 192.168.30.1"]
+    GW -->|"Trame 2"| SW2["Switch sw2"]
+    SW2 -->|"Trame 2"| SRV["srv-fic 192.168.30.20<br/>MAC ...53:20"]
+```
+
+| Étape | Adresse MAC source | Adresse MAC destination | IP source | IP destination | TTL |
+|---|---|---|---|---|---|
+| Trame 1 (poste vers passerelle) | MAC du poste | MAC de `rb-gw` côté VLAN 10 | 192.168.10.54 | 192.168.30.20 | 64 |
+| Trame 2 (passerelle vers serveur) | MAC de `rb-gw` côté VLAN 30 | MAC de `srv-fic` | 192.168.10.54 | 192.168.30.20 | 63 |
+
+Trois enseignements à retenir :
+
+1. Les adresses **IP** source et destination restent identiques de bout en bout (hors NAT).
+2. Les adresses **MAC** changent à chaque saut : elles ne servent que sur le lien local.
+3. Le **TTL** est décrémenté d'une unité par routeur ; les switchs ne le modifient pas.
+
+Le poste détermine seul s'il doit passer par la passerelle : il compare l'adresse de destination à son propre réseau (voir la section « Paquet IPv4, ICMP et décision de routage »). Ici `192.168.30.20` n'est pas dans `192.168.10.0/24` : il envoie donc la trame à la passerelle, dont il découvre la MAC par ARP.
+
+## Pour s'entraîner
+
+Les exercices de cette section sont dans [Exercices 01 : fondamentaux et modèles](/language/exercises/reseaux-informatiques#01-fondamentaux-et-modèles) et leurs corrections dans [Corrections 01](/language/solutions/reseaux-informatiques#01-fondamentaux-et-modèles). Le [sommaire des exercices](/language/exercises/reseaux-informatiques) donne le parcours complet.
+
 ## Pièges fréquents
 
 | Piège | Conséquence | Remède |
@@ -153,6 +328,368 @@ Le modèle TCP/IP, utilisé réellement sur Internet, comporte 4 couches (parfoi
 | Confondre switch (couche 2) et routeur (couche 3) | Mauvais choix d'équipement, VLAN qui ne communiquent pas | Le switch commute par adresse MAC, le routeur route par adresse IP |
 | Croire qu'une étoile n'a pas de point de défaillance | Panne de tout le site si le switch central tombe | Prévoir la redondance (liens agrégés, second switch, onduleur) |
 | Réseau pair à pair en entreprise | Droits et sécurité ingérables, aucune traçabilité | Architecture client–serveur avec comptes centralisés |
+
+---
+
+# Supports de transmission et couche physique
+
+## Objectifs d'apprentissage
+
+Comparer les supports de transmission (paire torsadée, fibre optique, radio) selon le débit, la distance et le coût ; lire la désignation d'un standard Ethernet (par exemple `1000BASE-T`) ; distinguer fibre multimode et monomode ; expliquer le duplex et l'auto-négociation ; reconnaître les perturbations physiques et diagnostiquer une panne de couche 1.
+
+## Rôle de la couche physique
+
+La couche 1 transforme des bits en signaux (impulsions électriques, lumière, ondes radio) et inversement. Elle ne connaît ni adresse, ni protocole : elle ne fait que transporter des bits d'un point à un autre. Elle définit les connecteurs, les tensions ou longueurs d'onde, le codage du signal, la vitesse et la distance maximale.
+
+| Média | Information portée par | Exemple |
+|---|---|---|
+| Cuivre | Variation de tension | Câble Ethernet RJ45 |
+| Fibre optique | Impulsions lumineuses | Liaison entre baies ou bâtiments |
+| Radio | Modulation d'une onde électromagnétique | Wi-Fi, 4G/5G, Bluetooth |
+
+## Comparaison des supports
+
+| Support | Débits courants | Distance typique | Avantages | Inconvénients |
+|---|---|---|---|---|
+| Paire torsadée (UTP, F/UTP, S/FTP) | 100 Mbit/s à 10 Gbit/s | 100 m par canal | Bon marché, facile à installer, PoE possible | Sensible aux perturbations, distance limitée |
+| Câble coaxial | Jusqu'à plusieurs Gbit/s (accès câble DOCSIS) | Variable | Bonne immunité, réseau câblé des opérateurs | Obsolète en Ethernet local |
+| Fibre multimode | 1 à 100 Gbit/s | 300 à 550 m (10 Gbit/s : 300 m OM3, 400 m OM4) | Débit élevé, insensible aux perturbations électriques | Coût des optiques, manipulation soignée |
+| Fibre monomode | 1 à 400 Gbit/s | 10 km et plus (40 km, 80 km avec optiques adaptées) | Très longue distance | Optiques plus chères |
+| Radio Wi-Fi | Quelques dizaines à quelques milliers de Mbit/s | Dizaines de mètres | Mobilité, pas de câblage | Débit partagé, interférences, sécurité à soigner |
+| Liaison cellulaire 4G/5G | Dizaines à centaines de Mbit/s | Kilomètres (cellule) | Secours WAN, sites isolés | Débit variable, latence plus élevée |
+| Satellite | Dizaines à centaines de Mbit/s | Mondiale | Zones non desservies | Latence : environ 600 ms en orbite géostationnaire, de l'ordre de 20 à 60 ms en orbite basse |
+
+## Paire torsadée
+
+Le câble Ethernet contient quatre paires de fils de cuivre torsadés. La torsade annule en grande partie les perturbations électromagnétiques : plus les torsades sont serrées, meilleures sont les performances. Le brochage T568A/B et les catégories (Cat5e, Cat6, Cat6A) sont détaillés dans la section « Équipements réseau, câblage et prise en main de Cisco IOS ».
+
+| Sigle | Blindage | Usage |
+|---|---|---|
+| U/UTP | Aucun | Bureaux sans fortes perturbations |
+| F/UTP | Feuillard global autour des quatre paires | Entreprise courante |
+| S/FTP | Tresse globale et feuillard par paire | Hauts débits, environnements perturbés |
+
+> **À retenir.** Un canal Ethernet en cuivre est limité à 100 m : 90 m de câblage permanent et 10 m de cordons. Au-delà, il faut un switch intermédiaire ou de la fibre.
+
+## Fibre optique
+
+Une fibre est un fil de verre composé d'un **cœur**, qui guide la lumière, entouré d'une **gaine** qui la maintient dans le cœur par réflexion. Une liaison utilise deux fibres : une pour émettre (Tx) et une pour recevoir (Rx), qui doivent être croisées d'une extrémité à l'autre.
+
+| Critère | Multimode | Monomode |
+|---|---|---|
+| Diamètre du cœur | 50 µm (OM2 à OM5) | Environ 9 µm (OS2) |
+| Source lumineuse | LED ou laser VCSEL, 850 nm | Laser, 1310 nm ou 1550 nm |
+| Distance | Quelques centaines de mètres | Dizaines de kilomètres |
+| Gaine du câble (couleur usuelle) | Orange (OM1, OM2), turquoise (OM3, OM4) | Jaune |
+| Coût des optiques | Faible | Plus élevé |
+| Usage | Salle serveurs, liaisons entre baies | Liaisons entre bâtiments, opérateurs |
+
+Les ports de fibre des switchs reçoivent des **modules enfichables** : SFP (1 Gbit/s), SFP+ (10 Gbit/s), SFP28 (25 Gbit/s), QSFP+ et QSFP28 (40 et 100 Gbit/s). Les connecteurs les plus courants sont **LC** (petit, par paire) et **SC** (carré).
+
+> **Sécurité.** Ne regardez jamais directement l'extrémité d'une fibre ou d'un module sous tension : la lumière infrarouge est invisible et peut endommager la rétine. Protégez les connecteurs par des capuchons et nettoyez-les avant raccordement : une poussière suffit à dégrader le signal.
+
+## Désignation des standards Ethernet
+
+Le nom d'un standard se lit en trois parties : **débit**, **BASE** (transmission en bande de base) et **type de média**.
+
+| Standard | Débit | Média | Distance maximale |
+|---|---|---|---|
+| 10BASE-T | 10 Mbit/s | Paire torsadée (2 paires) | 100 m |
+| 100BASE-TX | 100 Mbit/s | Paire torsadée Cat5 (2 paires) | 100 m |
+| 1000BASE-T | 1 Gbit/s | Paire torsadée Cat5e (4 paires) | 100 m |
+| 2.5GBASE-T et 5GBASE-T | 2,5 et 5 Gbit/s | Cat5e ou Cat6 | 100 m |
+| 10GBASE-T | 10 Gbit/s | Cat6A (Cat6 : environ 55 m) | 100 m |
+| 1000BASE-SX | 1 Gbit/s | Fibre multimode | 550 m |
+| 1000BASE-LX | 1 Gbit/s | Fibre monomode | 5 km |
+| 10GBASE-SR | 10 Gbit/s | Fibre multimode OM3 / OM4 | 300 m / 400 m |
+| 10GBASE-LR | 10 Gbit/s | Fibre monomode | 10 km |
+
+Lecture : `1000BASE-T` = 1000 Mbit/s, bande de base, **T**wisted pair (paire torsadée). Les lettres S (short, multimode), L (long, monomode) et R (codage 64B/66B) caractérisent les standards optiques.
+
+## Duplex et auto-négociation
+
+| Mode | Principe | Usage actuel |
+|---|---|---|
+| Half-duplex | Une station parle à la fois (émission ou réception) ; risque de collisions | Historique (hubs) |
+| Full-duplex | Émission et réception simultanées sur des chemins séparés ; aucune collision | Standard sur tout lien commuté |
+
+L'**auto-négociation** permet à deux équipements de choisir ensemble la vitesse et le duplex les plus élevés qu'ils partagent. Un défaut classique est le **duplex mismatch** : un côté est forcé en full-duplex tandis que l'autre, resté en auto, retombe en half-duplex. Le lien « fonctionne » mais très lentement, avec des collisions tardives et des erreurs CRC. À 1 Gbit/s et au-delà, l'auto-négociation est obligatoire : ne la désactivez pas.
+
+```bash
+ethtool eth0 | grep -E "Speed|Duplex|Auto-negotiation|Link detected"
+```
+
+```text
+PS> Get-NetAdapter | Format-Table Name, Status, LinkSpeed, FullDuplex
+```
+
+## Alimentation par Ethernet (PoE)
+
+Le PoE (Power over Ethernet) transporte l'énergie électrique sur les paires du câble de données, ce qui évite une prise secteur à côté d'un téléphone IP, d'un point d'accès ou d'une caméra.
+
+| Norme | Appellation | Puissance fournie par le switch (par port) | Puissance disponible pour l'appareil |
+|---|---|---|---|
+| 802.3af | PoE (type 1) | 15,4 W | 12,95 W |
+| 802.3at | PoE+ (type 2) | 30 W | 25,5 W |
+| 802.3bt | PoE++ (types 3 et 4) | 60 W et 90 W | 51 W et 71,3 W |
+
+Le switch dispose d'un **budget PoE** global : 24 ports de 15,4 W exigent 369,6 W, mais le switch n'en fournit souvent qu'une partie. Vérifiez le budget avant d'ajouter des équipements (`show power inline` sur Cisco).
+
+## Perturbations physiques
+
+| Phénomène | Description | Cause fréquente | Symptôme |
+|---|---|---|---|
+| Atténuation | Perte de puissance du signal avec la distance | Câble trop long, fibre sale ou pliée | Liaison instable, débit réduit |
+| Diaphonie | Un signal se couple dans une paire voisine | Mauvais dénudage, connecteur mal serti, paires détorsadées | Erreurs CRC |
+| Interférences (EMI) | Bruit extérieur | Câble parallèle à un câble secteur ou près d'un moteur, néon | Erreurs intermittentes |
+| Réflexion | Le signal rebondit sur une discontinuité | Connecteur défectueux, câble écrasé | Perte de paquets |
+
+## Diagnostiquer un problème de couche 1
+
+```mermaid
+flowchart TD
+    A["Pas de connectivité"] --> B{"Voyant de lien allumé ?"}
+    B -- "Non" --> C["Changer de cordon, de port, de prise"]
+    C --> D["Tester le câble avec un testeur"]
+    B -- "Oui" --> E{"Vitesse et duplex attendus ?"}
+    E -- "Non" --> F["Vérifier l'auto-négociation, le câble, la catégorie"]
+    E -- "Oui" --> G{"Compteurs d'erreurs en hausse ?"}
+    G -- "Oui" --> H["Remplacer le cordon, nettoyer la fibre, éloigner des câbles secteur"]
+    G -- "Non" --> I["Passer à la couche 2 : VLAN, MAC, ARP"]
+```
+
+```text
+sw1# show interfaces GigabitEthernet0/5
+GigabitEthernet0/5 is up, line protocol is up
+  Full-duplex, 1000Mb/s, media type is 10/100/1000BaseTX
+  ...
+  0 input errors, 0 CRC, 0 frame, 0 overrun, 0 ignored
+```
+
+| Compteur | Signification | Piste |
+|---|---|---|
+| CRC | Trame reçue corrompue | Câble, connecteur, interférences |
+| Runts | Trames plus courtes que 64 octets | Collisions, duplex mismatch |
+| Giants | Trames plus longues que prévu | MTU incohérent |
+| Late collisions | Collision après les 64 premiers octets | Duplex mismatch, câble trop long |
+| Output drops | Trames rejetées en sortie | Interface saturée |
+
+Sous Linux : `ethtool -S eth0` donne les compteurs de la carte ; sous Windows : `Get-NetAdapterStatistics`.
+
+## Pour s'entraîner
+
+Les exercices sur les supports et la commutation sont dans [Exercices 02 : Ethernet et commutation](/language/exercises/reseaux-informatiques#02-ethernet-et-commutation) ; leurs corrections sont dans [Corrections 02](/language/solutions/reseaux-informatiques#02-ethernet-et-commutation).
+
+## Pièges fréquents
+
+| Piège | Conséquence | Remède |
+|---|---|---|
+| Dépasser 100 m de cuivre | Liaison instable ou à 100 Mbit/s au lieu de 1 Gbit/s | Mesurer la longueur, ajouter un switch ou passer en fibre |
+| Forcer vitesse et duplex d'un seul côté | Duplex mismatch, réseau lent | Auto-négociation des deux côtés, ou forçage identique aux deux extrémités sur du matériel ancien |
+| Mélanger multimode et monomode | Signal inexploitable | Respecter le type de fibre, de module et de cordon |
+| Oublier le budget PoE | Équipements qui redémarrent ou refusent de s'alimenter | Calculer la puissance totale et vérifier `show power inline` |
+| Câbler data et secteur côte à côte | Erreurs intermittentes difficiles à repérer | Séparer les chemins de câbles ou choisir un câble blindé |
+
+---
+
+# Ethernet, adresses MAC et commutation
+
+## Objectifs d'apprentissage
+
+Décrire la trame Ethernet et ses champs ; lire et classer une adresse MAC (unicast, multicast, universelle, locale) ; expliquer comment un switch apprend, inonde et filtre ; distinguer domaine de collision et domaine de diffusion ; interpréter une table d'adresses MAC et le cache ARP ; comprendre pourquoi les boucles de couche 2 sont dangereuses.
+
+## Ethernet : la technologie des réseaux locaux
+
+Ethernet (IEEE 802.3) définit la couche physique et la sous-couche MAC de la couche 2 pour les réseaux filaires. À l'origine, tous les postes partageaient un même câble coaxial et utilisaient **CSMA/CD** (accès multiple avec détection de porteuse et de collision) : une station écoute le câble avant d'émettre ; si deux stations émettent en même temps, il y a une **collision**, les deux s'arrêtent, attendent un délai aléatoire et recommencent.
+
+Avec les switchs et le full-duplex, chaque port est un lien dédié : il n'y a plus de collision et CSMA/CD n'est plus utilisé en pratique. Le format de trame, lui, est resté.
+
+| Équipement | Couche | Comportement | Domaines de collision | Domaines de diffusion |
+|---|---|---|---|---|
+| Hub (répéteur) | 1 | Répète chaque bit sur tous les ports | 1 pour tout le hub | 1 |
+| Switch | 2 | Envoie la trame au seul port concerné | 1 par port | 1 par VLAN |
+| Routeur | 3 | Route les paquets entre réseaux | 1 par interface | 1 par interface |
+
+Un **domaine de collision** est la zone où deux émissions simultanées se perturbent. Un **domaine de diffusion** est la zone atteinte par un broadcast de couche 2. Exemple : un switch de 24 ports à un seul VLAN comporte 24 domaines de collision et 1 domaine de diffusion ; avec 3 VLAN, il compte 24 domaines de collision et 3 domaines de diffusion.
+
+## La trame Ethernet II
+
+```text
++----------+-----+-----------+-----------+-----------+-----------------+-----+
+| Préambule| SFD | MAC dest. | MAC src.  | EtherType | Données (charge)| FCS |
+|  7 octets|  1  |  6 octets |  6 octets |  2 octets |  46 à 1500      |  4  |
++----------+-----+-----------+-----------+-----------+-----------------+-----+
+            |<------------------ trame : 64 à 1518 octets ------------------>|
+```
+
+| Champ | Taille | Rôle |
+|---|---|---|
+| Préambule et SFD | 8 octets | Synchronisation de l'horloge du récepteur ; non comptés dans la taille de la trame |
+| MAC destination | 6 octets | Adresse du destinataire sur le lien |
+| MAC source | 6 octets | Adresse de l'émetteur |
+| Étiquette 802.1Q (facultative) | 4 octets | Numéro de VLAN et priorité (la trame passe à 1522 octets) |
+| EtherType | 2 octets | Protocole transporté |
+| Données | 46 à 1500 octets | Paquet de la couche 3 (complété par du bourrage si moins de 46 octets) |
+| FCS | 4 octets | Contrôle d'intégrité (CRC-32) ; une trame corrompue est supprimée |
+
+Valeurs d'EtherType à connaître :
+
+| EtherType | Protocole |
+|---|---|
+| `0x0800` | IPv4 |
+| `0x0806` | ARP |
+| `0x86DD` | IPv6 |
+| `0x8100` | Étiquette VLAN 802.1Q |
+
+Le **MTU** (Maximum Transmission Unit) Ethernet est de 1500 octets : c'est la taille maximale de la charge utile. Certains réseaux de stockage utilisent des **trames jumbo** (9000 octets), à condition que tous les équipements du chemin les acceptent. Une trame de moins de 64 octets (en-tête et FCS compris) est un **runt**.
+
+> **Important.** Le FCS ne corrige pas les erreurs : il les détecte. Une trame dont le FCS est faux est jetée par le récepteur, et c'est TCP, plus haut, qui provoquera la retransmission.
+
+## L'adresse MAC
+
+Une adresse MAC compte 48 bits, notés en 6 octets hexadécimaux. Les 24 premiers bits forment l'**OUI** (Organizationally Unique Identifier), attribué au fabricant ; les 24 derniers identifient la carte.
+
+| Convention | Notation | Utilisée par |
+|---|---|---|
+| Deux-points | `00:1a:2b:3c:4d:5e` | Linux, macOS, RouterOS |
+| Tirets | `00-1A-2B-3C-4D-5E` | Windows |
+| Points (groupes de 4) | `001a.2b3c.4d5e` | Cisco IOS |
+
+Deux bits du **premier octet** ont une signification particulière :
+
+| Bit | Position | Valeur 0 | Valeur 1 |
+|---|---|---|---|
+| I/G (Individuel/Groupe) | Bit de poids faible | Unicast | Multicast ou broadcast |
+| U/L (Universel/Local) | Deuxième bit de poids faible | Adresse du fabricant (universelle) | Adresse définie localement (locale) |
+
+Exemples d'analyse :
+
+| Adresse | Premier octet | I/G | U/L | Lecture |
+|---|---|---|---|---|
+| `00:1A:2B:3C:4D:5E` | `00` = 0000 0000 | 0 | 0 | Unicast, universelle |
+| `01:00:5E:00:00:05` | `01` = 0000 0001 | 1 | 0 | Multicast IPv4 (groupe 224.0.0.5, OSPF) |
+| `FF:FF:FF:FF:FF:FF` | `FF` = 1111 1111 | 1 | 1 | Broadcast |
+| `02:42:AC:11:00:02` | `02` = 0000 0010 | 0 | 1 | Unicast, locale (typique des conteneurs et machines virtuelles) |
+
+Les smartphones modernes utilisent par défaut une **adresse MAC aléatoire** par réseau Wi-Fi, afin de limiter le suivi des personnes : le deuxième chiffre hexadécimal vaut alors `2`, `6`, `A` ou `E`. Une réservation DHCP par adresse MAC doit en tenir compte.
+
+```bash
+ip link show eth0 | grep link/ether
+```
+
+```text
+C:\> getmac /v
+PS> Get-NetAdapter | Format-Table Name, MacAddress
+```
+
+## Fonctionnement d'un switch
+
+Un switch maintient une **table d'adresses MAC** (table CAM) qui associe chaque adresse MAC à un port (et à un VLAN). Il la construit seul, en observant l'adresse **source** des trames reçues.
+
+| Opération | Déclencheur | Action |
+|---|---|---|
+| Apprentissage (learning) | Une trame arrive sur un port | Il enregistre MAC source et port d'arrivée |
+| Transmission (forwarding) | MAC destination connue | Il envoie la trame sur le seul port associé |
+| Inondation (flooding) | MAC destination inconnue, multicast non filtré ou broadcast | Il copie la trame sur tous les ports du VLAN, sauf le port d'arrivée |
+| Filtrage (filtering) | MAC destination située sur le port d'arrivée | Il ignore la trame |
+| Vieillissement (aging) | Aucune trame de cette source depuis un délai (300 s par défaut sur Cisco) | Il efface l'entrée |
+
+```mermaid
+flowchart TD
+    R["Trame reçue sur un port"] --> L["Apprendre : MAC source = port d'arrivée"]
+    L --> Q{"MAC destination ?"}
+    Q -- "Broadcast ou multicast" --> F["Inonder tous les ports du VLAN sauf l'entrée"]
+    Q -- "Inconnue" --> F
+    Q -- "Connue sur un autre port" --> T["Envoyer sur ce seul port"]
+    Q -- "Connue sur le port d'arrivée" --> D["Ignorer la trame"]
+```
+
+### Exemple pas à pas
+
+Le switch `sw1` vient de démarrer, sa table est vide. PC1 (port 1, MAC `AA`), PC2 (port 2, MAC `BB`) et PC3 (port 3, MAC `CC`) sont branchés.
+
+```mermaid
+sequenceDiagram
+    participant P1 as PC1 (port 1, AA)
+    participant SW as Switch sw1
+    participant P2 as PC2 (port 2, BB)
+    participant P3 as PC3 (port 3, CC)
+    P1->>SW: Trame AA vers BB
+    Note over SW: Apprend AA = port 1. BB inconnue : inondation
+    SW->>P2: Copie de la trame
+    SW->>P3: Copie de la trame
+    P2->>SW: Réponse BB vers AA
+    Note over SW: Apprend BB = port 2. AA connue : transmission directe
+    SW->>P1: Trame BB vers AA (port 1 seulement)
+```
+
+Après ces deux échanges, la table contient deux entrées. PC3 a reçu la première trame (par inondation) mais jamais la réponse.
+
+```text
+sw1# show mac address-table dynamic
+          Mac Address Table
+-------------------------------------------
+Vlan    Mac Address       Type        Ports
+----    -----------       --------    -----
+  10    aaaa.aaaa.aaaa    DYNAMIC     Gi0/1
+  10    bbbb.bbbb.bbbb    DYNAMIC     Gi0/2
+Total Mac Addresses for this criterion: 2
+```
+
+Sous RouterOS, la table du pont se consulte ainsi :
+
+```text
+/interface bridge host print
+```
+
+> **Remarque.** Un switch ne peut pas apprendre l'adresse d'un hôte qui n'émet jamais. L'inondation des trames vers des destinations inconnues est donc normale, mais elle doit rester ponctuelle : un trafic inondé en permanence signale un problème (table saturée, attaque de type MAC flooding, boucle).
+
+## ARP : retrouver l'adresse MAC d'un voisin
+
+Pour envoyer un paquet IP à un voisin, un hôte doit connaître l'adresse MAC correspondante. ARP établit cette correspondance et la stocke dans le **cache ARP** pour quelques minutes.
+
+| Message | Destination Ethernet | Rôle |
+|---|---|---|
+| ARP Request | Broadcast `FF:FF:FF:FF:FF:FF` | « Qui possède l'adresse IP X ? Répondez à Y » |
+| ARP Reply | Unicast vers le demandeur | « X est à telle adresse MAC » |
+| ARP gratuit (gratuitous ARP) | Broadcast | Un hôte annonce sa propre adresse (au démarrage, après un changement) ; détecte les conflits d'IP |
+| Proxy ARP | Unicast | Un routeur répond à la place d'un hôte d'un autre réseau ; à éviter en conception moderne |
+
+```bash
+ip neigh show          # Linux : cache ARP
+arp -a                 # Windows et Linux ancien
+```
+
+Les états d'une entrée Linux : `REACHABLE` (récemment confirmée), `STALE` (à revérifier), `DELAY` et `PROBE` (vérification en cours), `FAILED` (aucune réponse). Une entrée `FAILED` ou `INCOMPLETE` pour la passerelle indique un problème de couche 2 (mauvais VLAN, câble, passerelle éteinte).
+
+> **Sécurité.** ARP n'authentifie personne : un attaquant peut envoyer de fausses réponses (ARP spoofing) pour se placer entre une victime et sa passerelle. Les contre-mesures (DHCP snooping, Dynamic ARP Inspection, sécurité de port) sont présentées dans la section « Sécurité réseau en entreprise ».
+
+## Boucles de couche 2 et tempête de diffusion
+
+Si deux switchs sont reliés par deux câbles sans protocole de protection, une trame de broadcast tourne indéfiniment : l'en-tête Ethernet n'a pas de TTL pour l'arrêter. En quelques secondes, le réseau est saturé : c'est une **tempête de diffusion** (broadcast storm). Les symptômes sont une utilisation du processeur élevée sur les switchs, des voyants qui clignotent en continu, et un réseau totalement inutilisable.
+
+```mermaid
+flowchart LR
+    SWA["Switch A"] --- SWB["Switch B"]
+    SWA --- SWB
+    PC["PC : envoie un broadcast"] --- SWA
+```
+
+Le protocole **STP** (Spanning Tree Protocol), décrit dans la section « DHCP relais, Spanning Tree, agrégation de liens et Wi-Fi », bloque logiquement un des liens pour supprimer la boucle et le réactive en cas de panne.
+
+## Pour s'entraîner
+
+[Exercices 02 : Ethernet et commutation](/language/exercises/reseaux-informatiques#02-ethernet-et-commutation) et [Corrections 02](/language/solutions/reseaux-informatiques#02-ethernet-et-commutation).
+
+## Pièges fréquents
+
+| Piège | Conséquence | Remède |
+|---|---|---|
+| Croire qu'un switch isole le broadcast | Un grand VLAN unique sature en broadcasts | Segmenter en VLAN, un VLAN par sous-réseau |
+| Confondre adresse MAC et IP lors d'une capture | Mauvaise lecture du trajet | Les MAC changent à chaque routeur, les IP non |
+| Brancher deux fois un switch sur un autre sans STP | Tempête de diffusion | Activer STP (ou agréger les liens avec LACP) |
+| Réserver en DHCP la MAC aléatoire d'un téléphone | Réservation inefficace après changement de réseau | Désactiver la MAC aléatoire pour le réseau de l'entreprise, ou ne pas réserver |
+| Ignorer les compteurs CRC | Lenteurs inexpliquées | Examiner `show interfaces` et remplacer le câble incriminé |
 
 ---
 
@@ -418,6 +955,334 @@ Références : [RFC 791 (IPv4)](https://www.rfc-editor.org/rfc/rfc791), [RFC 820
 
 ---
 
+# Couche transport et protocoles applicatifs en détail
+
+## Objectifs d'apprentissage
+
+Lire un en-tête TCP et un en-tête UDP ; décrire l'ouverture, le transfert et la fermeture d'une connexion TCP avec les numéros de séquence ; expliquer le contrôle de flux et de congestion ; interpréter les états d'une connexion (`ss`, `netstat`) ; décrire l'échange HTTP, la négociation TLS, la résolution DNS complète, le renouvellement d'un bail DHCP, le trajet d'un courriel et l'établissement d'une session SSH.
+
+## TCP : un flux fiable d'octets
+
+TCP (Transmission Control Protocol) fournit entre deux applications un flux d'octets **fiable**, **ordonné** et **sans doublons**, au-dessus d'IP qui, lui, n'offre aucune garantie. Pour cela, TCP numérote les octets, demande des accusés de réception et retransmet ce qui manque.
+
+### L'en-tête TCP
+
+```mermaid
+packet-beta
+  0-15: "Port source"
+  16-31: "Port destination"
+  32-63: "Numéro de séquence"
+  64-95: "Numéro d'acquittement"
+  96-99: "Offset"
+  100-102: "Rés."
+  103-111: "NS CWR ECE URG ACK PSH RST SYN FIN"
+  112-127: "Fenêtre"
+  128-143: "Somme de contrôle"
+  144-159: "Pointeur urgent"
+```
+
+L'en-tête minimal fait 20 octets (5 mots de 32 bits). Les champs essentiels :
+
+| Champ | Rôle |
+|---|---|
+| Ports source et destination | Identifient les applications (par exemple 51034 vers 443) |
+| Numéro de séquence | Position, dans le flux, du premier octet de ce segment |
+| Numéro d'acquittement | Prochain octet attendu par l'émetteur de l'accusé |
+| Offset | Longueur de l'en-tête en mots de 32 bits (les options le rallongent) |
+| Drapeaux | `SYN` ouvre, `ACK` accuse réception, `FIN` ferme proprement, `RST` interrompt brutalement, `PSH` demande la remise immédiate |
+| Fenêtre | Nombre d'octets que le récepteur accepte de recevoir (contrôle de flux) |
+| Somme de contrôle | Détecte la corruption de l'en-tête et des données |
+
+### Ouverture, échange et fermeture : un exemple chiffré
+
+Chaque extrémité choisit un numéro de séquence initial (ISN) aléatoire. Le client choisit 1000, le serveur 5000.
+
+```mermaid
+sequenceDiagram
+    participant C as Client 192.168.10.54:51034
+    participant S as Serveur 192.168.30.20:445
+    C->>S: SYN seq=1000
+    S->>C: SYN, ACK seq=5000 ack=1001
+    C->>S: ACK seq=1001 ack=5001
+    Note over C,S: Connexion établie
+    C->>S: Données seq=1001 (100 octets)
+    S->>C: ACK ack=1101
+    S->>C: Données seq=5001 (500 octets)
+    C->>S: ACK ack=5501
+    C->>S: FIN seq=1101
+    S->>C: ACK ack=1102
+    S->>C: FIN seq=5501
+    C->>S: ACK ack=5502
+    Note over C,S: Connexion fermée
+```
+
+Règles à retenir :
+
+1. Un `SYN` et un `FIN` consomment chacun **un numéro de séquence**, d'où le `ack=1001` après un SYN de numéro 1000.
+2. Le numéro d'acquittement est toujours « séquence reçue + nombre d'octets reçus » : 1001 + 100 = 1101.
+3. La fermeture normale prend quatre segments, car chaque sens du flux se ferme séparément ; elle peut être regroupée en trois quand le serveur envoie `FIN` avec son `ACK`.
+4. Un segment `RST` coupe immédiatement la connexion : on le reçoit quand on contacte un port fermé (« connexion refusée ») ou quand un pare-feu rejette activement.
+
+### Contrôle de flux et de congestion
+
+| Mécanisme | Problème résolu | Principe |
+|---|---|---|
+| Contrôle de flux | Un émetteur rapide submerge un récepteur lent | Le récepteur annonce sa **fenêtre** de réception ; l'émetteur n'envoie pas plus d'octets non acquittés que cette valeur |
+| Contrôle de congestion | Le réseau lui-même est saturé | L'émetteur gère une fenêtre de congestion : démarrage lent (elle double à chaque aller-retour), puis croissance linéaire ; une perte la fait diminuer |
+| Retransmission | Un segment est perdu | Absence d'ACK avant l'expiration du temporisateur, ou trois ACK dupliqués (retransmission rapide) |
+
+Conséquence pratique : un taux de perte même faible (1 %) réduit fortement le débit TCP, particulièrement quand le RTT est élevé. Un lien « sans erreur » est donc indispensable pour de bons transferts.
+
+### États d'une connexion TCP
+
+| État | Signification |
+|---|---|
+| `LISTEN` | Le serveur attend des connexions sur un port |
+| `SYN-SENT` / `SYN-RECV` | Ouverture en cours (côté client / côté serveur) |
+| `ESTABLISHED` | Connexion active, échange de données |
+| `FIN-WAIT` / `CLOSE-WAIT` / `LAST-ACK` | Fermeture en cours |
+| `TIME-WAIT` | Fermeture terminée côté initiateur ; la connexion reste mémorisée de 60 à 120 s selon le système pour absorber d'éventuels segments retardataires |
+
+```bash
+ss -tan state established '( dport = :445 or sport = :445 )'
+ss -ltn        # ports en écoute
+```
+
+```text
+PS> Get-NetTCPConnection -State Established | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort
+```
+
+Un très grand nombre de connexions en `SYN-RECV` sur un serveur est le signe typique d'une attaque par inondation de SYN ; beaucoup de connexions en `CLOSE-WAIT` signalent une application qui ne ferme pas ses sockets.
+
+## UDP : l'envoi sans connexion
+
+UDP (User Datagram Protocol) ajoute à IP uniquement les ports et une somme de contrôle. Son en-tête fait 8 octets : port source, port destination, longueur, somme de contrôle (2 octets chacun).
+
+| Critère | TCP | UDP | QUIC |
+|---|---|---|---|
+| Connexion | Oui (3 temps) | Non | Oui (intégrée, chiffrée) |
+| Fiabilité | Oui | Non | Oui, assurée par QUIC |
+| Ordre | Garanti pour tout le flux | Non garanti | Garanti par flux indépendant |
+| En-tête | 20 octets et plus | 8 octets | Au-dessus d'UDP |
+| Usage | HTTP/1.1 et HTTP/2, SSH, SMB, messagerie | DNS, DHCP, NTP, voix, jeux | HTTP/3 (port 443/UDP) |
+
+UDP convient aux échanges courts (une question, une réponse) et aux flux temps réel où un paquet en retard est inutile : retransmettre une milliseconde de voix déjà passée n'aurait aucun sens. L'application gère elle-même ce dont elle a besoin (réessais DNS, numérotation des paquets RTP).
+
+## HTTP : le protocole du web
+
+HTTP est un protocole de type requête-réponse : le client envoie une requête, le serveur répond.
+
+```text
+GET /index.html HTTP/1.1
+Host: www.exemple.fr
+User-Agent: curl/8.5.0
+Accept: text/html
+
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=UTF-8
+Content-Length: 1256
+Cache-Control: max-age=3600
+```
+
+| Élément | Rôle | Exemples |
+|---|---|---|
+| Méthode | Action demandée | `GET` (lire), `POST` (envoyer), `PUT` (remplacer), `DELETE` (supprimer), `HEAD` (en-têtes seuls) |
+| Chemin | Ressource visée | `/index.html` |
+| En-tête `Host` | Nom du site (plusieurs sites par adresse IP) | `www.exemple.fr` |
+| Code de statut | Résultat | Voir tableau ci-dessous |
+
+| Classe | Signification | Codes courants |
+|---|---|---|
+| 1xx | Information | `101` changement de protocole |
+| 2xx | Succès | `200` OK, `201` créé, `204` sans contenu |
+| 3xx | Redirection | `301` définitive, `302` temporaire, `304` non modifié |
+| 4xx | Erreur du client | `400` requête invalide, `401` authentification requise, `403` interdit, `404` introuvable |
+| 5xx | Erreur du serveur | `500` erreur interne, `502` mauvaise passerelle, `503` indisponible, `504` délai dépassé de la passerelle |
+
+| Version | Transport | Particularité |
+|---|---|---|
+| HTTP/1.1 | TCP | Texte, connexions persistantes |
+| HTTP/2 | TCP + TLS | Binaire, multiplexage de plusieurs requêtes sur une connexion |
+| HTTP/3 | QUIC (UDP) | Évite le blocage d'une requête par la perte d'un paquet |
+
+```bash
+curl -v http://srv-web.entreprise.local/      # détail de l'échange
+curl -I https://www.example.com/              # en-têtes seulement
+```
+
+## HTTPS et TLS
+
+HTTPS est simplement HTTP transporté dans une session **TLS** (Transport Layer Security), qui apporte trois garanties : **confidentialité** (chiffrement), **intégrité** (détection de modification) et **authentification du serveur** (certificat). TLS remplace SSL, aujourd'hui abandonné.
+
+```mermaid
+sequenceDiagram
+    participant C as Navigateur
+    participant S as Serveur web
+    C->>S: TCP SYN, SYN-ACK, ACK (port 443)
+    C->>S: ClientHello (versions, algorithmes, clé de session, nom du site)
+    S->>C: ServerHello, certificat, signature, Finished
+    Note over C: Vérifie le certificat (chaîne, nom, dates)
+    C->>S: Finished
+    Note over C,S: Canal chiffré établi (TLS 1.3 : un aller-retour)
+    C->>S: GET / (HTTP chiffré)
+    S->>C: 200 OK (HTTP chiffré)
+```
+
+Le navigateur accepte un certificat si les quatre conditions suivantes sont réunies :
+
+1. la chaîne remonte jusqu'à une **autorité de certification** de confiance ;
+2. le nom demandé figure dans le certificat (champ SAN) ;
+3. les dates de validité sont respectées ;
+4. le certificat n'est pas révoqué.
+
+```bash
+openssl s_client -connect www.example.com:443 -servername www.example.com </dev/null | openssl x509 -noout -subject -issuer -dates
+```
+
+> **Attention.** Un certificat expiré ou un nom qui ne correspond pas provoque une alerte du navigateur : c'est un problème de couche 6 (certificat), pas de réseau. Le `ping` fonctionne alors parfaitement.
+
+## DNS : la résolution complète
+
+Le **résolveur** (par exemple le serveur DNS de l'entreprise ou celui du fournisseur d'accès) travaille pour le poste : il interroge successivement les serveurs de la hiérarchie jusqu'à obtenir la réponse. Le poste, lui, ne pose qu'une **requête récursive**. Le résolveur mène une série de **requêtes itératives**.
+
+```mermaid
+sequenceDiagram
+    participant P as Poste
+    participant R as Résolveur DNS
+    participant Z as Serveur racine
+    participant T as Serveur .com
+    participant A as Serveur autoritaire example.com
+    P->>R: Quelle est l'adresse de www.example.com ?
+    Note over R: Cache vide pour ce nom
+    R->>Z: www.example.com ?
+    Z->>R: Je ne sais pas, voyez les serveurs de .com
+    R->>T: www.example.com ?
+    T->>R: Je ne sais pas, voyez les serveurs de example.com
+    R->>A: www.example.com ?
+    A->>R: Réponse : adresse IP, durée de vie (TTL) 300 s
+    R->>P: Réponse (mise en cache 300 s)
+```
+
+| Notion | Explication |
+|---|---|
+| Serveur autoritaire | Détient les enregistrements d'une zone et fait foi |
+| Résolveur récursif | Interroge pour le compte des clients et met en cache |
+| TTL | Durée pendant laquelle une réponse peut être gardée en cache ; un TTL bas accélère un changement, un TTL haut réduit la charge |
+| Cache négatif | Mémorisation d'une réponse « nom inexistant » (`NXDOMAIN`) |
+| Transport | UDP 53 par défaut ; TCP 53 pour les réponses volumineuses et les transferts de zone ; DNS sur TLS (port 853) et sur HTTPS (port 443) chiffrent la requête |
+
+```bash
+dig www.example.com                 # requête normale
+dig +trace www.example.com          # suit la délégation depuis la racine
+dig -x 192.168.30.20                # recherche inverse (PTR)
+```
+
+```text
+C:\> nslookup www.example.com 192.168.30.10
+PS> Resolve-DnsName www.example.com -Type A -Server 192.168.30.10
+PS> Clear-DnsClientCache
+```
+
+Pour consulter le détail de configuration d'un serveur DNS, voir la section « Services sous Ubuntu Server : socle commun, DHCP et DNS ».
+
+## DHCP : le cycle de vie d'un bail
+
+La section « Protocoles, adresses et noms » décrit l'échange DORA. Un bail suit ensuite un cycle précis.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Serveur DHCP
+    Note over C,S: Bail de 24 h obtenu à t = 0 par DORA
+    Note over C: t = 12 h (50 % : T1)
+    C->>S: DHCPREQUEST (unicast) : renouvellement
+    S->>C: DHCPACK : bail prolongé
+    Note over C: Sans réponse, t = 21 h (87,5 % : T2)
+    C->>S: DHCPREQUEST (broadcast) : tout serveur peut répondre
+    Note over C: Sans réponse jusqu'à 24 h : adresse abandonnée, retour à DISCOVER
+```
+
+Options les plus utiles distribuées avec l'adresse :
+
+| Option | Contenu |
+|---|---|
+| 1 | Masque de sous-réseau |
+| 3 | Passerelle par défaut (routeurs) |
+| 6 | Serveurs DNS |
+| 15 | Nom de domaine |
+| 51 | Durée du bail |
+| 66 / 67 | Serveur et fichier de démarrage réseau (PXE) |
+
+Un client situé derrière un routeur ne peut pas joindre le serveur par broadcast : le routeur doit jouer le rôle de **relais DHCP** (voir la section « DHCP relais, Spanning Tree, agrégation de liens et Wi-Fi »).
+
+## Courriel : SMTP, IMAP et POP3
+
+| Protocole | Rôle | Ports (clair / chiffré) |
+|---|---|---|
+| SMTP | Envoyer un message et le transférer entre serveurs | 25 (entre serveurs) ; 587 (soumission par un client, avec STARTTLS) ; 465 (TLS implicite) |
+| IMAP | Consulter sa boîte en la laissant sur le serveur (synchronisation) | 143 / 993 |
+| POP3 | Télécharger les messages sur le poste | 110 / 995 |
+
+```mermaid
+flowchart LR
+    U["Client de messagerie de Alice"] -->|"SMTP 587"| S1["Serveur sortant d'Atlas Conseil"]
+    S1 -->|"Requête DNS : MX de example.com"| D["DNS"]
+    S1 -->|"SMTP 25"| S2["Serveur entrant de example.com"]
+    S2 --> B["Boîte aux lettres de Bob"]
+    B -->|"IMAP 993"| V["Client de messagerie de Bob"]
+```
+
+Le serveur sortant retrouve le serveur de destination grâce à l'enregistrement DNS **MX** du domaine. Pour limiter l'usurpation d'expéditeur, le domaine publie des enregistrements TXT : **SPF** (serveurs autorisés), **DKIM** (signature cryptographique) et **DMARC** (politique à appliquer en cas d'échec).
+
+## SSH : l'administration distante sécurisée
+
+SSH (Secure Shell) remplace Telnet : tout l'échange est chiffré. La connexion se déroule en trois temps : négociation et échange de clés, vérification de l'identité du serveur, puis authentification de l'utilisateur.
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Serveur SSH (port 22)
+    C->>S: Connexion TCP et versions de protocole
+    C->>S: Négociation des algorithmes, échange de clés
+    S->>C: Clé publique d'hôte et signature
+    Note over C: Compare l'empreinte avec known_hosts, ou demande confirmation à la première connexion
+    Note over C,S: Canal chiffré établi
+    C->>S: Authentification : mot de passe ou clé publique
+    S->>C: Session ouverte
+```
+
+| Élément | Explication |
+|---|---|
+| Clé d'hôte | Identifie le serveur ; son empreinte est mémorisée dans `~/.ssh/known_hosts` |
+| Avertissement « host key changed » | Le serveur a été réinstallé, ou quelqu'un se fait passer pour lui : à vérifier, jamais à ignorer |
+| Authentification par clé | La clé privée reste sur le poste, la clé publique est déposée dans `~/.ssh/authorized_keys` du serveur ; plus sûre qu'un mot de passe |
+| Tunnel | SSH peut transporter d'autres flux (transfert de port) |
+
+```bash
+ssh-keygen -t ed25519 -C "alice@atlas"          # crée la paire de clés
+ssh-copy-id alice@192.168.30.20                 # dépose la clé publique
+ssh alice@192.168.30.20                         # connexion
+ssh -L 8080:srv-web:80 alice@192.168.99.10      # tunnel : http://localhost:8080 atteint srv-web:80
+```
+
+Le durcissement du serveur est détaillé dans la section « SSH, Samba, NFS et serveur de fichiers ».
+
+## Pour s'entraîner
+
+[Exercices 05 : protocoles et services](/language/exercises/reseaux-informatiques#05-protocoles-et-services) et [Corrections 05](/language/solutions/reseaux-informatiques#05-protocoles-et-services).
+
+## Pièges fréquents
+
+| Piège | Conséquence | Remède |
+|---|---|---|
+| Croire qu'un `ping` réussi prouve que le service marche | Panne applicative non détectée | Tester le port (`nc -vz`, `Test-NetConnection`) puis l'application (`curl`) |
+| Confondre « connexion refusée » et « délai dépassé » | Mauvaise piste de diagnostic | Refusée : la machine répond, le port est fermé (RST). Délai dépassé : paquets perdus ou filtrés silencieusement |
+| Mettre un TTL DNS très haut avant une migration | Les clients gardent l'ancienne adresse | Abaisser le TTL plusieurs jours avant le changement |
+| Ignorer l'avertissement de clé d'hôte SSH | Risque d'attaque de l'homme du milieu | Vérifier l'empreinte par un autre canal |
+| Ouvrir le port 25 aux postes | Diffusion de spam par une machine infectée | Seuls les serveurs de messagerie sortent en SMTP, les postes passent par le port 587 |
+
+---
+
 # Adressage IPv4 et subnetting
 
 ## Objectifs d'apprentissage
@@ -548,6 +1413,209 @@ Espace restant : de 192.168.1.228 à 192.168.1.255, disponible pour des extensio
 
 ---
 
+# Paquet IPv4, ICMP et décision de routage
+
+## Objectifs d'apprentissage
+
+Lire un en-tête IPv4 ; expliquer le rôle du TTL, du MTU et de la fragmentation ; décrire les messages ICMP utiles au diagnostic et le principe de `traceroute` ; reproduire la décision d'un hôte (local ou passerelle) et celle d'un routeur (plus long préfixe) ; lire une table de routage sous Windows, Linux et Cisco.
+
+## L'en-tête IPv4
+
+Le paquet IP est l'unité de la couche 3. Son en-tête minimal fait 20 octets.
+
+```mermaid
+packet-beta
+  0-3: "Version"
+  4-7: "IHL"
+  8-15: "DSCP / ECN"
+  16-31: "Longueur totale"
+  32-47: "Identification"
+  48-50: "Drap."
+  51-63: "Décalage de fragment"
+  64-71: "TTL"
+  72-79: "Protocole"
+  80-95: "Somme de contrôle de l'en-tête"
+  96-127: "Adresse IP source"
+  128-159: "Adresse IP destination"
+  160-191: "Options (facultatives)"
+```
+
+| Champ | Rôle |
+|---|---|
+| Version | 4 pour IPv4 |
+| IHL | Longueur de l'en-tête en mots de 32 bits (5 sans option, soit 20 octets) |
+| DSCP / ECN | Priorité de service (QoS) et signalement de congestion |
+| Longueur totale | En-tête et données, en octets (maximum 65 535) |
+| Identification, drapeaux, décalage | Gèrent la fragmentation |
+| TTL (Time To Live) | Nombre de sauts restants ; chaque routeur le décrémente |
+| Protocole | Nature de la charge : 1 ICMP, 6 TCP, 17 UDP, 89 OSPF |
+| Somme de contrôle | Vérifie l'en-tête (recalculée à chaque saut puisque le TTL change) |
+| Adresses source et destination | Identifient l'émetteur et le destinataire de bout en bout |
+
+### Le TTL
+
+Le TTL empêche un paquet de circuler indéfiniment en cas de boucle de routage. Quand il atteint 0, le routeur détruit le paquet et renvoie à la source un message ICMP « Time Exceeded ». Valeurs initiales courantes : 64 (Linux, macOS), 128 (Windows), 255 (équipements réseau). Un `ping` qui répond avec `ttl=63` indique, d'après un départ à 64, un routeur traversé.
+
+### MTU et fragmentation
+
+Chaque lien a un MTU (1500 octets en Ethernet). Si un paquet est plus grand que le MTU du lien de sortie, le routeur le **fragmente**, sauf si le drapeau **DF** (Don't Fragment) est positionné : il le jette alors et renvoie un message ICMP de type 3, code 4 (« Fragmentation needed »).
+
+> **Exemple.** Un paquet de 4000 octets (20 d'en-tête et 3980 de données) traverse un lien de MTU 1500. Chaque fragment contient un en-tête de 20 octets et des données dont la taille est un multiple de 8 : au plus 1480 octets.
+
+| Fragment | Données | Longueur totale | Décalage (en blocs de 8 octets) | Drapeau MF (More Fragments) |
+|---|---|---|---|---|
+| 1 | 1480 | 1500 | 0 | 1 |
+| 2 | 1480 | 1500 | 185 (1480 / 8) | 1 |
+| 3 | 1020 | 1040 | 370 (2960 / 8) | 0 |
+
+Le contrôle : 1480 + 1480 + 1020 = 3980 octets de données. Seul le destinataire réassemble les fragments.
+
+La fragmentation dégrade les performances. Les hôtes modernes pratiquent la **découverte du MTU du chemin** (PMTUD) : ils envoient avec DF et réduisent leur taille quand ils reçoivent l'ICMP de type 3, code 4. Un pare-feu qui bloque tout ICMP casse ce mécanisme : les petits échanges passent, les gros transferts se bloquent. Un tunnel (VPN, PPPoE) réduit le MTU utile ; on ajuste alors le MSS TCP.
+
+```bash
+ping -M do -s 1472 192.168.30.20      # Linux : 1472 + 8 (ICMP) + 20 (IP) = 1500, DF actif
+```
+
+```text
+C:\> ping -f -l 1472 192.168.30.20
+```
+
+## ICMP en détail
+
+ICMP signale des erreurs et permet des tests. Il est encapsulé dans IP (protocole 1) ; il n'a pas de ports.
+
+| Type | Code | Message | Cas d'usage |
+|---|---|---|---|
+| 8 | 0 | Echo Request | `ping` |
+| 0 | 0 | Echo Reply | Réponse de `ping` |
+| 3 | 0 | Réseau inaccessible | Aucune route vers le réseau |
+| 3 | 1 | Hôte inaccessible | Le routeur local n'obtient pas de réponse ARP |
+| 3 | 3 | Port inaccessible | Aucun service n'écoute (paquet UDP) |
+| 3 | 4 | Fragmentation nécessaire et DF | PMTUD |
+| 3 | 13 | Communication interdite administrativement | Un filtre (ACL) rejette avec réponse |
+| 5 | 0 à 3 | Redirection | Le routeur indique une meilleure passerelle |
+| 11 | 0 | TTL expiré en transit | `traceroute` |
+
+```mermaid
+sequenceDiagram
+    participant P as Poste
+    participant R1 as Routeur 1
+    participant R2 as Routeur 2
+    participant S as Destination
+    P->>R1: Sonde TTL=1
+    R1->>P: ICMP Time Exceeded (R1 se révèle)
+    P->>R1: Sonde TTL=2
+    R1->>R2: Sonde TTL=1
+    R2->>P: ICMP Time Exceeded (R2 se révèle)
+    P->>R1: Sonde TTL=3
+    R1->>R2: Sonde TTL=2
+    R2->>S: Sonde TTL=1
+    S->>P: Réponse finale (Echo Reply ou Port Unreachable)
+```
+
+`traceroute` envoie des sondes avec un TTL croissant et note qui répond. Windows (`tracert`) emploie des Echo Request ICMP ; Linux emploie par défaut des datagrammes UDP vers des ports élevés et obtient « Port Unreachable » à l'arrivée (option `-I` pour ICMP). Un saut qui n'affiche que `* * *` ne répond pas aux sondes, ce qui ne signifie pas forcément une panne : le trafic peut traverser ce routeur sans problème.
+
+## La décision de l'hôte : local ou passerelle ?
+
+Avant d'émettre, un hôte applique son masque à l'adresse de destination.
+
+```mermaid
+flowchart TD
+    A["Paquet à envoyer vers D"] --> B{"D est dans mon sous-réseau ?"}
+    B -- "Oui" --> C["ARP pour obtenir la MAC de D"]
+    C --> D1["Trame vers la MAC de D"]
+    B -- "Non" --> E{"Passerelle configurée et joignable ?"}
+    E -- "Oui" --> F["ARP pour la MAC de la passerelle"]
+    F --> G["Trame vers la MAC de la passerelle, IP destination = D"]
+    E -- "Non" --> H["Échec : réseau inaccessible"]
+```
+
+> **Exemple.** L'hôte `192.168.10.54/24` a pour passerelle `192.168.10.1`. Pour `192.168.10.80`, l'adresse appartient à `192.168.10.0/24` : il fait un ARP pour `.80`. Pour `192.168.30.20`, elle n'y appartient pas : il fait un ARP pour `192.168.10.1` et lui envoie la trame, tout en gardant `192.168.30.20` comme adresse IP de destination.
+
+C'est pourquoi une passerelle hors du sous-réseau de l'hôte est inutilisable : l'hôte ne saurait pas obtenir sa MAC.
+
+## La décision du routeur
+
+Un routeur compare l'adresse de destination à sa **table de routage** et applique trois règles de choix, dans cet ordre :
+
+1. **Plus long préfixe** : la route la plus précise (le masque le plus long) l'emporte.
+2. **Distance administrative** (fiabilité de la source de la route) : en cas d'égalité de préfixe, la plus basse gagne. Valeurs usuelles sur Cisco : réseau connecté 0, route statique 1, EIGRP interne 90, OSPF 110, RIP 120.
+3. **Métrique** : à préfixe et distance égaux, le meilleur coût du protocole l'emporte.
+
+> **Exemple.** Table d'un routeur :
+
+| Préfixe | Prochain saut |
+|---|---|
+| `0.0.0.0/0` | 192.168.10.1 |
+| `192.168.10.0/24` | Connecté (interface eth0) |
+| `192.168.30.0/24` | 192.168.10.254 |
+| `192.168.30.128/25` | 192.168.10.253 |
+
+| Destination | Routes qui correspondent | Route choisie | Raison |
+|---|---|---|---|
+| `192.168.30.200` | `/0`, `/24`, `/25` | `192.168.30.128/25` | Préfixe le plus long (200 est entre 128 et 255) |
+| `192.168.30.20` | `/0`, `/24` | `192.168.30.0/24` | Le `/25` ne couvre que 128 à 255 |
+| `192.168.10.80` | `/0`, `/24` | `192.168.10.0/24` | Réseau directement connecté |
+| `8.8.8.8` | `/0` | `0.0.0.0/0` | Route par défaut |
+
+```mermaid
+flowchart TD
+    A["Paquet reçu par le routeur"] --> B["Décrémenter le TTL"]
+    B --> C{"TTL = 0 ?"}
+    C -- "Oui" --> D["Détruire et envoyer ICMP Time Exceeded"]
+    C -- "Non" --> E{"Route trouvée (plus long préfixe) ?"}
+    E -- "Non" --> F["Détruire et envoyer ICMP Destination Unreachable"]
+    E -- "Oui" --> G["Résoudre la MAC du prochain saut par ARP"]
+    G --> H["Réécrire l'en-tête Ethernet et émettre"]
+```
+
+### Lire une table de routage
+
+```bash
+ip route show
+# default via 192.168.10.1 dev eth0 proto dhcp metric 100
+# 192.168.10.0/24 dev eth0 proto kernel scope link src 192.168.10.54
+ip route get 192.168.30.20          # indique la route et l'interface réellement utilisées
+```
+
+```text
+C:\> route print -4
+PS> Get-NetRoute -AddressFamily IPv4 | Sort-Object DestinationPrefix
+```
+
+```text
+rb-gw# show ip route
+C    192.168.10.0/24 is directly connected, GigabitEthernet0/0.10
+S*   0.0.0.0/0 [1/0] via 203.0.113.1
+```
+
+Dans `[1/0]`, `1` est la distance administrative et `0` la métrique. Les protocoles de routage dynamique (OSPF, BGP, RIP) et la configuration des routes sont présentés dans la section « Routage, NAT et listes de contrôle d'accès ».
+
+### Routage statique, dynamique et protocoles
+
+| Famille | Principe | Exemples | Usage |
+|---|---|---|---|
+| Statique | L'administrateur écrit les routes | `ip route` | Petits réseaux, route par défaut |
+| Vecteur de distance | Chaque routeur annonce ses distances à ses voisins | RIP | Obsolète |
+| État de liens | Chaque routeur connaît la carte complète et calcule le plus court chemin (algorithme de Dijkstra) | OSPF, IS-IS | Réseaux d'entreprise |
+| Vecteur de chemins | Échange de routes entre systèmes autonomes, sur critères de politique | BGP | Internet, opérateurs |
+
+## Pour s'entraîner
+
+[Exercices 03 : IPv4 et sous-réseaux](/language/exercises/reseaux-informatiques#03-ipv4-et-sous-réseaux), [Exercices 06 : VLAN, routage et NAT](/language/exercises/reseaux-informatiques#06-vlan-routage-et-nat) et leurs corrections ([03](/language/solutions/reseaux-informatiques#03-ipv4-et-sous-réseaux), [06](/language/solutions/reseaux-informatiques#06-vlan-routage-et-nat)).
+
+## Pièges fréquents
+
+| Piège | Conséquence | Remède |
+|---|---|---|
+| Passerelle hors du sous-réseau de l'hôte | Aucune sortie du réseau local | Corriger l'adresse ou le masque |
+| Filtrer tout ICMP | PMTUD cassé, diagnostic aveugle | Autoriser au moins les types 3 et 11 |
+| Route statique sans route retour | Le paquet arrive, la réponse se perd | Vérifier le routage dans les deux sens |
+| Interpréter `* * *` comme une panne | Fausse piste | Observer si le saut suivant répond |
+| Ping avec DF et MTU trop grand | Échec en trompe-l'œil sur un VPN | Réduire la taille jusqu'à trouver le MTU utile |
+
+---
+
 # IPv6 et configuration IP statique ou dynamique
 
 ## Objectifs d'apprentissage
@@ -573,6 +1641,101 @@ Une adresse IPv6 comporte 8 groupes de 16 bits notés en hexadécimal : `2001:0d
 | Documentation | 2001:db8::/32 | Exemples (RFC 3849) |
 
 En pratique, un sous-réseau IPv6 de LAN utilise un préfixe **/64**. Un site reçoit souvent un /48 ou un /56 de son fournisseur.
+
+### Structure d'une adresse et plan d'adressage IPv6
+
+Une adresse unicast globale se découpe en trois parties :
+
+| Partie | Taille | Rôle | Exemple (`2001:db8:a71a:10::1`) |
+|---|---|---|---|
+| Préfixe de routage global | 48 bits (souvent) | Attribué par le fournisseur à l'entreprise | `2001:db8:a71a` |
+| Identifiant de sous-réseau | 16 bits | Choisi par l'administrateur | `0010` (VLAN 10) |
+| Identifiant d'interface | 64 bits | Identifie l'hôte dans le sous-réseau | `::1` |
+
+Un préfixe /48 contient 2^16 = 65 536 sous-réseaux /64 ; un /56 en contient 2^8 = 256. Il n'y a donc plus de « calcul de masque » douloureux : on place le numéro du VLAN dans le quatrième groupe. Plan possible pour Atlas Conseil avec le préfixe de documentation `2001:db8:a71a::/48` :
+
+| VLAN | Usage | Préfixe IPv6 |
+|---|---|---|
+| 10 | Postes | `2001:db8:a71a:10::/64` |
+| 20 | Postes | `2001:db8:a71a:20::/64` |
+| 30 | Serveurs | `2001:db8:a71a:30::/64` |
+| 40 | DMZ | `2001:db8:a71a:40::/64` |
+| 99 | Administration | `2001:db8:a71a:99::/64` |
+
+Exemple d'abréviation complète : `2001:0db8:0000:0000:0008:0800:200c:417a` devient `2001:db8::8:800:200c:417a` (zéros de tête supprimés, puis `::` pour la plus longue suite de groupes nuls). Le `::` ne peut apparaître qu'une fois.
+
+### Adresses multicast utiles et NDP
+
+IPv6 n'a pas de broadcast. Les fonctions correspondantes utilisent des adresses multicast :
+
+| Adresse | Groupe |
+|---|---|
+| `ff02::1` | Tous les nœuds du lien |
+| `ff02::2` | Tous les routeurs du lien |
+| `ff02::1:ffXX:XXXX` | Nœud sollicité : construit avec les 24 derniers bits d'une adresse unicast |
+
+Le protocole **NDP** (Neighbor Discovery Protocol, messages ICMPv6) remplace ARP et apporte la découverte des routeurs :
+
+| Message | ICMPv6 type | Rôle |
+|---|---|---|
+| Router Solicitation (RS) | 133 | Un hôte cherche un routeur |
+| Router Advertisement (RA) | 134 | Le routeur annonce le préfixe, la passerelle et les options |
+| Neighbor Solicitation (NS) | 135 | Équivalent de l'ARP Request ; sert aussi à détecter les doublons (DAD) |
+| Neighbor Advertisement (NA) | 136 | Équivalent de l'ARP Reply |
+| Redirect | 137 | Indique un meilleur routeur |
+
+> **Exemple.** L'hôte d'adresse `2001:db8:a71a:10:21a:2bff:fe3c:4d5e` recherche la MAC d'un voisin : il envoie une NS à l'adresse de nœud sollicité du voisin, ici construite sur les 24 derniers bits (`3c:4d:5e`) : `ff02::1:ff3c:4d5e`. Seuls les hôtes dont les 24 derniers bits correspondent écoutent ce groupe, ce qui évite de déranger tout le lien comme le fait un broadcast ARP.
+
+### Auto-configuration SLAAC
+
+SLAAC (Stateless Address Autoconfiguration) permet à un hôte de se configurer seul, sans serveur DHCP.
+
+```mermaid
+sequenceDiagram
+    participant H as Hôte
+    participant R as Routeur
+    Note over H: 1. Crée l'adresse lien local fe80:: (identifiant d'interface)
+    H->>H: 2. DAD : NS vers sa propre adresse, aucune réponse = adresse unique
+    H->>R: 3. Router Solicitation vers ff02::2
+    R->>H: 4. Router Advertisement : préfixe /64, drapeaux M et O, durée de vie
+    Note over H: 5. Compose préfixe + identifiant d'interface = adresse globale
+    Note over H: 6. Passerelle par défaut = adresse lien local du routeur (source du RA)
+```
+
+Les drapeaux du RA guident l'hôte :
+
+| Drapeau | Signification | Conséquence |
+|---|---|---|
+| A (Autonomous) dans l'option préfixe | L'hôte peut fabriquer son adresse | SLAAC actif |
+| M (Managed) | Adresses fournies par DHCPv6 | DHCPv6 avec état |
+| O (Other) | Autres paramètres (DNS) par DHCPv6 | DHCPv6 sans état |
+
+L'identifiant d'interface peut provenir de l'adresse MAC (**EUI-64**) : on insère `ff:fe` au milieu de la MAC et on inverse le bit U/L du premier octet. Pour `00:1A:2B:3C:4D:5E` : le premier octet `00` devient `02`, ce qui donne `021a:2bff:fe3c:4d5e`. Cette méthode révèle la MAC dans l'adresse et permet de suivre un appareil : les systèmes actuels utilisent plutôt des identifiants aléatoires stables, et des **adresses temporaires** changeantes pour les connexions sortantes.
+
+### Coexistence avec IPv4
+
+| Mécanisme | Principe |
+|---|---|
+| Double pile (dual-stack) | L'hôte et le réseau portent IPv4 et IPv6 en parallèle ; c'est le mode le plus répandu |
+| Tunnels | Un paquet IPv6 est encapsulé dans IPv4 pour traverser un réseau qui ne gère pas IPv6 |
+| NAT64 et DNS64 | Des clients IPv6 seuls joignent des serveurs IPv4 |
+
+> **Important.** L'absence de NAT en IPv6 ne veut pas dire absence de protection : chaque hôte est joignable en direct, un **pare-feu à états** reste donc indispensable en bordure.
+
+```bash
+ip -6 addr show dev eth0          # adresses IPv6
+ip -6 route show                  # routes IPv6
+ip -6 neigh show                  # voisins (équivalent du cache ARP)
+ping -6 -c 3 fe80::1%eth0         # adresse lien local : préciser l'interface avec %
+```
+
+```text
+C:\> ping -6 fe80::1%12
+PS> Get-NetIPAddress -AddressFamily IPv6
+PS> Get-NetNeighbor -AddressFamily IPv6
+```
+
+Les exercices correspondants sont dans [Exercices 04 : IPv6](/language/exercises/reseaux-informatiques#04-ipv6) et [Corrections 04](/language/solutions/reseaux-informatiques#04-ipv6).
 
 ## Configuration IP statique et dynamique
 
@@ -2245,6 +3408,39 @@ Les masques de la commande `network` sont des masques inverses (wildcard) : `0.0
 ## NAT et PAT
 
 Le **NAT** traduit des adresses privées en adresses publiques. Le **PAT** (NAT overload) fait partager une seule adresse publique entre plusieurs hôtes en distinguant les ports sources.
+
+### Principe détaillé de la traduction
+
+Le routeur conserve une **table de traduction** : à chaque connexion sortante, il remplace l'adresse et le port source privés par son adresse publique et un port libre, puis fait l'inverse pour la réponse.
+
+```mermaid
+sequenceDiagram
+    participant H as Poste 192.168.10.54
+    participant R as Routeur PAT (public 203.0.113.2)
+    participant S as Serveur 93.184.216.34
+    H->>R: Source 192.168.10.54:51034 vers 93.184.216.34:443
+    Note over R: Crée l'entrée 192.168.10.54:51034 = 203.0.113.2:40001
+    R->>S: Source 203.0.113.2:40001 vers 93.184.216.34:443
+    S->>R: Réponse vers 203.0.113.2:40001
+    Note over R: Retrouve l'entrée et traduit en sens inverse
+    R->>H: Réponse vers 192.168.10.54:51034
+```
+
+| Type | Ce qui est traduit | Direction | Usage |
+|---|---|---|---|
+| NAT statique (1:1) | Une adresse privée vers une adresse publique fixe | Les deux sens | Publier un serveur sur sa propre adresse publique |
+| NAT dynamique | Adresses privées vers un lot d'adresses publiques | Sortant | Rare aujourd'hui |
+| PAT / surcharge / masquerade | Adresse et port source vers une seule adresse publique | Sortant | Accès Internet de tout un réseau |
+| DNAT / redirection de port | Adresse et port de destination | Entrant | Publier un service (HTTPS vers un serveur interne) |
+
+Conséquences à connaître :
+
+- Un hôte interne n'est pas joignable de l'extérieur sans redirection : le NAT sortant a un effet de filtrage involontaire, mais **ce n'est pas un pare-feu**.
+- Une table de traduction est limitée : environ 64 000 ports par adresse publique et par destination ; un équipement saturé refuse de nouvelles connexions.
+- Certains protocoles qui transportent des adresses dans leurs données (anciennes implémentations FTP actif, SIP) posent problème et demandent un assistant applicatif.
+- Chez de nombreux opérateurs, le **CGNAT** (adresses `100.64.0.0/10`) ajoute une seconde traduction côté opérateur : aucune redirection de port n'est alors possible depuis Internet, ce qui justifie le recours à un VPN sortant ou à une adresse IPv6.
+
+Les exercices de NAT sont dans [Exercices 06 : VLAN, routage et NAT](/language/exercises/reseaux-informatiques#06-vlan-routage-et-nat).
 
 ```text
 R1(config)# interface GigabitEthernet0/0
@@ -7633,6 +8829,8 @@ Pour un parc entièrement Windows géré par domaine : déployer deux contrôleu
 
 S'entraîner section par section avec des questions de compréhension, des QCM, des exercices de calcul, de configuration et de diagnostic, et des scénarios de dépannage ; progresser du niveau débutant au niveau avancé ; réserver les corrections (section « Corrections des exercices et des laboratoires ») à la vérification.
 
+> **Pour aller plus loin.** Les pages d'[exercices thématiques](/language/exercises/reseaux-informatiques) complètent cette section avec des niveaux de difficulté explicites, des études de cas et des travaux pratiques. Leurs corrections sont dans des pages séparées, listées dans le [sommaire des corrections](/language/solutions/reseaux-informatiques).
+
 ## Adressage et protocoles
 
 Les corrections se trouvent dans la section suivante. Essayez de répondre avant de les consulter.
@@ -8119,6 +9317,8 @@ a) Nagios  b) Netdata  c) Packet Tracer  d) LibreNMS
 ## Objectifs d'apprentissage
 
 Vérifier ses réponses aux exercices et aux travaux pratiques ; comprendre la démarche de résolution (et pas seulement le résultat) ; réutiliser les corrections comme modèles de configuration et de fiches d'incident.
+
+> **Pour aller plus loin.** Les corrections détaillées des [exercices thématiques](/language/exercises/reseaux-informatiques) se trouvent dans le [sommaire des corrections](/language/solutions/reseaux-informatiques).
 
 ## Adressage et protocoles
 
