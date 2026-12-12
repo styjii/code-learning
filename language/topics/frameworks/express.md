@@ -4,7 +4,7 @@
 
 Ce cours explique Express.js depuis zéro. Il suppose que vous savez écrire un peu de JavaScript (variables, fonctions, objets, tableaux). Tout le reste (HTTP, serveur, API, base de données, sécurité, déploiement) est expliqué pas à pas.
 
-Version de référence : **Express 5** (la version actuelle) avec **Node.js 20 ou plus récent**. Les différences avec Express 4 sont indiquées au fil du cours et regroupées dans la section « Migrer d'Express 4 vers Express 5 ».
+Version de référence : **Express 5** (la version actuelle) avec **Node.js 20 ou plus récent**. Les chapitres sur les bases de données relationnelles utilisent **PostgreSQL** et **Prisma ORM 7**. Les différences avec Express 4 sont indiquées au fil du cours et regroupées dans la section « Migrer d'Express 4 vers Express 5 ».
 
 Convention de lecture des exemples de code :
 
@@ -30,7 +30,9 @@ flowchart TD
     H --> I["API REST et architecture"]
     I --> J["Cookies, sessions, authentification"]
     J --> K["Bases de données"]
-    K --> L["CORS, journalisation, sécurité, performance"]
+    K --> K2["Modélisation relationnelle et Prisma ORM"]
+    K2 --> K3["Authentification persistée avec Prisma"]
+    K3 --> L["CORS, journalisation, sécurité, performance"]
     L --> M["Tests, temps réel, TypeScript"]
     M --> N["Production et migration"]
     N --> O["Projet complet"]
@@ -482,6 +484,59 @@ app.listen(PORT, (error) => {
 });
 ```
 
+## `app.listen` en détail
+
+### Syntaxe
+
+```text
+app.listen([port [, hôte [, file_attente]]] [, callback])
+```
+
+| Paramètre | Rôle | Valeur par défaut |
+|-----------|------|-------------------|
+| `port` | Numéro de port (0 à 65535). Avec **`0`**, le système choisit un port libre (pratique pour les tests) | Un port aléatoire si omis |
+| `hôte` | Adresse d'une interface réseau à écouter : `'127.0.0.1'` (cette machine seulement), `'0.0.0.0'` (toutes les interfaces IPv4) | Toutes les interfaces |
+| `file_attente` (*backlog*) | Nombre maximal de connexions en attente d'acceptation | Valeur du système |
+| `callback` | Fonction appelée quand le serveur écoute, ou **avec l'erreur** si le démarrage échoue (Express 5) | Aucune |
+
+### Ce qu'elle fait réellement
+
+`app.listen` n'est qu'un raccourci. L'objet `app` est une **fonction** `(req, res) => {...}`, que le module `http` de Node sait utiliser comme gestionnaire de requêtes. Les deux écritures suivantes sont **équivalentes** :
+
+```js
+// fragment
+import http from 'node:http';
+
+app.listen(3000);                          // raccourci Express
+
+const server = http.createServer(app);     // écriture explicite
+server.listen(3000);
+```
+
+`app.listen` **retourne** l'objet `http.Server` de Node. On le conserve pour lire le port réel, fermer proprement le serveur ou régler ses délais :
+
+```js
+// fichier complet : listen-detail.js
+import express from 'express';
+
+const app = express();
+app.get('/', (req, res) => res.send('ok'));
+
+const server = app.listen(0, '127.0.0.1', (error) => {   // port 0 : le système choisit
+  if (error) {
+    console.error(error.code); // 'EADDRINUSE' (port occupé), 'EACCES' (port < 1024 sans droits)...
+    process.exit(1);
+  }
+  const { address, port } = server.address();            // { address: '127.0.0.1', port: 38273, family: 'IPv4' }
+  console.log(`Serveur sur http://${address}:${port}`);
+});
+
+// arrêt propre : cesse d'accepter de nouvelles connexions, termine celles en cours
+process.on('SIGTERM', () => server.close(() => process.exit(0)));
+```
+
+Pour servir en **HTTPS**, ou pour attacher un serveur WebSocket (Socket.IO) au même port, on crée le serveur soi-même avec `http.createServer(app)` ou `https.createServer(options, app)`, puis on appelle `server.listen`. Les chapitres sur le temps réel et le déploiement s'appuient sur cette écriture.
+
 ## Écouter sur le réseau local
 
 Par défaut, `app.listen(3000)` accepte les connexions de toutes les interfaces réseau. Pour tester depuis un téléphone sur le même Wi-Fi, utilisez l'adresse IP de votre ordinateur (par exemple `http://192.168.1.20:3000`). Pour limiter l'accès à votre machine seule :
@@ -637,6 +692,291 @@ app.listen(3000, () => console.log('http://localhost:3000'));
 
 Express fournit une méthode par verbe HTTP : `get`, `post`, `put`, `patch`, `delete`, `head`, `options`, etc.
 
+### La forme générale : `app.METHOD(chemin, ...gestionnaires)`
+
+Toutes les méthodes de routage ont la même forme : le nom de la méthode HTTP, écrit en minuscules, suivi d'un chemin et d'une ou plusieurs fonctions.
+
+```text
+app.get(  chemin,  gestionnaire1,  gestionnaire2, ...  )
+│   │     │        └─ fonctions exécutées dans l'ordre (la dernière envoie la réponse)
+│   │     └─ le chemin d'URL à reconnaître : '/books', '/books/:id', un tableau, une RegExp
+│   └─ la méthode HTTP : get, post, put, patch, delete, head, options...
+└─ l'application (ou un routeur : router.get(...) fonctionne de la même façon)
+```
+
+Une route **correspond** à une requête quand **la méthode ET le chemin** sont identiques. Une requête `POST /books` n'active jamais `app.get('/books', ...)`, même si le chemin est le même.
+
+```mermaid
+flowchart LR
+    R["Requête<br/>POST /books"] --> T1{"app.get('/books')<br/>méthode GET ?"}
+    T1 -- "non (POST)" --> T2{"app.post('/books')<br/>méthode POST ?"}
+    T2 -- "oui" --> H["Exécute le gestionnaire"]
+    T1 -- "oui" --> H
+```
+
+**Le gestionnaire** est une fonction à trois paramètres, que l'on nomme presque toujours `req`, `res` et `next` :
+
+| Paramètre | Rôle | Obligatoire dans la signature ? |
+|-----------|------|---------------------------------|
+| `req` | La requête reçue : méthode, URL, paramètres, en-têtes, corps | Oui (c'est le premier) |
+| `res` | La réponse à construire et à envoyer | Oui pour répondre |
+| `next` | Passe la main à la fonction suivante, ou à la gestion d'erreur si on lui donne une erreur | Seulement si le gestionnaire ne répond pas lui-même |
+
+Le gestionnaire peut s'écrire avec une fonction fléchée ou une fonction nommée, et peut être `async` (Express 5 transmet automatiquement à la gestion d'erreurs une promesse rejetée). Ce qu'il **retourne** est ignoré : c'est l'appel à `res.send`, `res.json`, `res.end`, etc. qui envoie la réponse. Un gestionnaire qui ne répond pas et n'appelle pas `next` laisse la requête **en attente** jusqu'à l'expiration du délai du client.
+
+```js
+// fragment : trois écritures équivalentes d'un même gestionnaire
+app.get('/ping', (req, res) => res.send('pong'));            // fonction fléchée
+
+function ping(req, res) { res.send('pong'); }                 // fonction nommée, réutilisable
+app.get('/ping', ping);
+
+app.get('/ping', async (req, res) => {                        // fonction asynchrone
+  const data = await fetchSomething();
+  res.json(data);
+});
+```
+
+**La valeur retournée par `app.get` et ses sœurs** est l'application elle-même : on peut donc enchaîner les déclarations (`app.get(...).post(...)`). Pour regrouper les méthodes d'un même chemin, utilisez plutôt `app.route` (section dédiée plus bas).
+
+> **Attention.** `app.get` a **deux rôles** selon le nombre d'arguments. Avec **un seul** argument (`app.get('env')`), elle **lit un réglage** de l'application et ne crée aucune route. Avec deux arguments ou plus (`app.get('/env', handler)`), elle déclare une route. Une faute de frappe qui oublie le gestionnaire (`app.get('/books')`) ne déclare donc pas une route vide : elle renvoie simplement la valeur d'un réglage inexistant (`undefined`), sans erreur, et la route n'existe pas.
+
+### Les verbes HTTP et leurs propriétés
+
+Le choix d'une méthode n'est pas décoratif : il indique au client, aux caches, aux proxys et aux navigateurs ce que la requête **fait**. Deux propriétés comptent :
+
+- une méthode **sûre** (*safe*) ne modifie rien côté serveur : on peut la répéter ou la précharger sans danger ;
+- une méthode **idempotente** produit le **même état final** qu'on l'envoie une fois ou dix fois (la réponse peut différer, l'état des données non).
+
+| Méthode | Intention | Sûre | Idempotente | Corps de requête | Statuts de succès habituels |
+|---------|-----------|------|-------------|------------------|-----------------------------|
+| `GET` | **Lire** une ressource ou une liste | Oui | Oui | Non | `200` |
+| `POST` | **Créer** une ressource ou déclencher une action | Non | **Non** | Oui | `201` (création), `200` ou `202` (action) |
+| `PUT` | **Remplacer entièrement** une ressource | Non | Oui | Oui | `200`, `204` ; `201` si elle est créée |
+| `PATCH` | **Modifier partiellement** une ressource | Non | Pas garanti | Oui | `200`, `204` |
+| `DELETE` | **Supprimer** une ressource | Non | Oui | Rarement utilisé | `204`, `200` |
+| `HEAD` | Lire **seulement les en-têtes** d'un `GET` | Oui | Oui | Non | `200` |
+| `OPTIONS` | Demander les méthodes et options **autorisées** | Oui | Oui | Non | `200`, `204` |
+
+L'exemple suivant utilise les cinq méthodes principales sur une même ressource, un tableau de livres en mémoire. Il sert de fil conducteur aux sections suivantes.
+
+```js
+// fichier complet : books-api.js
+import express from 'express';
+
+const app = express();
+app.use(express.json()); // sans cela, req.body vaut undefined (voir « Les middlewares intégrés »)
+
+// « base de données » en mémoire, remise à zéro à chaque redémarrage
+let books = [
+  { id: 1, title: 'Une si longue lettre', author: 'Mariama Bâ' },
+  { id: 2, title: 'Things Fall Apart', author: 'Chinua Achebe' },
+];
+let nextId = 3;
+
+// GET : lire la liste
+app.get('/books', (req, res) => {
+  res.json(books);
+});
+
+// GET : lire un livre
+app.get('/books/:id', (req, res) => {
+  const book = books.find((b) => b.id === Number(req.params.id));
+  if (!book) return res.status(404).json({ error: 'Livre introuvable' });
+  res.json(book);
+});
+
+// POST : créer un livre
+app.post('/books', (req, res) => {
+  const { title, author } = req.body;
+  if (!title || !author) return res.status(400).json({ error: 'title et author sont obligatoires' });
+
+  const book = { id: nextId++, title, author };
+  books.push(book);
+  res.status(201).location(`/books/${book.id}`).json(book);
+});
+
+// PUT : remplacer un livre entier
+app.put('/books/:id', (req, res) => {
+  const index = books.findIndex((b) => b.id === Number(req.params.id));
+  if (index === -1) return res.status(404).json({ error: 'Livre introuvable' });
+
+  const { title, author } = req.body;
+  if (!title || !author) return res.status(400).json({ error: 'title et author sont obligatoires' });
+
+  books[index] = { id: books[index].id, title, author }; // tout est remplacé, sauf l'identifiant
+  res.json(books[index]);
+});
+
+// PATCH : modifier seulement certains champs
+app.patch('/books/:id', (req, res) => {
+  const book = books.find((b) => b.id === Number(req.params.id));
+  if (!book) return res.status(404).json({ error: 'Livre introuvable' });
+
+  const { title, author } = req.body;
+  if (title !== undefined) book.title = title;
+  if (author !== undefined) book.author = author;
+  res.json(book);
+});
+
+// DELETE : supprimer un livre
+app.delete('/books/:id', (req, res) => {
+  const before = books.length;
+  books = books.filter((b) => b.id !== Number(req.params.id));
+  if (books.length === before) return res.status(404).json({ error: 'Livre introuvable' });
+  res.status(204).end(); // 204 : succès, sans corps
+});
+
+app.listen(3000, () => console.log('http://localhost:3000/books'));
+```
+
+### `app.get` : lire des données
+
+**Rôle.** `GET` demande une **représentation** d'une ressource (un document, une liste). C'est la méthode que le navigateur utilise quand on tape une adresse ou qu'on clique sur un lien.
+
+**Caractéristiques.**
+
+- les paramètres de la requête passent dans l'URL : le chemin (`/books/2`, lu avec `req.params`) et la chaîne de requête (`/books?author=Achebe`, lue avec `req.query`) ;
+- une requête `GET` n'a **pas de corps** : n'attendez rien dans `req.body` ;
+- elle ne doit **jamais modifier de données** : un navigateur, un moteur de recherche ou un proxy peut la rejouer, la précharger ou la mettre en cache sans prévenir. Une suppression déclenchée par `GET /books/2/delete` serait exécutée par un simple robot qui suit les liens ;
+- sa réponse peut être mise en cache (en-têtes `Cache-Control`, `ETag`, voir le chapitre sur la performance).
+
+```js
+// fragment : filtrer et trier avec la chaîne de requête
+app.get('/books', (req, res) => {
+  let result = books;
+
+  if (req.query.author) {
+    result = result.filter((b) => b.author.toLowerCase().includes(String(req.query.author).toLowerCase()));
+  }
+  if (req.query.sort === 'title') {
+    result = [...result].sort((a, b) => a.title.localeCompare(b.title));
+  }
+  res.json(result);
+});
+```
+
+```bash
+curl http://localhost:3000/books
+curl "http://localhost:3000/books?author=achebe&sort=title"   # guillemets : le & a un sens pour le shell
+curl -i http://localhost:3000/books/99                        # 404 : livre inexistant
+```
+
+Une collection vide est une réponse **normale** : `GET /books` renvoie `200` avec `[]`, et non `404`. Le `404` s'applique à une ressource **précise** qui n'existe pas (`/books/99`).
+
+### `app.post` : créer une ressource
+
+**Rôle.** `POST` envoie des données au serveur pour qu'il les **traite**. Dans une API REST, c'est la méthode de **création** : le client envoie les données, le serveur choisit l'identifiant et le renvoie.
+
+**Caractéristiques.**
+
+- les données sont dans le **corps** de la requête, lu avec `req.body` (à condition d'avoir installé `express.json()` ou `express.urlencoded()`) ;
+- la méthode n'est **pas idempotente** : envoyer deux fois la même requête crée **deux** ressources. C'est pourquoi un navigateur demande une confirmation avant de renvoyer un formulaire `POST` lors d'un rechargement de page ;
+- la réponse de succès standard est `201 Created`, accompagnée de l'en-tête `Location` (l'adresse de la ressource créée) et, en général, du corps de la ressource ;
+- `POST` sert aussi pour les **actions** qui ne sont pas des créations (`POST /orders/5/cancel`, `POST /auth/login`).
+
+```bash
+curl -i -X POST http://localhost:3000/books \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Americanah","author":"Chimamanda Ngozi Adichie"}'
+# HTTP/1.1 201 Created
+# Location: /books/3
+# {"id":3,"title":"Americanah","author":"Chimamanda Ngozi Adichie"}
+```
+
+> **Remarque.** Le `Content-Type: application/json` de la requête est **indispensable** : sans lui, `express.json()` ignore le corps et `req.body` reste `undefined` (section « Pourquoi `req.body` est `undefined` ? »). Les erreurs de saisie du client se traduisent par `400` (requête mal formée) ou `422` (données invalides), jamais par `200`.
+
+### `app.put` : remplacer une ressource
+
+**Rôle.** `PUT` **remplace entièrement** la ressource désignée par l'URL. Le client envoie la représentation **complète** ; les champs absents du corps ne sont pas « conservés », ils sont considérés comme supprimés ou remis à leur valeur par défaut.
+
+**Caractéristiques.**
+
+- l'URL **identifie** la ressource (`/books/2`) : le client la connaît déjà ;
+- la méthode est **idempotente** : envoyer dix fois le même `PUT` laisse la ressource dans le même état final qu'avec un seul envoi ;
+- réponses usuelles : `200` avec la ressource, ou `204` sans corps ; `404` si la ressource n'existe pas (ou `201` si votre API crée la ressource à l'adresse indiquée) ;
+- `PUT` exige un corps **complet** : sans `author`, le code ci-dessus répond `400`.
+
+```bash
+curl -X PUT http://localhost:3000/books/2 \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Le Monde s'\''effondre","author":"Chinua Achebe"}'
+```
+
+### `app.patch` : modifier partiellement
+
+**Rôle.** `PATCH` applique une **modification partielle** : le client n'envoie que les champs à changer.
+
+| | `PUT` | `PATCH` |
+|--|-------|---------|
+| Corps attendu | La ressource **complète** | Seulement les **champs modifiés** |
+| Champ absent du corps | Perdu ou remis par défaut | **Inchangé** |
+| Idempotence | Garantie | Dépend de l'opération (`{ "title": "X" }` est idempotent, « ajouter 1 au compteur » ne l'est pas) |
+| Usage typique | Formulaire d'édition complet | Changer une seule case (marquer comme terminé, renommer) |
+
+Dans le code de `PATCH`, la différence entre un champ **absent** (`undefined`, on ne touche pas) et un champ valant `null` (on efface la valeur) est essentielle : c'est pourquoi le test se fait avec `!== undefined` et non avec un simple `if (title)`, qui ignorerait aussi la chaîne vide ou `0`.
+
+```bash
+curl -X PATCH http://localhost:3000/books/2 \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Things Fall Apart (édition anniversaire)"}'
+```
+
+### `app.delete` : supprimer
+
+**Rôle.** `DELETE` supprime la ressource désignée par l'URL.
+
+**Caractéristiques.**
+
+- la méthode est **idempotente** : après la suppression, la ressource n'existe plus, quel que soit le nombre de requêtes envoyées. Il est admis que la **première** réponse soit `204` et les suivantes `404` : l'état final est le même ;
+- `204 No Content` (succès sans corps) est la réponse la plus courante ; `200` convient aussi si l'on renvoie la ressource supprimée ;
+- un corps de requête `DELETE` n'est pas interdit mais **n'a pas de signification définie** : Express exécute la route sans l'ignorer ni le refuser, et de nombreux clients ou proxys le suppriment. L'identifiant se met dans l'URL ;
+- dans une application réelle, vérifiez que l'utilisateur a le **droit** de supprimer cette ressource avant d'agir (section « Le contrôle d'accès à une ressource »).
+
+```bash
+curl -i -X DELETE http://localhost:3000/books/1   # HTTP/1.1 204 No Content
+curl -i -X DELETE http://localhost:3000/books/1   # HTTP/1.1 404 Not Found
+```
+
+### `app.head` et `app.options`
+
+**`HEAD`** fonctionne comme `GET` mais le serveur ne renvoie **que les en-têtes**, sans corps. Un client s'en sert pour vérifier qu'une ressource existe, connaître sa taille (`Content-Length`) ou sa date de modification sans la télécharger. Express **répond automatiquement** aux requêtes `HEAD` avec votre route `GET` (en retirant le corps) : il est rarement nécessaire d'écrire `app.head`. On ne le déclare que pour faire un traitement différent, par exemple éviter une requête de base de données coûteuse.
+
+**`OPTIONS`** demande quelles méthodes une ressource accepte. Express répond **automatiquement** pour toute route existante, avec un `200` et l'en-tête `Allow` :
+
+```bash
+curl -i -X OPTIONS http://localhost:3000/books
+# HTTP/1.1 200 OK
+# Allow: GET, HEAD, POST
+```
+
+Cette réponse automatique ne concerne pas les chemins inconnus (ils répondent `404`). Les navigateurs envoient aussi une requête `OPTIONS` de **pré-vérification** (*preflight*) avant certaines requêtes entre origines : elle est gérée par le middleware `cors` (chapitre « CORS : autoriser d'autres origines »). Le cas particulier du statut `405` est traité dans la section « Le cas de HEAD, OPTIONS et du statut 405 ».
+
+### Les autres méthodes HTTP
+
+Express génère une méthode de routage pour **chaque verbe** listé par `http.METHODS` dans votre version de Node (`app.copy`, `app.lock`, `app.purge`, `app.search`, `app.trace`, `app.query`...). Les plus rares servent à des protocoles particuliers (WebDAV pour `propfind`, `mkcol`, `lock`...). Un nom qui contient un tiret s'écrit entre crochets : `app['m-search']`. Pour réagir à une méthode **quelconque**, y compris un verbe inconnu d'Express, on utilise `app.all` (section suivante).
+
+```js
+// fragment : afficher les méthodes disponibles dans votre version de Node
+import http from 'node:http';
+console.log(http.METHODS); // ['ACL', 'BIND', 'CHECKOUT', 'CONNECT', 'COPY', 'DELETE', 'GET', ...]
+```
+
+### Choisir la bonne méthode et le bon statut
+
+| Situation | Méthode et chemin | Réponse de succès |
+|-----------|-------------------|--------------------|
+| Afficher tous les livres | `GET /books` | `200` + tableau |
+| Afficher un livre | `GET /books/2` | `200` + objet, ou `404` |
+| Ajouter un livre | `POST /books` | `201` + `Location` + objet |
+| Remplacer un livre | `PUT /books/2` | `200` ou `204` |
+| Changer le titre seulement | `PATCH /books/2` | `200` ou `204` |
+| Supprimer un livre | `DELETE /books/2` | `204` |
+| Connexion | `POST /auth/login` | `200` + jeton |
+| Annuler une commande | `POST /orders/5/cancel` | `200` ou `204` |
+
+Une règle simple : **le chemin désigne un nom** (une ressource : `/books/2`), **la méthode exprime le verbe** (lire, créer, remplacer...). Éviter `/getBook`, `/createBook`, `/deleteBook?id=2` : le verbe est déjà dans la méthode HTTP.
+
 ## `app.all` : toutes les méthodes
 
 `app.all` réagit à **toutes** les méthodes pour un chemin. C'est utile pour appliquer un traitement commun.
@@ -647,6 +987,61 @@ app.all('/secret', (req, res, next) => {
   next(); // passe à la route suivante
 });
 ```
+
+### La syntaxe de `app.all`
+
+```text
+app.all(chemin, ...gestionnaires)
+```
+
+`app.all` se comporte exactement comme `app.get`, `app.post`, etc., mais **sans condition sur la méthode** : elle s'applique à `GET`, `POST`, `PUT`, `DELETE`, `OPTIONS`, et même à une méthode rare comme `PROPFIND`. Seul le **chemin** doit correspondre, et il doit correspondre **en entier**.
+
+| | `app.get(chemin, fn)` | `app.all(chemin, fn)` | `app.use(chemin, fn)` |
+|--|------------------------|------------------------|------------------------|
+| Méthodes concernées | `GET` (et `HEAD`) | **Toutes** | **Toutes** |
+| Correspondance du chemin | Exacte | Exacte | Par **préfixe** : `/api` couvre `/api`, `/api/users`, `/api/users/5` |
+| `req.url` dans le gestionnaire | Chemin complet | Chemin complet | Chemin **sans le préfixe** (`/users/5`) ; `req.originalUrl` garde l'original |
+| Usage typique | Route de lecture | Traitement commun à une route précise | Middleware global ou montage d'un routeur |
+
+### Quand utiliser `app.all`
+
+Trois usages reviennent régulièrement.
+
+**1. Appliquer un traitement commun à une route précise, quelle que soit la méthode.**
+
+```js
+// fragment : journal et contrôle avant toute méthode sur /secret
+app.all('/secret', (req, res, next) => {
+  console.log(`Accès à /secret avec la méthode ${req.method}`);
+  if (!req.get('Authorization')) return res.status(401).json({ error: 'Authentification requise' });
+  next(); // continue vers la route suivante qui correspond (get, post...)
+});
+
+app.get('/secret', (req, res) => res.send('Contenu secret'));
+app.post('/secret', (req, res) => res.send('Secret enregistré'));
+```
+
+Le gestionnaire de `app.all` appelle `next()` pour **laisser passer** la requête vers la route suivante qui correspond : sans cet appel, la requête resterait sans réponse.
+
+**2. Répondre `405 Method Not Allowed` aux méthodes non prévues pour un chemin.** Déclarée **après** les routes précises, `app.all` ne reçoit que les méthodes qui n'ont pas trouvé de route :
+
+```js
+// fragment : à placer APRÈS app.get('/books') et app.post('/books')
+app.all('/books', (req, res) => {
+  res.set('Allow', 'GET, POST').status(405).json({ error: `Méthode ${req.method} non autorisée` });
+});
+```
+
+**3. Une route « attrape-tout » finale pour les URL inconnues (404).** Dans Express 5, le joker `*` seul est interdit : il doit être **nommé** et placé entre accolades pour inclure la racine `/`.
+
+```js
+// fragment : à placer tout à la fin des routes
+app.all('/{*splat}', (req, res) => {
+  res.status(404).json({ error: `Route inconnue : ${req.method} ${req.originalUrl}` });
+});
+```
+
+> **Attention.** `app.all` n'applique pas de « préfixe » : `app.all('/api/{*splat}', ...)` reconnaît `/api/users` et `/api/users/5`, mais **pas** `/api` lui-même (le joker nommé exige au moins un segment). Pour couvrir aussi `/api`, écrivez `app.all('/api{/*splat}', ...)` ou, plus simplement, utilisez `app.use('/api', ...)`. Comme toute route, `app.all` est testée **dans l'ordre de déclaration** : placée tout en haut avec le chemin `/{*splat}`, elle intercepterait toutes les requêtes avant les autres routes.
 
 ## Les paramètres de route
 
@@ -676,6 +1071,85 @@ Points importants :
 - Les valeurs de `req.params` sont **toujours des chaînes de caractères**. Pour obtenir un nombre : `Number(req.params.id)`.
 - Un nom de paramètre peut contenir lettres, chiffres et `_`.
 - Le paramètre correspond à **un seul segment** (il ne traverse pas les `/`).
+
+### Les paramètres de route en détail
+
+**Définition.** Un paramètre de route est un « trou » dans le chemin, écrit `:nom`. Quand une requête correspond, Express **extrait** la partie de l'URL située à cet endroit et la range dans l'objet `req.params`, sous la clé `nom`.
+
+```text
+Route déclarée :  /users/:userId/posts/:postId
+Requête reçue  :  /users/42/posts/7
+                         └┬┘       └┬┘
+req.params     :  { userId: '42', postId: '7' }
+```
+
+**Règles à connaître.**
+
+| Règle | Détail |
+|-------|--------|
+| Nom du paramètre | Lettres, chiffres et `_` ; il sert de clé dans `req.params` |
+| Étendue | Un paramètre ne couvre qu'**un seul segment** : `/users/:id` ne reconnaît pas `/users/5/posts` |
+| Type de la valeur | **Toujours une chaîne**, même pour `42` : convertir avec `Number(...)` puis vérifier avec `Number.isInteger(...)` |
+| Décodage | Les caractères encodés sont **décodés** : `/users/Awa%20Diop` donne `'Awa Diop'`, `/users/caf%C3%A9` donne `'café'` |
+| Encodage invalide | Une séquence comme `%E0%A4%A` provoque une erreur `400` avant même que votre route ne s'exécute |
+| Plusieurs paramètres dans un segment | Possible quand ils sont séparés par un `-` ou un `.` : `/flights/:from-:to` ou `/plantae/:genus.:species` |
+| Paramètre optionnel | Entre accolades : `/users{/:id}` ; s'il est absent, la clé **n'existe pas** dans `req.params` |
+| Prototype | `req.params` est un objet **sans prototype** : `req.params.hasOwnProperty('id')` n'existe pas, utilisez `Object.hasOwn(req.params, 'id')` ou `'id' in req.params` |
+
+```js
+// fichier complet : params-detail.js
+import express from 'express';
+
+const app = express();
+
+// deux paramètres séparés par un tiret dans le même segment
+app.get('/flights/:from-:to', (req, res) => {
+  res.json(req.params); // GET /flights/LAX-SFO -> { "from": "LAX", "to": "SFO" }
+});
+
+// un point sépare aussi deux paramètres
+app.get('/plantae/:genus.:species', (req, res) => {
+  res.json(req.params); // GET /plantae/Prunus.persica -> { "genus": "Prunus", "species": "persica" }
+});
+
+// conversion et vérification d'un identifiant
+app.get('/users/:id', (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) {
+    return res.status(400).json({ error: 'id doit être un entier positif' });
+  }
+  res.json({ id, type: typeof id }); // GET /users/42 -> { "id": 42, "type": "number" }
+});
+
+app.listen(3000, () => console.log('http://localhost:3000/users/42'));
+```
+
+### Paramètre de route, chaîne de requête ou corps : lequel choisir ?
+
+Une même information peut parfois voyager par trois chemins. La règle usuelle :
+
+| Emplacement | Lecture | Sert à | Exemple |
+|-------------|---------|--------|---------|
+| **Chemin** (paramètre de route) | `req.params` | **Identifier** une ressource | `/books/42` |
+| **Chaîne de requête** | `req.query` | **Filtrer, trier, paginer** une collection (valeurs facultatives) | `/books?author=Bâ&page=2` |
+| **Corps** | `req.body` | **Envoyer des données** à créer ou modifier | `POST /books` avec `{ "title": "..." }` |
+
+Une valeur **obligatoire** qui identifie la ressource va dans le chemin ; un réglage **facultatif** qui modifie la présentation va dans la chaîne de requête ; des données volumineuses ou sensibles vont dans le corps (une URL est journalisée par les serveurs et les proxys, un mot de passe n'y a jamais sa place).
+
+### Le chemin : les formes acceptées
+
+Le premier argument d'une route (`path`) n'est pas obligatoirement une chaîne :
+
+| Forme | Exemple | Reconnaît |
+|-------|---------|-----------|
+| Chaîne fixe | `'/about'` | `/about` (la casse et le `/` final sont ignorés par défaut) |
+| Chaîne avec paramètres | `'/users/:id'` | `/users/42` |
+| Tableau de chemins | `['/home', '/accueil']` | L'un ou l'autre |
+| Joker nommé | `'/files/*path'` | `/files/a/b.pdf` avec `req.params.path` valant `['a', 'b.pdf']` |
+| Segment optionnel | `'/users{/:id}'` | `/users` et `/users/5` |
+| Expression régulière | `/^\/order\/(\d+)$/` | `/order/123`, avec `req.params[0]` valant `'123'` |
+
+Les formes d'Express 4 comme `'/users/:id?'` ou `'/files/*'` provoquent une erreur **au démarrage** (« Unexpected ? » ou « Missing parameter name ») : c'est volontaire, et c'est un signal que le code vient d'Express 4 (section « Migrer d'Express 4 vers Express 5 »).
 
 ## L'ordre des routes et la spécificité
 
@@ -814,6 +1288,37 @@ app.route('/books/:id')
   .put((req, res) => res.send(`Remplacer ${req.params.id}`))
   .delete((req, res) => res.send(`Supprimer ${req.params.id}`));
 ```
+
+### `app.route` en détail
+
+**Définition.** `app.route(chemin)` crée **un seul objet route** pour ce chemin et retourne un objet sur lequel on enchaîne les méthodes HTTP (`.get`, `.post`, `.put`, `.patch`, `.delete`, `.all`...). Le chemin n'est écrit qu'**une fois**.
+
+**Pourquoi s'en servir.** Écrire `app.get('/books/:id', ...)`, puis `app.put('/books/:id', ...)`, puis `app.delete('/books/:id', ...)` répète le chemin trois fois : une faute de frappe dans l'un d'eux crée une route différente sans erreur. Avec `app.route`, le chemin est défini à un endroit.
+
+```js
+// fichier complet : books-route.js
+import express from 'express';
+
+const app = express();
+app.use(express.json());
+
+app.route('/books/:id')
+  // .all() s'exécute avant la méthode correspondante : idéal pour charger la ressource une seule fois
+  .all((req, res, next) => {
+    console.log(`${req.method} sur le livre ${req.params.id}`);
+    next();
+  })
+  .get((req, res) => res.json({ id: req.params.id }))
+  .put((req, res) => res.json({ remplace: req.params.id, corps: req.body }))
+  .delete((req, res) => res.status(204).end());
+
+app.listen(3000, () => console.log('http://localhost:3000/books/1'));
+```
+
+- chaque méthode accepte **plusieurs gestionnaires**, comme `app.get` : `.post(validate, create)` ;
+- un `.all(...)` placé **après** les méthodes précises sert de **solution de repli** pour les autres méthodes (par exemple répondre `405`), tandis que placé **avant** il agit comme préambule commun ;
+- `router.route('/books/:id')` fonctionne de la même façon sur un routeur (`express.Router`) ;
+- `app.route` ne change rien au comportement : c'est un confort d'écriture, équivalent à plusieurs appels `app.get`, `app.put`... avec le même chemin.
 
 ## Le routeur `express.Router`
 
@@ -985,6 +1490,40 @@ app.get('/health', (req, res) => res.json({ status: 'ok' }));
 req.params.id; // '42'
 ```
 
+`req.params` est un objet qui contient les **valeurs des paramètres de route** déclarés avec `:nom` dans le chemin. Chaque clé est le nom du paramètre, chaque valeur est la **chaîne** extraite de l'URL (jamais un nombre).
+
+```js
+// fichier complet : req-params.js
+import express from 'express';
+
+const app = express();
+
+app.get('/users/:userId/posts/:postId', (req, res) => {
+  console.log(req.params);            // { userId: '42', postId: '7' } pour GET /users/42/posts/7
+  const { userId, postId } = req.params;
+  res.json({ userId: Number(userId), postId: Number(postId) });
+});
+
+app.listen(3000, () => console.log('http://localhost:3000/users/42/posts/7'));
+```
+
+| À savoir | Explication |
+|----------|-------------|
+| Existe seulement pour les routes avec paramètres | Pour `/about`, `req.params` vaut `{}` |
+| Valeurs décodées | `/users/Awa%20Diop` donne `'Awa Diop'` |
+| Joker : tableau | `/files/*path` donne `req.params.path` sous forme de tableau de segments |
+| Expression régulière : indices | Pour une `RegExp`, les groupes sont `req.params[0]`, `req.params[1]`... |
+| Dans un routeur monté | Les paramètres du **préfixe** ne sont visibles que si le routeur est créé avec `express.Router({ mergeParams: true })` |
+| Contenu fiable ? | **Non** : c'est une saisie du client. Vérifiez le format et la plage avant de l'utiliser (section « Valider les données reçues ») |
+
+```js
+// fragment : les paramètres du préfixe avec mergeParams
+const postsRouter = express.Router({ mergeParams: true }); // sans cette option, req.params.userId serait undefined ici
+postsRouter.get('/', (req, res) => res.json({ userId: req.params.userId }));
+
+app.use('/users/:userId/posts', postsRouter);               // GET /users/42/posts -> { "userId": "42" }
+```
+
 ## `req.query` : chaîne de requête
 
 ```js
@@ -1040,6 +1579,49 @@ app.get('/info', (req, res) => {
   res.json({ userAgent: req.get('User-Agent') });
 });
 ```
+
+### Lire un en-tête de requête
+
+Un **en-tête de requête** est une information supplémentaire envoyée par le client (type de contenu, navigateur, jeton d'authentification...). Il existe deux façons de le lire :
+
+| Méthode | Syntaxe | Casse du nom | Remarques |
+|---------|---------|--------------|-----------|
+| Objet `req.headers` | `req.headers['user-agent']` | Clés **toujours en minuscules** | Propriété de Node : un en-tête absent donne `undefined` |
+| Méthode `req.get(nom)` | `req.get('User-Agent')` | **Insensible** à la casse | Fonction d'Express, plus pratique ; alias `req.header(nom)` |
+
+`req.get('Referrer')` et `req.get('Referer')` donnent le même résultat : Express gère l'orthographe historique `Referer` de l'en-tête HTTP.
+
+| En-tête | Contenu | Utilisation courante |
+|---------|---------|----------------------|
+| `Content-Type` | Format du corps envoyé (`application/json`) | Choix de l'analyseur de corps |
+| `Accept` | Formats que le client sait lire | Négociation de contenu (`req.accepts`) |
+| `Authorization` | Identifiants, souvent `Bearer <jeton>` | Authentification |
+| `User-Agent` | Logiciel du client | Journalisation, statistiques |
+| `Host` | Nom de domaine demandé | Sous-domaines, `req.hostname` |
+| `Cookie` | Cookies du client | `req.cookies` (avec `cookie-parser`) |
+| `X-Forwarded-For`, `X-Forwarded-Proto` | Adresse et protocole **d'origine** derrière un proxy | `req.ip`, `req.protocol` quand `trust proxy` est actif |
+
+```js
+// fichier complet : req-headers.js
+import express from 'express';
+
+const app = express();
+
+app.get('/whoami', (req, res) => {
+  const authorization = req.get('Authorization');          // 'Bearer abc123' ou undefined
+  const [scheme, token] = (authorization ?? '').split(' ');
+
+  res.json({
+    userAgent: req.get('User-Agent'),
+    isBearer: scheme === 'Bearer',
+    token: token ?? null,
+  });
+});
+
+app.listen(3000, () => console.log('curl -H "Authorization: Bearer abc123" http://localhost:3000/whoami'));
+```
+
+> **Attention.** Un en-tête est une **saisie du client** comme une autre : `User-Agent`, `Referer` ou `X-Forwarded-For` peuvent être falsifiés par n'importe qui. Ne basez aucune décision de sécurité sur eux, hors des en-têtes ajoutés par **votre propre** proxy de confiance.
 
 ## Autres propriétés utiles
 
@@ -1121,6 +1703,39 @@ app.listen(3000, () => console.log('http://localhost:3000/data'));
 - `req.is(type)` vérifie le `Content-Type` de la requête (renvoie `false` ou `null` si ce n'est pas le bon).
 - `req.range(size)` analyse l'en-tête `Range` (téléchargement partiel).
 
+### Pourquoi `req.url`, `req.originalUrl`, `req.baseUrl` et `req.path` ?
+
+Quand un routeur est monté sur un préfixe, Express **retire** ce préfixe de `req.url` pour que le routeur n'ait pas à le connaître. Quatre propriétés décrivent alors la même requête sous des angles différents.
+
+```js
+// fichier complet : req-urls.js
+import express from 'express';
+
+const app = express();
+const router = express.Router();
+
+router.get('/users/:id', (req, res) => {
+  res.json({
+    originalUrl: req.originalUrl, // '/api/v1/users/5?x=1'  l'URL complète reçue, jamais modifiée
+    baseUrl: req.baseUrl,         // '/api/v1'              le préfixe sur lequel le routeur est monté
+    url: req.url,                 // '/users/5?x=1'         l'URL vue par le routeur (préfixe retiré)
+    path: req.path,               // '/users/5'             le chemin de req.url, sans chaîne de requête
+    route: req.route.path,        // '/users/:id'           le motif de la route qui a correspondu
+  });
+});
+
+app.use('/api/v1', router);
+app.listen(3000, () => console.log('http://localhost:3000/api/v1/users/5?x=1'));
+```
+
+| Propriété | Utilisation recommandée |
+|-----------|--------------------------|
+| `req.originalUrl` | Journaux, redirections vers la page courante : la valeur reste fidèle à la requête |
+| `req.baseUrl` | Construire des liens relatifs au routeur |
+| `req.path` | Décisions de routage dans un middleware (`if (req.path.startsWith('/public'))`) |
+| `req.url` | À éviter en lecture : sa valeur change selon l'endroit où l'on se trouve dans la pile |
+| `req.route` | Savoir quelle route a été choisie (disponible dans le gestionnaire de la route, pas dans un middleware global placé avant) |
+
 ---
 
 # L'objet réponse (`res`)
@@ -1179,6 +1794,65 @@ res.status(204).end(); // 204 : pas de corps
 
 En Express 5, `res.status()` n'accepte que des entiers entre 100 et 999.
 
+### Syntaxe, valeur retournée et effet
+
+```text
+res.status(code)  →  retourne res (pour chaîner), n'envoie rien
+```
+
+| Élément | Détail |
+|---------|--------|
+| Paramètre `code` | Un **entier** compris entre 100 et 999 |
+| Valeur retournée | L'objet `res` lui-même, d'où l'enchaînement `res.status(201).json(...)` |
+| Effet | Mémorise le code ; la réponse ne part que lors de l'appel à `send`, `json`, `end`, `redirect`... |
+| Sans appel à `res.status` | Le code vaut `200` |
+
+Un code invalide **lève une exception** dans Express 5 : `res.status('201')` (chaîne), `res.status(200.5)` (décimal) et `res.status(1000)` provoquent une erreur « Invalid status code ». Convertissez d'abord les valeurs en entier.
+
+```js
+// fichier complet : status.js
+import express from 'express';
+
+const app = express();
+
+app.get('/ok', (req, res) => res.json({ ok: true }));                  // 200 implicite
+app.post('/items', (req, res) => res.status(201).json({ id: 5 }));     // 201 : ressource créée
+app.get('/missing', (req, res) => res.status(404).json({ error: 'Introuvable' }));
+app.get('/empty', (req, res) => res.status(204).end());                // 204 : succès sans corps
+
+// ERREUR fréquente : le statut est réglé mais rien n'est envoyé, la requête reste en attente
+app.get('/oups', (req, res) => {
+  res.status(404);
+});
+
+app.listen(3000, () => console.log('http://localhost:3000/ok'));
+```
+
+> **Attention.** Le code de statut doit **refléter le résultat réel**. Répondre `res.json({ status: 404, error: '...' })` envoie un `200` : les clients HTTP, les caches, les outils de supervision et les navigateurs ne lisent que le code, jamais un champ du corps. Les réponses `204` et `304` n'ont par définition **pas de corps** : `res.status(204).json({ a: 1 })` n'envoie que les en-têtes.
+
+### Les codes de statut les plus utilisés
+
+| Code | Nom | Utilisation dans une API |
+|------|-----|--------------------------|
+| `200` | OK | Succès avec un corps (lecture, modification) |
+| `201` | Created | Ressource créée (avec `Location`) |
+| `202` | Accepted | Demande acceptée, traitement différé |
+| `204` | No Content | Succès sans corps (suppression, `PUT`) |
+| `301`, `302`, `303`, `307`, `308` | Redirections | Voir `res.redirect()` |
+| `304` | Not Modified | Le cache du client est à jour (géré par Express avec `ETag`) |
+| `400` | Bad Request | Requête mal formée (JSON invalide, paramètre manquant) |
+| `401` | Unauthorized | **Non authentifié** : jeton absent ou invalide |
+| `403` | Forbidden | Authentifié mais **non autorisé** |
+| `404` | Not Found | Ressource ou route inexistante |
+| `405` | Method Not Allowed | Méthode non prévue pour ce chemin (avec `Allow`) |
+| `409` | Conflict | Conflit avec l'état actuel (doublon, version périmée) |
+| `422` | Unprocessable Content | Données bien formées mais invalides (validation) |
+| `429` | Too Many Requests | Limitation de débit dépassée |
+| `500` | Internal Server Error | Bogue côté serveur |
+| `502`, `503`, `504` | Erreurs de passerelle | Service en aval en panne, surchargé ou trop lent |
+
+Retenez les **familles** : `2xx` succès, `3xx` redirection, `4xx` erreur **du client** (il doit corriger sa requête), `5xx` erreur **du serveur** (le client n'y peut rien).
+
 ## `res.sendStatus()` : statut + texte standard
 
 ```js
@@ -1186,12 +1860,68 @@ res.sendStatus(404); // envoie 404 avec le corps "Not Found"
 res.sendStatus(204); // envoie 204 avec le corps "No Content"
 ```
 
+### Syntaxe et fonctionnement
+
+```text
+res.sendStatus(code)  ≈  res.status(code).type('txt').send(texte standard du code)
+```
+
+`res.sendStatus` fait **deux choses en une** : elle règle le code de statut **et envoie** la réponse, avec pour corps le texte officiel associé au code (`'Not Found'` pour 404, `'Created'` pour 201...). Pour un code absent de la table standard, le corps est simplement le nombre (`res.sendStatus(599)` envoie `599`). Contrairement à `res.status`, elle **termine** la réponse : on n'écrit rien après.
+
+| | `res.status(404).json({...})` | `res.sendStatus(404)` |
+|--|-------------------------------|------------------------|
+| Envoie la réponse | Non (il faut `json`, `send`, `end`...) | **Oui** |
+| Corps | Celui que vous fournissez | Le texte standard du code, en `text/plain` |
+| Usage typique | Réponses d'API avec un message d'erreur détaillé | Réponses minimales : `204`, `401`, `403`, `404` sans détail |
+
+```js
+// fragment
+app.delete('/items/:id', (req, res) => {
+  deleteItem(req.params.id);
+  res.sendStatus(204);          // succès : pas de corps (le texte standard n'est pas envoyé avec 204)
+});
+
+app.get('/admin', (req, res) => {
+  if (!req.user) return res.sendStatus(401);   // corps : "Unauthorized"
+  res.send('Zone admin');
+});
+```
+
+Dans une API qui renvoie des erreurs en JSON, préférez `res.status(401).json({ error: '...' })` pour garder un **format de réponse uniforme** (section « Un format d'erreur standard : Problem Details »).
+
 ## `res.end()` : terminer sans corps
 
 ```js
 res.end();            // termine la réponse
 res.status(204).end();
 ```
+
+### Syntaxe et fonctionnement
+
+```text
+res.end([données [, encodage]])
+```
+
+`res.end` vient de Node (`http.ServerResponse`) : elle **termine** la réponse et envoie ce qui a été préparé. Elle est le niveau le plus bas : Express n'ajoute rien.
+
+| | `res.end()` | `res.send()` / `res.json()` |
+|--|-------------|------------------------------|
+| `Content-Type` automatique | **Non** | Oui (`text/html`, `application/json`, `application/octet-stream`) |
+| `ETag` (validation du cache) | **Non** | Calculé automatiquement |
+| Conversion d'un objet en JSON | Non (il faut une chaîne ou un `Buffer`) | Oui pour `res.json` |
+| Usage | Réponse **sans corps** (`204`, `HEAD`), fin d'un flux commencé avec `res.write` | Cas général |
+
+```js
+// fragment
+app.get('/health', (req, res) => res.status(204).end());        // aucun corps
+
+app.get('/stream', (req, res) => {
+  res.write('début\n');                                          // envoi en continu
+  res.end('fin\n');                                              // dernière donnée + fin de la réponse
+});
+```
+
+Une réponse **doit** être terminée : sinon la connexion reste ouverte. `res.send`, `res.json`, `res.sendFile` et `res.redirect` appellent `res.end` pour vous ; seul `res.write` laisse la réponse ouverte.
 
 ## `res.redirect()`
 
@@ -1274,6 +2004,52 @@ res.links({ next: 'http://localhost:3000/items?page=2' }); // en-tête Link
 res.get('Content-Type');                       // lire un en-tête déjà défini
 ```
 
+### Les méthodes d'en-têtes, une par une
+
+Un **en-tête de réponse** est une ligne `Nom: valeur` envoyée **avant** le corps. Les noms sont insensibles à la casse. Tous les en-têtes doivent être réglés **avant** l'envoi du corps : après `res.send`, toute tentative lève l'erreur `ERR_HTTP_HEADERS_SENT`.
+
+| Méthode | Syntaxe | Effet |
+|---------|---------|-------|
+| `res.set(nom, valeur)` | `res.set('X-Mode', 'demo')` | Règle un en-tête (remplace une valeur existante) |
+| `res.set(objet)` | `res.set({ 'X-A': '1', 'X-B': '2' })` | Règle plusieurs en-têtes d'un coup |
+| `res.header(...)` | Identique à `res.set` | Alias |
+| `res.append(nom, valeur)` | `res.append('X-List', 'b')` | **Ajoute** une valeur sans écraser ; deux appels donnent `X-List: a, b` |
+| `res.get(nom)` | `res.get('Content-Type')` | Lit un en-tête déjà réglé sur la réponse (`undefined` s'il est absent) |
+| `res.type(type)` | `res.type('json')`, `res.type('.png')` | Règle `Content-Type` à partir d'une extension ou d'un type MIME complet |
+| `res.location(url)` | `res.location('/books/7')` | Règle `Location` (utilisé avec `201` ou une redirection) |
+| `res.vary(nom)` | `res.vary('Accept-Encoding')` | Ajoute un nom à `Vary` : le cache doit distinguer les réponses selon cet en-tête |
+| `res.links(objet)` | `res.links({ next: '...?page=2' })` | Construit l'en-tête `Link` (pagination) |
+
+```js
+// fichier complet : headers.js
+import express from 'express';
+
+const app = express();
+
+app.get('/demo', (req, res) => {
+  res.set({ 'X-Mode': 'demo', 'Cache-Control': 'no-store' });
+  res.append('X-List', 'a');
+  res.append('X-List', 'b');                       // X-List: a, b
+  res.set('Content-Type', 'text/plain');           // Express ajoute « ; charset=utf-8 »
+  res.send('Bonjour');
+});
+
+app.get('/items', (req, res) => {
+  res.links({
+    next: 'http://localhost:3000/items?page=2',
+    last: 'http://localhost:3000/items?page=5',
+  });
+  // Link: <http://localhost:3000/items?page=2>; rel="next", <http://localhost:3000/items?page=5>; rel="last"
+  res.json([]);
+});
+
+app.listen(3000, () => console.log('curl -i http://localhost:3000/demo'));
+```
+
+**`res.type` et `Content-Type`.** `res.type('json')` donne `application/json`, `res.type('html')` donne `text/html`, `res.type('.png')` donne `image/png`. `res.send` et `res.json` règlent déjà le type selon ce que vous envoyez : n'appelez `res.type` que pour un type particulier (CSV, SVG, XML...).
+
+**`res.set` contre `res.setHeader`.** `res.setHeader(nom, valeur)` est la méthode de Node : elle fonctionne, mais ne traite ni objets ni tableaux comme `res.set`, et n'ajoute pas le `charset` pour `Content-Type`. Dans Express, utilisez `res.set`.
+
 ## `res.format()` : une réponse selon le format demandé
 
 ```js
@@ -1285,6 +2061,21 @@ app.get('/greeting', (req, res) => {
     default: () => res.status(406).send('Format non acceptable'),
   });
 });
+```
+
+### Fonctionnement de `res.format`
+
+`res.format(objet)` lit l'en-tête **`Accept`** de la requête (le client indique les formats qu'il sait lire), choisit dans l'objet **le meilleur format disponible**, règle `Content-Type` et exécute la fonction associée.
+
+- les clés sont des types MIME complets (`'application/json'`) ou des extensions abrégées (`json`, `html`, `text`) ;
+- la clé spéciale `default` est utilisée quand **aucun** format ne convient ;
+- sans `default`, une requête dont l'`Accept` ne correspond à rien reçoit automatiquement une erreur **`406 Not Acceptable`** ;
+- le choix tient compte des priorités (`q=`) envoyées par le client, comme `req.accepts` (section « Négociation de contenu : `req.accepts()` et `req.is()` »).
+
+```bash
+curl -H "Accept: application/json" http://localhost:3000/greeting   # {"message":"Bonjour"}
+curl -H "Accept: text/plain"       http://localhost:3000/greeting   # Bonjour
+curl -H "Accept: image/png"        http://localhost:3000/greeting   # 406 : format non acceptable
 ```
 
 ## Cookies : `res.cookie()` et `res.clearCookie()`
@@ -1301,6 +2092,27 @@ res.clearCookie('theme');
 ```
 
 La section « Cookies et sessions » revient en détail sur les cookies.
+
+### Les options de `res.cookie`
+
+```text
+res.cookie(nom, valeur [, options])
+```
+
+| Option | Type | Rôle |
+|--------|------|------|
+| `maxAge` | nombre (millisecondes) | Durée de vie ; Express écrit à la fois `Max-Age` (en secondes) et `Expires` |
+| `expires` | `Date` | Date d'expiration absolue (sans `maxAge`, le cookie disparaît à la fermeture du navigateur) |
+| `httpOnly` | booléen | Interdit la lecture par JavaScript (`document.cookie`) : protège des vols par XSS |
+| `secure` | booléen | N'envoie le cookie qu'en HTTPS |
+| `sameSite` | `'strict'`, `'lax'`, `'none'` | Limite l'envoi du cookie lors de requêtes venant d'un autre site (protection CSRF) ; `'none'` exige `secure: true` |
+| `domain` | chaîne | Domaine concerné (par défaut, le domaine courant seulement) |
+| `path` | chaîne | Chemins pour lesquels le navigateur renvoie le cookie (`/` par défaut) |
+| `signed` | booléen | Signe la valeur (demande `cookie-parser` configuré avec un secret) |
+
+- une valeur **objet** est sérialisée en JSON avec le préfixe `j:` (`res.cookie('panier', { n: 1 })`) ;
+- `res.clearCookie(nom, options)` ne fait qu'envoyer un cookie **expiré** : le navigateur ne le supprime que si `path` et `domain` sont identiques à ceux de sa création. En Express 5, les options `maxAge` et `expires` passées à `clearCookie` sont ignorées ;
+- la lecture se fait avec `req.cookies` (middleware `cookie-parser`).
 
 ## `res.render()` et `res.locals`
 
@@ -1464,6 +2276,74 @@ app.use('/admin', (req, res, next) => {
   console.log(req.url);         // '/users?page=2'
   next();
 });
+```
+
+### Les formes d'appel de `app.use`
+
+`app.use` accepte des arguments de natures différentes :
+
+```js
+// fragment : toutes les formes de app.use
+app.use(fn);                          // 1. un middleware, pour toutes les requêtes
+app.use(fn1, fn2, fn3);               // 2. plusieurs middlewares à la suite
+app.use([fn1, fn2]);                  // 3. un tableau de middlewares
+app.use('/admin', fn);                // 4. avec un préfixe de chemin
+app.use(['/admin', '/staff'], fn);    // 5. avec plusieurs préfixes
+app.use('/api', apiRouter);           // 6. un routeur (express.Router) : une mini-application
+app.use('/sub', subApp);              // 7. une autre application Express montée comme sous-application
+app.use((err, req, res, next) => {}); // 8. quatre paramètres : middleware de gestion d'erreur (section dédiée)
+```
+
+Chaque appel ajoute une **couche** à la pile d'Express. Les couches sont parcourues **dans l'ordre exact de déclaration**, une requête à la fois. Deux règles de comportement :
+
+- un middleware monté avec `app.use` s'applique à **toutes les méthodes** HTTP ;
+- Express distingue un middleware ordinaire d'un middleware d'erreur **uniquement par le nombre de paramètres** de la fonction : exactement quatre (`err, req, res, next`). Retirer le paramètre `next` d'un middleware d'erreur (même inutilisé) le transforme en middleware ordinaire qui ne sera jamais appelé pour une erreur.
+
+### `next()` : les trois façons de l'appeler
+
+`next` est la fonction qui fait avancer la requête dans la pile. Son effet dépend de l'argument :
+
+| Appel | Effet |
+|-------|-------|
+| `next()` | Passe au **middleware ou à la route suivante** qui correspond |
+| `next(erreur)` | Saute tous les middlewares ordinaires et va au **premier middleware d'erreur** (les routes restantes sont ignorées) |
+| `next('route')` | Abandonne les gestionnaires restants de **cette route** et passe à la **route suivante** qui correspond (section « `next('route')` et `next('router')` ») |
+
+Ce qu'il faut se rappeler :
+
+- **un middleware doit toujours faire exactement l'une de ces trois choses** : envoyer une réponse, appeler `next()` ou `next(erreur)`. S'il ne fait rien, la requête reste **suspendue** jusqu'à l'expiration du délai du client ;
+- appeler `next()` **ne termine pas** la fonction : le code situé après continue de s'exécuter. Écrivez `return next()` pour sortir tout de suite, sinon la suite du code peut envoyer une seconde réponse ;
+- appeler `next()` **après** avoir déjà répondu provoque l'erreur « Cannot set headers after they are sent » dès qu'un middleware suivant tente de répondre à son tour ;
+- `next(erreur)` accepte n'importe quelle valeur, mais utilisez un objet `Error` (ou `AppError`) : le gestionnaire d'erreur y lit `message`, `status` et `stack`.
+
+```js
+// fichier complet : next-demo.js
+import express from 'express';
+
+const app = express();
+
+app.use((req, res, next) => {
+  console.log('1. journal');
+  next();                              // continue
+});
+
+app.use((req, res, next) => {
+  if (req.query.stop === '1') {
+    return res.status(403).send('Refusé'); // répond : la suite n'est PAS exécutée (return évite d'appeler next)
+  }
+  if (req.query.boom === '1') {
+    return next(new Error('Panne simulée')); // erreur : saute vers le middleware d'erreur
+  }
+  next();
+});
+
+app.get('/', (req, res) => res.send('3. route finale'));
+
+app.use((err, req, res, next) => {     // 4 paramètres : gestion d'erreur
+  res.status(500).send(`Erreur : ${err.message}`);
+});
+
+app.listen(3000, () => console.log('http://localhost:3000/?stop=1  puis  ?boom=1'));
 ```
 
 ## L'ordre d'exécution
@@ -1699,6 +2579,66 @@ app.use((err, req, res, next) => {
 
 app.listen(3000, () => console.log('http://localhost:3000/me (en-tête Authorization: Bearer abc)'));
 ```
+
+## Le contexte de requête avec `AsyncLocalStorage`
+
+Un identifiant de requête, l'utilisateur connecté ou l'heure de début servent dans tout le code : services, dépôts, journaux. Les transmettre en paramètre de chaque fonction alourdit les signatures, et un service ne doit pas dépendre de `req` (section « Le rôle de chaque couche »). Node.js propose `AsyncLocalStorage` (module `node:async_hooks`) : un espace de stockage **attaché à la chaîne d'appels asynchrones** d'une requête. Tout code exécuté pendant le traitement de cette requête, même après des `await`, y retrouve les mêmes données, sans les avoir reçues en argument.
+
+```js
+// fichier : src/utils/request-context.js
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+
+const storage = new AsyncLocalStorage();
+
+// middleware : ouvre un contexte pour toute la suite du traitement de la requête
+export function requestContext(req, res, next) {
+  const requestId = req.get('X-Request-Id') ?? randomUUID();
+  res.set('X-Request-Id', requestId);
+  storage.run({ requestId }, next); // next() est appelé À L'INTÉRIEUR de run
+}
+
+// lecture depuis n'importe quel module
+export function getContext() {
+  return storage.getStore() ?? {}; // vide hors requête (script, tâche planifiée)
+}
+
+export function setContextValue(key, value) {
+  const store = storage.getStore();
+  if (store) store[key] = value;
+}
+```
+
+```js
+// fichier : src/utils/logger.js
+import { getContext } from './request-context.js';
+
+export function log(message) {
+  const { requestId = '-' } = getContext();
+  console.log(`[${requestId}] ${message}`);
+}
+```
+
+```js
+// fragment : mise en place
+app.use(requestContext);                    // tout en haut, avant les autres middlewares
+
+// dans authenticate, après la vérification du jeton :
+setContextValue('userId', req.user.id);
+
+// dans un service, sans aucun paramètre supplémentaire :
+export async function createTask(userId, data) {
+  log(`création d'une tâche pour l'utilisateur ${userId}`); // [a1b2-...] création d'une tâche...
+  // ...
+}
+```
+
+Points de vigilance :
+
+- le contexte n'existe que si `next` est appelé **dans** `storage.run(...)` : si un middleware appelle `next()` en dehors, la suite perd le contexte ;
+- le stockage appartient à **un seul processus** : il ne traverse ni les files de messages ni les `Worker` ;
+- n'y rangez que de petites valeurs d'identification (identifiants, dates), pas des objets volumineux ni des données sensibles ;
+- c'est un mécanisme **implicite** : à utiliser pour les préoccupations transversales (journaux, traçage), pas pour passer les données métier d'une fonction à l'autre, qui restent des paramètres explicites.
 
 ## Middlewares tiers courants
 
@@ -2601,6 +3541,82 @@ En production, un gestionnaire de processus (PM2, Docker, systemd) relance l'app
 
 Ces gestionnaires sont un **dernier recours** pour journaliser avant l'arrêt, pas un moyen de continuer à fonctionner : après une exception non attrapée, l'état du processus (connexions, variables partagées) est imprévisible. Ne les utilisez pas pour « faire taire » les erreurs.
 
+## Centraliser la traduction des erreurs
+
+Jusqu'ici, chaque source d'erreur a été traitée séparément : `AppError`, JSON invalide, erreurs de validation, contraintes de la base. Une application complète les rencontre toutes. Plutôt que de répéter des `try/catch` dans les routes, on **traduit** chaque famille d'erreurs en réponse HTTP à **un seul endroit**, le middleware d'erreur.
+
+```mermaid
+flowchart LR
+    A["Erreur levée<br/>ou transmise à next(err)"] --> B{"Type de l'erreur"}
+    B -- "AppError" --> C["Statut et message de l'erreur"]
+    B -- "ZodError" --> D["422 + liste des champs"]
+    B -- "Prisma P2002" --> E["409 : valeur déjà existante"]
+    B -- "Prisma P2025" --> F["404 : ressource introuvable"]
+    B -- "Erreur du parseur JSON" --> G["400 ou 413"]
+    B -- "Autre" --> H["500 générique + journal"]
+```
+
+```js
+// fichier : src/middlewares/error-handler.js
+import { z } from 'zod';
+import { Prisma } from '../generated/prisma/client.ts';
+import { AppError } from '../utils/app-error.js';
+
+// retourne { status, message, details } pour n'importe quelle erreur
+function translate(err) {
+  if (err instanceof AppError) {
+    return { status: err.status, message: err.message, details: err.details };
+  }
+
+  if (err instanceof z.ZodError) {
+    return {
+      status: 422,
+      message: 'Validation échouée',
+      details: err.issues.map((issue) => ({ field: issue.path.join('.'), message: issue.message })),
+    };
+  }
+
+  if (err instanceof Prisma.PrismaClientKnownRequestError) {
+    switch (err.code) {
+      case 'P2002': return { status: 409, message: 'Cette valeur existe déjà' };               // contrainte UNIQUE
+      case 'P2025': return { status: 404, message: 'Ressource introuvable' };                  // update/delete/OrThrow sans résultat
+      case 'P2003': return { status: 409, message: 'Opération impossible : ressource liée' };  // clé étrangère
+      default: break;
+    }
+  }
+
+  if (err?.type === 'entity.parse.failed') return { status: 400, message: 'JSON invalide' };
+  if (err?.type === 'entity.too.large') return { status: 413, message: 'Corps de requête trop volumineux' };
+
+  // erreurs HTTP des bibliothèques (ex. 415 du parseur) : on garde leur statut s'il est valide
+  const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
+  return { status, message: status >= 500 ? 'Erreur interne du serveur' : err.message };
+}
+
+export function notFound(req, res, next) {
+  next(new AppError(`Route introuvable : ${req.method} ${req.originalUrl}`, 404));
+}
+
+export function errorHandler(err, req, res, next) {
+  if (res.headersSent) return next(err); // la réponse est commencée : on délègue
+
+  const { status, message, details } = translate(err);
+
+  if (status >= 500) console.error(err); // trace complète pour les bogues, jamais envoyée au client
+
+  res.status(status).json({ error: message, details });
+}
+```
+
+Quelques remarques sur ce gestionnaire :
+
+- l'ordre des tests va du plus spécifique au plus général, et le **dernier cas** garantit qu'une erreur inconnue donne toujours un `500` générique ;
+- `instanceof` est préférable à une comparaison sur `err.name` : il fonctionne même si un message d'erreur est modifié ;
+- le contenu de `err.meta` (par exemple le nom du champ fautif d'une violation d'unicité) **dépend du pilote** de base de données : ne le renvoyez pas tel quel au client, et ne construisez pas de logique critique dessus sans l'avoir vérifié avec votre configuration ;
+- un message **générique** pour `P2002` évite de révéler qu'une adresse e-mail existe ; pour l'inscription, une réponse « 409 : e-mail déjà utilisé » est un compromis assumé, alors que pour la réinitialisation de mot de passe on répond toujours la même chose (section « Réinitialiser un mot de passe »).
+
+Un test d'intégration doit couvrir chaque famille d'erreurs : une entrée invalide renvoie 422, un doublon 409, une ressource absente 404, un bogue 500 **sans fuite** du message interne (section « Tester une application Express »).
+
 ## Les statuts d'erreur à utiliser
 
 | Situation | Code |
@@ -2727,6 +3743,254 @@ Deux comportements de Zod à connaître :
 - `z.coerce.number()` convertit aussi une chaîne vide en `0` : ajoutez `.min(1)` ou une autre borne lorsque 0 n'est pas valide.
 
 Le choix entre **400** et **422** relève d'une convention d'équipe : 400 pour une requête mal formée (JSON invalide, paramètre manquant), 422 pour une requête bien formée dont le contenu est sémantiquement invalide. L'essentiel est de choisir une règle et de la garder partout.
+
+## Zod en profondeur
+
+Les exemples précédents utilisent quelques briques de Zod. Cette section présente le reste de ce qu'il faut connaître pour décrire des entrées réelles (Zod 4).
+
+### Les types et formats usuels
+
+| Schéma | Valide | Remarques |
+|--------|--------|-----------|
+| `z.string()` | Une chaîne | Contrôles : `.min(n)`, `.max(n)`, `.length(n)`, `.regex(re)`, `.startsWith(s)`, `.includes(s)` |
+| `z.email()`, `z.url()`, `z.uuid()` | Une chaîne au format donné | Écriture de Zod 4 ; `z.string().email()` existe encore mais est dépréciée |
+| `z.iso.datetime()`, `z.iso.date()` | Date-heure ou date ISO 8601 | `"2026-12-10T08:30:00Z"`, `"2026-12-10"` |
+| `z.number()` | Un nombre | `.int()`, `.positive()`, `.min(n)`, `.max(n)`, `.multipleOf(n)` ; rejette `NaN` |
+| `z.boolean()` | `true` ou `false` | Pour une chaîne `"true"`, utilisez `z.stringbool()` |
+| `z.enum(['USER', 'ADMIN'])` | Une valeur de la liste | Accepte aussi un objet de constantes |
+| `z.literal('v1')` | Exactement cette valeur | Sert aux unions discriminées |
+| `z.array(schéma)` | Un tableau | `.min(1)`, `.max(50)`, `.nonempty()` |
+| `z.object({...})` | Un objet | Supprime les clés inconnues par défaut |
+| `z.record(z.string(), z.number())` | Un objet dont toutes les valeurs ont le même type | Dictionnaires |
+| `z.coerce.date()` | Une date construite avec `new Date(valeur)` | Pratique pour les paramètres d'URL |
+
+### Absent, `null` ou valeur par défaut
+
+JSON distingue trois situations qu'un schéma doit décrire explicitement :
+
+| Modificateur | Accepte | Exemple de champ |
+|--------------|---------|------------------|
+| (aucun) | La valeur seulement | `title` d'une tâche |
+| `.optional()` | La valeur ou **l'absence** (`undefined`) | `description` facultative |
+| `.nullable()` | La valeur ou `null` | `dueDate` : `null` signifie « pas d'échéance » |
+| `.nullish()` | La valeur, `null` ou l'absence | |
+| `.default(valeur)` | Remplace l'absence par la valeur | `done` vaut `false` si absent |
+
+Cette distinction compte pour `PATCH` : un champ **absent** signifie « ne pas modifier », alors que `null` signifie « effacer la valeur ».
+
+### Transformer et normaliser les valeurs
+
+`.transform()` applique une fonction après la validation, et `.pipe()` enchaîne deux schémas. Les contrôles s'exécutent **dans l'ordre d'écriture** : normalisez *avant* de vérifier un format.
+
+```js
+// fragment
+import { z } from 'zod';
+
+// MAUVAIS : le format est vérifié sur la valeur brute, " Awa@Example.com " est refusé
+const emailKo = z.email().trim().toLowerCase();
+
+// BON : on nettoie d'abord, puis on vérifie le format du résultat
+const email = z.string().trim().toLowerCase().pipe(z.email());
+
+email.parse('  Awa@Example.com '); // 'awa@example.com'
+```
+
+```js
+// fragment : transformer une chaîne en liste, une date en objet Date
+const tags = z.string().transform((value) => value.split(',').map((tag) => tag.trim()).filter(Boolean));
+tags.parse('node, express ,,api'); // ['node', 'express', 'api']
+```
+
+### Règles qui portent sur plusieurs champs
+
+`.refine()` ajoute une règle personnalisée à un schéma, et `.superRefine()` permet d'émettre **plusieurs** erreurs, chacune avec son propre chemin.
+
+```js
+// fragment
+const registerSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().pipe(z.email()),
+    password: z.string().min(8, 'Au moins 8 caractères').max(72, 'Au plus 72 caractères'),
+    confirmPassword: z.string(),
+  })
+  .refine((data) => data.password === data.confirmPassword, {
+    error: 'Les mots de passe sont différents',
+    path: ['confirmPassword'], // l'erreur est rattachée à ce champ
+  });
+
+const periodSchema = z
+  .object({ from: z.coerce.date(), to: z.coerce.date() })
+  .superRefine((value, ctx) => {
+    if (value.from > value.to) {
+      ctx.addIssue({ code: 'custom', path: ['to'], message: 'La date de fin précède la date de début' });
+    }
+  });
+```
+
+> **Remarque.** La limite de 72 octets pour le mot de passe correspond à la contrainte de bcrypt (section « Hacher les mots de passe »). Un contrôle d'unicité de l'e-mail (« existe-t-il déjà ? ») ne se met **pas** dans un schéma : il demanderait une requête à la base, et deux requêtes simultanées passeraient toutes les deux. C'est la contrainte `UNIQUE` de la base qui garantit l'unicité (section « Les erreurs de Prisma »).
+
+### Dériver des schémas : un schéma de base, plusieurs variantes
+
+Écrire trois fois les mêmes champs (création, modification, réponse) est source d'incohérences. Zod permet de dériver :
+
+| Méthode | Effet |
+|---------|-------|
+| `.pick({ a: true })` | Garde seulement certains champs |
+| `.omit({ a: true })` | Retire des champs |
+| `.partial()` | Rend tous les champs facultatifs |
+| `.extend({ ... })` | Ajoute ou remplace des champs |
+| `z.strictObject({...})` | Refuse les clés inconnues avec une erreur (au lieu de les supprimer) |
+
+```js
+// fichier : src/modules/tasks/tasks.schema.js (première version, avec un piège)
+import { z } from 'zod';
+
+const taskBase = z.object({
+  title: z.string().trim().min(1, 'Titre obligatoire').max(120),
+  description: z.string().trim().max(2000).nullable().default(null),
+  dueDate: z.coerce.date().nullable().default(null),
+});
+
+export const createTaskSchema = z.strictObject(taskBase.shape);
+
+// PATCH : tous les champs deviennent facultatifs, mais il en faut au moins un
+export const updateTaskSchema = z
+  .strictObject(taskBase.partial().shape)
+  .extend({ done: z.boolean().optional() })
+  .refine((data) => Object.keys(data).length > 0, { error: 'Aucun champ à modifier' });
+
+```
+
+> **Attention.** `taskBase.partial()` **conserve** les valeurs `.default()`. Avec ce premier schéma, un `PATCH` qui envoie seulement `{ "title": "x" }` produit `{ title: 'x', description: null, dueDate: null }` : il **efface** la description et l'échéance existantes. Pire, `updateTaskSchema.parse({})` réussit, car les valeurs par défaut remplissent l'objet et la règle « au moins un champ » ne se déclenche jamais. Un schéma de modification ne doit donc contenir **aucune** valeur par défaut.
+
+On corrige en définissant les champs sans valeur par défaut, puis en ajoutant les défauts uniquement dans le schéma de création :
+
+```js
+// fichier : src/modules/tasks/tasks.schema.js (version corrigée)
+const taskFields = {
+  title: z.string().trim().min(1, 'Titre obligatoire').max(120),
+  description: z.string().trim().max(2000).nullable(),
+  dueDate: z.coerce.date().nullable(),
+};
+
+export const createTaskSchema = z.strictObject({
+  ...taskFields,
+  description: taskFields.description.default(null),
+  dueDate: taskFields.dueDate.default(null),
+});
+
+export const updateTaskSchema = z
+  .strictObject({ ...taskFields, done: z.boolean() })
+  .partial()
+  .refine((data) => Object.keys(data).length > 0, { error: 'Aucun champ à modifier' });
+```
+
+Les schémas des paramètres d'URL et de la chaîne de requête complètent le fichier :
+
+```js
+// fichier : src/modules/tasks/tasks.schema.js (suite)
+export const taskIdParamsSchema = z.object({ id: z.coerce.number().int().positive() });
+
+export const listTasksQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  done: z.stringbool().optional(),
+  search: z.string().trim().min(1).max(100).optional(),
+});
+```
+
+Le résultat se vérifie facilement : `updateTaskSchema.parse({ title: 'x' })` renvoie `{ title: 'x' }`, `updateTaskSchema.parse({ description: null })` renvoie `{ description: null }` (effacement voulu), et `updateTaskSchema.parse({})` échoue.
+
+### Unions et variantes
+
+Quand la forme d'un objet dépend d'un champ (le « type »), `z.discriminatedUnion` choisit le bon schéma d'après la valeur de ce champ, et produit des erreurs précises.
+
+```js
+// fragment
+const notificationSchema = z.discriminatedUnion('channel', [
+  z.object({ channel: z.literal('email'), to: z.email() }),
+  z.object({ channel: z.literal('sms'), phone: z.string().regex(/^\+\d{8,15}$/) }),
+]);
+
+notificationSchema.parse({ channel: 'sms', phone: '+261321234567' }); // valide
+```
+
+### Personnaliser et exploiter les erreurs
+
+Chaque règle accepte un message, ou une **fonction** qui le calcule. Quand la validation échoue, `error.issues` liste les problèmes (`path`, `code`, `message`). Zod 4 fournit trois formats de présentation :
+
+```js
+// fragment
+const schema = z.object({
+  name: z.string({ error: (issue) => (issue.input === undefined ? 'Champ obligatoire' : 'Doit être du texte') }),
+  age: z.number().min(18, { error: 'Majorité requise' }),
+});
+
+const result = schema.safeParse({ age: 12 });
+if (!result.success) {
+  console.log(result.error.issues);              // liste brute : [{ path: ['name'], code, message }, ...]
+  console.log(z.flattenError(result.error));     // { formErrors: [], fieldErrors: { name: [...], age: [...] } }
+  console.log(z.treeifyError(result.error));     // arbre imbriqué, adapté aux objets profonds
+  console.log(z.prettifyError(result.error));    // texte lisible, adapté aux journaux
+}
+```
+
+> **Version.** Zod 3 utilisait l'option `message` ; Zod 4 préfère `error`. L'ancienne écriture reste acceptée mais est dépréciée. Lorsque vous suivez un tutoriel, vérifiez la version de Zod avant de recopier `z.string().email()`, `z.nativeEnum()` ou `error.format()`.
+
+### Les types déduits des schémas
+
+En TypeScript, `z.infer<typeof schéma>` produit le type de la donnée **validée**, `z.input<>` celui de la donnée **avant** transformation, et `z.output<>` celui après. Un seul schéma décrit alors la validation à l'exécution et le type à la compilation (section « Déduire les types depuis un schéma Zod »). En JavaScript, ces types n'existent pas, mais le schéma reste la documentation exacte de ce que la route accepte.
+
+### Un middleware de validation pour `params`, `query` et `body`
+
+Le middleware du projet complet valide **une** source à la fois. Quand une route a besoin des trois (par exemple `PATCH /tasks/:id?notify=true` avec un corps), on peut valider ensemble et renvoyer **toutes** les erreurs en une seule réponse :
+
+```js
+// fichier : src/middlewares/validate-request.js
+import { AppError } from '../utils/app-error.js';
+
+const PARTS = ['params', 'query', 'body'];
+
+export function validateRequest(schemas) {
+  return (req, res, next) => {
+    const validated = {};
+    const details = [];
+
+    for (const part of PARTS) {
+      if (!schemas[part]) continue;
+      const result = schemas[part].safeParse(req[part]);
+      if (result.success) {
+        validated[part] = result.data;
+      } else {
+        for (const issue of result.error.issues) {
+          details.push({ field: [part, ...issue.path].join('.'), message: issue.message });
+        }
+      }
+    }
+
+    if (details.length > 0) throw new AppError('Validation échouée', 422, details);
+
+    // req.query est en lecture seule dans Express 5 : le résultat est rangé dans req.validated
+    req.validated = validated;
+    next();
+  };
+}
+```
+
+```js
+// fragment : utilisation
+router.patch(
+  '/:id',
+  validateRequest({ params: taskIdParamsSchema, body: updateTaskSchema }),
+  async (req, res) => {
+    const { id } = req.validated.params; // un nombre, déjà converti
+    const changes = req.validated.body;  // uniquement les champs autorisés
+    res.json({ data: await tasksService.update(req.user.id, id, changes) });
+  }
+);
+```
+
+Cette combinaison (schéma qui supprime ou refuse les clés inconnues, plus `req.validated` qui remplace `req.body` dans la suite du code) est la défense naturelle contre l'**affectation de masse** : un client qui ajoute `"role": "ADMIN"` dans le corps n'atteint jamais la base.
 
 ## Autres solutions
 
@@ -3436,6 +4700,243 @@ export const config = Object.freeze({
 - Node propose aussi `process.loadEnvFile()` (Node 20.12 et supérieurs) pour charger un fichier depuis le code.
 - En production, les secrets proviennent du gestionnaire de secrets ou des variables de l'hébergeur, pas d'un fichier déployé avec le code. C'est le principe de la configuration par l'environnement, un des douze facteurs d'une application déployable (*Twelve-Factor App*).
 
+### Qu'est-ce qu'une variable d'environnement ?
+
+Une **variable d'environnement** est un couple *nom = valeur* attaché à un **processus** par le système d'exploitation. Quand un programme en lance un autre, le processus enfant **hérite** d'une copie de ces variables : c'est ce qui permet de configurer une application sans toucher à son code. Node.js les expose dans l'objet `process.env`.
+
+```bash
+# Linux et macOS : la variable n'existe que pour cette commande
+PORT=4000 node src/server.js
+
+# Linux et macOS : la variable existe pour toute la session du terminal
+export PORT=4000
+```
+
+```powershell
+# PowerShell (Windows)
+$env:PORT = "4000"
+node src/server.js
+```
+
+Trois propriétés expliquent la plupart des erreurs de configuration :
+
+- **toute valeur est une chaîne de caractères** : `process.env.PORT` vaut `"4000"`, jamais le nombre `4000` ;
+- une variable **absente** vaut `undefined`, une variable **vide** (`PORT=`) vaut `""` : ce sont deux cas différents ;
+- `process.env` est une copie au démarrage du processus : modifier le fichier `.env` pendant que le serveur tourne n'a aucun effet tant qu'il n'est pas relancé.
+
+```js
+// fichier complet : env-types.js
+console.log(typeof process.env.PORT);  // 'string' (ou 'undefined' si la variable est absente)
+
+process.env.DEBUG = true;              // Node convertit la valeur en chaîne
+console.log(process.env.DEBUG);        // 'true' (une chaîne, pas un booléen)
+console.log(typeof process.env.DEBUG); // 'string'
+```
+
+### La syntaxe d'un fichier `.env`
+
+Un fichier `.env` est un simple fichier texte qui liste des variables. Il n'a pas de norme officielle : chaque outil (Node, `dotenv`, Docker Compose) lit un sous-ensemble commun, avec de petites différences.
+
+```text
+# Un commentaire occupe toute la ligne
+NODE_ENV=development
+PORT=4000
+APP_NAME="Mon API"
+GREETING='Bonjour $USER'
+CORS_ORIGINS=http://localhost:5173,http://localhost:3000
+EMPTY_VALUE=
+PRIVATE_NOTE="première ligne
+seconde ligne"
+```
+
+| Règle | Détail |
+|-------|--------|
+| Forme de base | `NOM=valeur`, une variable par ligne ; privilégiez des noms en `MAJUSCULES_AVEC_TIRETS_BAS` |
+| Commentaires | Une ligne qui commence par `#` ; un commentaire de fin de ligne (` # ...`) est accepté après une valeur non quotée |
+| Guillemets | `"..."` et `'...'` délimitent la valeur ; utilisez-les dès que la valeur contient des espaces ou un `#` |
+| Valeur sur plusieurs lignes | Autorisée entre guillemets doubles (utile pour une clé PEM, voir plus loin) |
+| Préfixe `export` | Accepté (`export PORT=4000`), pour que le même fichier puisse être chargé par un shell |
+| Substitution `$AUTRE` | **Non interprétée** par Node ni par `dotenv` : `$USER` reste le texte `$USER` (le paquet `dotenv-expand` ajoute cette fonction) |
+
+> **Attention.** Il n'existe pas de types dans un fichier `.env` : `DEBUG=false` produit la chaîne `"false"`, qui est **vraie** quand on la teste avec `if (process.env.DEBUG)`. La section « Typage et conversion des valeurs » ci-dessous règle ce piège.
+
+### Charger un fichier `.env` : les méthodes disponibles
+
+Node.js ne lit aucun fichier `.env` tout seul. Il faut demander explicitement son chargement, avant que le code ne lise `process.env`.
+
+| Méthode | Syntaxe | Remarques |
+|---------|---------|-----------|
+| Option de la ligne de commande | `node --env-file=.env src/server.js` | Aucune dépendance. Une erreur est signalée si le fichier n'existe pas |
+| Fichier facultatif | `node --env-file-if-exists=.env.local src/server.js` | Ignore silencieusement un fichier absent (disponible à partir de Node 20.18 et 22.9) |
+| Plusieurs fichiers | `node --env-file=.env --env-file=.env.local src/server.js` | Les fichiers sont lus dans l'ordre : **le dernier l'emporte** en cas de doublon |
+| Depuis le code | `process.loadEnvFile('.env')` | Charge le fichier dans `process.env` (Node 20.12 et plus) ; sans argument, lit `./.env` ; lève une erreur `ENOENT` si le fichier est absent |
+| Lecture sans effet de bord | `util.parseEnv(texte)` | Transforme le contenu d'un fichier en objet **sans** modifier `process.env` (utile pour les tests) |
+| Bibliothèque `dotenv` | `import 'dotenv/config'` | Compatible avec toutes les versions de Node ; options `path`, `override`, `quiet` |
+
+```js
+// fichier complet : charger-env.js
+import { readFileSync } from 'node:fs';
+import { parseEnv } from 'node:util';
+
+// 1. Lecture seule : aucune variable n'est ajoutée à process.env
+const lues = parseEnv(readFileSync('.env', 'utf8'));
+console.log(lues.PORT); // '4000'
+
+// 2. Chargement réel dans process.env
+try {
+  process.loadEnvFile('.env.local');
+} catch (error) {
+  if (error.code !== 'ENOENT') throw error; // un fichier absent n'est pas une erreur ici
+}
+```
+
+```js
+// fragment : dotenv avec options
+import dotenv from 'dotenv';
+
+dotenv.config({
+  path: ['.env.local', '.env'], // plusieurs fichiers possibles
+  override: false,              // false (défaut) : une variable déjà définie n'est pas écrasée
+  quiet: true,                  // supprime les messages d'information de dotenv
+});
+```
+
+**Priorité entre les sources.** Quand une même variable est définie à plusieurs endroits, la valeur **déjà présente dans l'environnement du processus** (définie par le shell, Docker ou l'hébergeur) gagne sur celle d'un fichier `.env` : `PORT=9999 node --env-file=.env src/server.js` démarre sur le port 9999 même si le fichier contient `PORT=4000`. Avec `dotenv`, l'option `override: true` inverse ce comportement. Cette règle est précieuse : en production, la plateforme impose ses valeurs sans qu'un éventuel fichier oublié ne les remplace.
+
+> **Important.** Avec les modules ES, les `import` sont exécutés **avant** le reste du fichier. Si un module importé lit `process.env` en haut de son code (par exemple `config.js`), le fichier `.env` doit déjà être chargé : utilisez `--env-file` (chargement avant tout code) ou placez `import 'dotenv/config'` en **première** ligne d'import. Charger `.env` après coup dans le fichier principal arrive trop tard.
+
+### Typage et conversion des valeurs
+
+Comme toute valeur est une chaîne, la conversion se fait **explicitement**, en un seul endroit, au démarrage. Les pièges classiques :
+
+| Écriture | Résultat | Problème |
+|----------|----------|----------|
+| `Number(process.env.PORT)` avec `PORT` absent | `NaN` | `NaN` est silencieux : le serveur écoute sur un port invalide |
+| `Number('')` | `0` | Une variable vide devient `0` |
+| `Boolean('false')` ou `if ('false')` | `true` | Toute chaîne non vide est « vraie » |
+| `process.env.ORIGINS.split(',')` avec la variable absente | `TypeError` | Erreur tardive, à la première requête |
+
+Zod (déjà utilisé plus haut) sait décrire ces conversions. Voici une configuration plus complète que la variante précédente : booléens, listes, durées, URL, et règles qui dépendent de l'environnement.
+
+```js
+// fichier : src/config/env.js
+import { z } from 'zod';
+
+// "a, b ,c" -> ['a', 'b', 'c'] ; chaîne vide -> []
+const csv = z
+  .string()
+  .default('')
+  .transform((value) => value.split(',').map((item) => item.trim()).filter(Boolean));
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    PUBLIC_URL: z.url().default('http://localhost:3000'), // adresse publique, utilisée dans les liens des e-mails
+
+    DATABASE_URL: z.url(),
+    CORS_ORIGINS: csv,
+    TRUST_PROXY: z.coerce.number().int().min(0).default(0),
+    LOG_QUERIES: z.stringbool().default(false), // 'true', 'false', '1', '0', 'yes', 'no', 'on', 'off'
+
+    JWT_ACCESS_SECRET: z.string().min(32, 'Au moins 32 caractères'),
+    JWT_ACCESS_TTL: z.string().regex(/^\d+[smhd]$/, 'Format attendu : 15m, 1h, 7d'),
+    REFRESH_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+    BCRYPT_COST: z.coerce.number().int().min(10).max(15).default(12),
+  })
+  .superRefine((env, ctx) => {
+    // règles propres à la production
+    if (env.NODE_ENV === 'production' && env.CORS_ORIGINS.length === 0) {
+      ctx.addIssue({ code: 'custom', path: ['CORS_ORIGINS'], message: 'Obligatoire en production' });
+    }
+  });
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  console.error('Configuration invalide :');
+  for (const issue of parsed.error.issues) {
+    console.error(`  - ${issue.path.join('.')} : ${issue.message}`);
+  }
+  process.exit(1); // on n'affiche jamais les valeurs, seulement les noms des variables en cause
+}
+
+export const env = parsed.data;
+```
+
+```js
+// fichier : src/config/index.js
+import { env } from './env.js';
+
+// la configuration de l'application : regroupée, nommée, en camelCase
+export const config = Object.freeze({
+  env: env.NODE_ENV,
+  isProduction: env.NODE_ENV === 'production',
+  port: env.PORT,
+  publicUrl: env.PUBLIC_URL,
+  databaseUrl: env.DATABASE_URL,
+  corsOrigins: env.CORS_ORIGINS,
+  trustProxy: env.TRUST_PROXY,
+  bcryptCost: env.BCRYPT_COST,
+  jwt: Object.freeze({
+    accessSecret: env.JWT_ACCESS_SECRET,
+    accessTtl: env.JWT_ACCESS_TTL,
+    refreshTtlMs: env.REFRESH_TTL_DAYS * 24 * 3600 * 1000,
+  }),
+});
+```
+
+> **Remarque.** `z.coerce.boolean()` n'est **pas** adapté aux variables d'environnement : il applique `Boolean(valeur)`, donc `"false"` donne `true`. Utilisez `z.stringbool()` (Zod 4), qui comprend `"true"`, `"false"`, `"1"`, `"0"`, `"yes"`, `"no"`, `"on"` et `"off"`.
+
+Deux règles d'architecture rendent cette approche efficace :
+
+- **un seul module lit `process.env`** (ici `env.js`). Le reste du code importe `config`. On peut le faire respecter avec la règle ESLint `n/no-process-env` ;
+- l'application **refuse de démarrer** avec une configuration invalide (échec rapide, ou *fail fast*), plutôt que de planter à la première requête qui utilise la variable manquante. Le message d'erreur cite le **nom** de la variable, jamais sa valeur.
+
+### Classer ses réglages : secret, configuration, constante
+
+Toutes les valeurs d'une application n'ont pas le même statut. Les classer évite de mettre dans `.env` ce qui n'a rien à y faire, ou de laisser dans le code ce qui doit en sortir.
+
+| Catégorie | Exemples | Où la placer |
+|-----------|----------|--------------|
+| **Secret** (donne un accès ou permet de forger) | `JWT_ACCESS_SECRET`, mot de passe de la base, clé d'API | Variables d'environnement fournies par le gestionnaire de secrets ; jamais dans Git |
+| **Configuration** (varie selon l'environnement, sans danger) | `PORT`, `CORS_ORIGINS`, `LOG_LEVEL`, `NODE_ENV` | Variables d'environnement |
+| **Constante** (identique partout) | Nom du cookie de rafraîchissement, taille maximale d'une page, `issuer` du JWT | Dans le code, sous forme de constante nommée |
+
+> **Version.** `NODE_ENV` ne doit prendre que les valeurs `development`, `test` ou `production`. Express et de nombreuses bibliothèques testent seulement `production` : une valeur comme `staging` est traitée comme du développement (messages d'erreur détaillés, absence de cache des vues). Pour distinguer une préproduction, ajoutez une variable dédiée (`APP_ENV=staging`) et laissez `NODE_ENV=production`.
+
+### Protéger les secrets
+
+- **Générez des secrets aléatoires**, pas des phrases : `node -p "require('node:crypto').randomBytes(48).toString('base64url')"` produit une valeur de 64 caractères.
+- **Un secret par usage et par environnement** : la clé qui signe les jetons d'accès, celle qui signe les cookies et le mot de passe de la base sont trois secrets distincts, différents en développement, en préproduction et en production.
+- **`.env` hors de Git** : ajoutez-le à `.gitignore` *avant* le premier commit. Vérifiez avec `git ls-files .env` (aucune ligne ne doit apparaître).
+- **Un secret publié est un secret compromis** : le supprimer du dépôt ne suffit pas, il reste dans l'historique. Il faut le **révoquer et le remplacer**. Des outils comme `gitleaks` détectent les secrets avant le commit.
+- **Ne journalisez jamais** `process.env` ni l'objet `config` complet, et ne les renvoyez dans aucune route de diagnostic (section « Masquer les données sensibles »).
+- **Docker** : n'incluez pas `.env` dans l'image (`.dockerignore`) et ne passez pas un secret en `ARG` de construction, car il reste lisible dans l'historique de l'image. Fournissez-le à l'exécution (`docker run --env-file`, secrets de la plateforme).
+- **Rotation sans coupure** : pour changer la clé de signature des jetons sans déconnecter tout le monde, acceptez temporairement **deux** clés à la vérification (l'ancienne et la nouvelle) tout en signant avec la nouvelle. Les clés asymétriques avec identifiant `kid` (section « Choisir l'algorithme de signature ») rendent cette rotation naturelle.
+
+### Un fichier par situation
+
+En plus de `.env` et `.env.example` (section précédente), une organisation courante :
+
+| Fichier | Rôle | Dans Git ? |
+|---------|------|-----------|
+| `.env.example` | Liste de toutes les variables avec des valeurs factices | Oui |
+| `.env` | Valeurs de développement de la machine | Non |
+| `.env.local` | Surcharges personnelles qui ne concernent qu'un poste | Non |
+| `.env.test` | Valeurs des tests (base dédiée, secrets factices) | Oui s'il ne contient aucun secret réel |
+
+```json
+{
+  "scripts": {
+    "dev": "node --watch --env-file=.env --env-file-if-exists=.env.local src/server.js",
+    "test": "node --env-file=.env.test --test"
+  }
+}
+```
+
+Le fichier `.env.local`, cité en dernier, **surcharge** `.env`. Ce nom est une convention de la communauté, pas une règle de Node : c'est l'ordre des options `--env-file` qui compte.
+
 ---
 
 # Cookies et sessions
@@ -3853,6 +5354,233 @@ curl http://localhost:3000/me -H "Authorization: Bearer <le jeton reçu>"
 - **Où stocker le jeton côté client ?** En mémoire de l'application (perdu au rechargement), en `localStorage` (lisible par tout script de la page, donc vulnérable au XSS), ou dans un cookie `httpOnly` (protégé du XSS, mais soumis au CSRF, d'où `SameSite`). Aucune option n'est sans compromis.
 - Le secret de signature doit être long et aléatoire (32 caractères ou plus), propre à l'environnement.
 
+### Anatomie détaillée d'un JWT
+
+Un JWT (*JSON Web Token*) signé est, au sens de la norme, un **JWS** (*JSON Web Signature*) compact : trois segments encodés en **base64url** (l'alphabet de base64 adapté aux URL : `-` et `_` à la place de `+` et `/`, sans `=` final) et séparés par des points.
+
+```mermaid
+flowchart LR
+    H["En-tête (JSON)<br/>alg, typ, kid"] --> E1["base64url"]
+    P["Contenu (JSON)<br/>sub, exp, role..."] --> E2["base64url"]
+    E1 --> S["Signature = HMAC ou signature de<br/>en-tête.contenu avec la clé"]
+    E2 --> S
+    E1 --> T["en-tête.contenu.signature"]
+    E2 --> T
+    S --> T
+```
+
+Puisque l'en-tête et le contenu sont seulement **encodés**, n'importe qui peut les lire. Le code suivant le démontre :
+
+```js
+// fichier complet : jwt-anatomie.js
+import jwt from 'jsonwebtoken';
+
+const secret = 'un-secret-de-demonstration-assez-long-0123456789';
+
+const token = jwt.sign({ role: 'user' }, secret, {
+  subject: '42',
+  issuer: 'tasks-api',
+  audience: 'tasks-web',
+  expiresIn: '15m',
+  jwtid: 'a1b2c3',
+});
+
+const [header, payload, signature] = token.split('.');
+
+console.log(JSON.parse(Buffer.from(header, 'base64url').toString()));
+// { alg: 'HS256', typ: 'JWT' }
+console.log(JSON.parse(Buffer.from(payload, 'base64url').toString()));
+// { role: 'user', iat: 1796900609, exp: 1796901509, aud: 'tasks-web', iss: 'tasks-api', sub: '42', jti: 'a1b2c3' }
+console.log(signature.length); // la signature n'est pas du JSON : c'est du binaire encodé
+```
+
+**L'en-tête** décrit comment le jeton est signé : `alg` (algorithme), `typ` (toujours `JWT`) et, facultatif, `kid` (identifiant de la clé utilisée).
+
+**Le contenu** (*payload*) porte des **revendications** (*claims*). Sept noms sont normalisés et abrégés pour garder le jeton court :
+
+| Claim | Nom | Signification | Remarque |
+|-------|-----|---------------|----------|
+| `iss` | *issuer* | Qui a émis le jeton | À vérifier si plusieurs services émettent des jetons |
+| `sub` | *subject* | Pour qui : l'identifiant de l'utilisateur | Doit être une **chaîne** (`'42'`, pas `42`) ; convertir à la lecture |
+| `aud` | *audience* | Qui doit accepter le jeton | Empêche d'utiliser le jeton d'une API sur une autre |
+| `exp` | *expiration* | Date limite de validité | Contrôlée automatiquement par `jwt.verify` |
+| `nbf` | *not before* | Date avant laquelle le jeton est refusé | Rarement utile |
+| `iat` | *issued at* | Date d'émission | Ajoutée par `jwt.sign` |
+| `jti` | *JWT ID* | Identifiant unique du jeton | Permet de révoquer un jeton précis (voir plus bas) |
+
+Les dates sont des **secondes** depuis le 1er janvier 1970 (et non des millisecondes comme `Date.now()`). Tout autre nom (`role`, `plan`...) est une revendication **privée** : gardez-les peu nombreuses, car le jeton accompagne **chaque** requête.
+
+> **Attention.** `jwt.decode(token)` lit le contenu **sans vérifier la signature** : n'importe qui peut fabriquer un jeton dont `decode` renverra ce qu'il veut. Réservez `decode` à l'affichage ou au débogage, et n'autorisez jamais une action sur sa base. Seul `jwt.verify` prouve que le jeton a été émis par votre serveur et qu'il n'a pas expiré.
+
+Un JWT signé n'est **pas chiffré**. Il existe un format chiffré, le **JWE**, mais il est rare : le choix habituel est de ne rien mettre de confidentiel dans le jeton.
+
+### Choisir l'algorithme de signature
+
+| Algorithme | Famille | Clé | Usage typique |
+|------------|---------|-----|---------------|
+| `HS256` | Symétrique (HMAC-SHA-256) | **Un seul secret** partagé : il signe *et* il vérifie | Une application, un seul service qui émet et vérifie |
+| `RS256` | Asymétrique (RSA) | **Clé privée** pour signer, **clé publique** pour vérifier | Plusieurs services qui vérifient sans pouvoir émettre |
+| `ES256` | Asymétrique (ECDSA, courbe P-256) | Idem, avec des clés et des signatures plus courtes | Même usage que RS256, jetons plus compacts |
+
+Avec `HS256`, toute application qui peut **vérifier** un jeton peut aussi en **fabriquer** : le secret doit donc rester dans un seul service. Avec un algorithme asymétrique, on distribue seulement la clé publique ; une fuite chez un service qui vérifie ne permet pas de forger des jetons.
+
+```js
+// fichier complet : generer-cles.js
+import { generateKeyPairSync } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+
+const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+
+writeFileSync('jwt-private.pem', privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+writeFileSync('jwt-public.pem', publicKey.export({ type: 'spki', format: 'pem' }));
+console.log('Clés générées');
+```
+
+```js
+// fichier : src/auth/tokens.js (variante ES256)
+import { readFileSync } from 'node:fs';
+import jwt from 'jsonwebtoken';
+
+// une clé PEM tient sur plusieurs lignes : on la lit depuis un fichier dont le chemin est configuré
+const privateKey = readFileSync(process.env.JWT_PRIVATE_KEY_PATH);
+const publicKey = readFileSync(process.env.JWT_PUBLIC_KEY_PATH);
+
+export function signAccessToken(user) {
+  return jwt.sign({ role: user.role }, privateKey, {
+    algorithm: 'ES256',
+    keyid: 'k-2026-01',          // identifiant de la clé, placé dans l'en-tête (kid)
+    subject: String(user.id),
+    expiresIn: '15m',
+  });
+}
+
+export function verifyAccessToken(token) {
+  return jwt.verify(token, publicKey, { algorithms: ['ES256'] });
+}
+```
+
+**Rotation de clés.** On publie les clés publiques sous forme d'un **JWKS** (*JSON Web Key Set*, un document JSON listant les clés avec leur `kid`). Le vérificateur lit le `kid` de l'en-tête, choisit la clé correspondante, et peut donc accepter deux clés pendant la transition. Pour implémenter cela proprement (récupération, mise en cache, rotation), la bibliothèque `jose` est une alternative moderne à `jsonwebtoken`.
+
+> **Sécurité.** Toujours fixer la liste `algorithms` à la vérification. Sans elle, un attaquant peut modifier l'en-tête du jeton pour choisir l'algorithme qui l'arrange (`none`, ou `HS256` en utilisant votre **clé publique** comme secret HMAC : c'est l'attaque par confusion d'algorithme). Pour `RS256` et `ES256`, vérifiez avec `algorithms: ['RS256']` ou `['ES256']` seulement.
+
+### Les options de `jwt.sign()` et `jwt.verify()`
+
+Options de `jwt.sign(contenu, clé, options)` :
+
+| Option | Rôle | Remarque |
+|--------|------|----------|
+| `algorithm` | Algorithme de signature | `HS256` par défaut avec un secret |
+| `expiresIn` | Durée de validité | Un **nombre** est en **secondes** ; une chaîne doit porter une unité (`'15m'`, `'2h'`, `'7d'`). La chaîne `'120'` signifie 120 **millisecondes** |
+| `notBefore` | Délai avant que le jeton ne devienne valide | Même format que `expiresIn` |
+| `subject`, `issuer`, `audience` | Écrivent `sub`, `iss`, `aud` | Plus lisible que de les mettre dans le contenu |
+| `jwtid` | Écrit `jti` | Identifiant unique, utile pour la révocation |
+| `keyid` | Écrit `kid` dans l'en-tête | Pour la rotation des clés |
+| `noTimestamp` | Ne pas écrire `iat` | Rarement souhaitable |
+
+Options de `jwt.verify(jeton, clé, options)` :
+
+| Option | Rôle | Remarque |
+|--------|------|----------|
+| `algorithms` | Liste blanche des algorithmes acceptés | **Toujours la renseigner** |
+| `issuer`, `audience`, `subject` | Valeurs attendues | Le jeton est refusé si elles diffèrent |
+| `clockTolerance` | Marge d'erreur d'horloge, en secondes | Utile si plusieurs serveurs ont des horloges légèrement décalées |
+| `maxAge` | Âge maximal depuis `iat` | Plus strict que `exp` |
+| `complete` | Renvoie `{ header, payload, signature }` | Pour lire le `kid` avant de choisir la clé |
+| `ignoreExpiration` | Ignore `exp` | **Ne jamais l'activer** hors d'un outil de diagnostic |
+
+Les erreurs levées par `jwt.verify` sont des instances de classes que l'on peut distinguer :
+
+| Classe | Cause | Message typique |
+|--------|-------|-----------------|
+| `TokenExpiredError` | `exp` dépassé (propriété `expiredAt`) | `jwt expired` |
+| `NotBeforeError` | `nbf` pas encore atteint | `jwt not active` |
+| `JsonWebTokenError` | Tous les autres cas : signature fausse, jeton mal formé, algorithme ou `aud` refusé | `invalid signature`, `jwt malformed`, `invalid algorithm`... |
+
+`TokenExpiredError` et `NotBeforeError` héritent de `JsonWebTokenError` : il faut donc tester la classe **la plus précise en premier**.
+
+### Isoler la logique JWT dans un module
+
+L'exemple d'authentification vu plus haut écrit `jwt.sign` et `jwt.verify` directement dans les routes. Dès que le projet grandit, on regroupe la signature et la vérification dans **un seul module** : changer d'algorithme, de durée ou de clé ne touche alors qu'un fichier, et les erreurs sont traduites une seule fois.
+
+```js
+// fichier : src/auth/tokens.js
+import jwt from 'jsonwebtoken';
+import { config } from '../config/index.js';
+import { AppError } from '../utils/app-error.js';
+
+const ISSUER = 'tasks-api';
+const AUDIENCE = 'tasks-web';
+
+export function signAccessToken(user) {
+  return jwt.sign({ role: user.role }, config.jwt.accessSecret, {
+    algorithm: 'HS256',
+    subject: String(user.id),
+    issuer: ISSUER,
+    audience: AUDIENCE,
+    expiresIn: config.jwt.accessTtl,
+  });
+}
+
+export function verifyAccessToken(token) {
+  try {
+    const payload = jwt.verify(token, config.jwt.accessSecret, {
+      algorithms: ['HS256'],
+      issuer: ISSUER,
+      audience: AUDIENCE,
+    });
+    return { id: Number(payload.sub), role: payload.role };
+  } catch (error) {
+    if (error instanceof jwt.TokenExpiredError) {
+      throw new AppError('Jeton expiré', 401, { code: 'TOKEN_EXPIRED' });
+    }
+    throw new AppError('Jeton invalide', 401, { code: 'TOKEN_INVALID' });
+  }
+}
+```
+
+```js
+// fichier : src/middlewares/authenticate.js
+import { verifyAccessToken } from '../auth/tokens.js';
+import { AppError } from '../utils/app-error.js';
+
+export function authenticate(req, res, next) {
+  const [scheme, token] = (req.get('Authorization') ?? '').split(' ');
+  if (scheme !== 'Bearer' || !token) {
+    throw new AppError('Jeton manquant', 401, { code: 'TOKEN_MISSING' });
+  }
+  req.user = verifyAccessToken(token); // { id, role }
+  next();
+}
+```
+
+Le middleware peut lever l'erreur directement avec `throw` : Express la transmet au gestionnaire d'erreurs. Le champ `details.code` de la réponse distingue `TOKEN_EXPIRED` (le client doit demander un nouveau jeton avec le jeton de rafraîchissement) de `TOKEN_INVALID` (il doit se reconnecter). Un message générique évite de révéler pourquoi un jeton est refusé.
+
+### Ce que le jeton affirme et ce que la base sait
+
+Le rôle placé dans un jeton d'accès reste vrai **jusqu'à son expiration**, même si l'administrateur retire ce rôle, désactive le compte ou supprime l'utilisateur entre-temps. Deux stratégies :
+
+| Stratégie | Principe | Compromis |
+|-----------|----------|-----------|
+| Faire confiance au jeton | Aucune requête à la base par appel | Une révocation met jusqu'à `expiresIn` minutes à s'appliquer |
+| Revérifier dans la base | Charger l'utilisateur à chaque requête, ou pour les actions sensibles (suppression, paiement, changement de mot de passe) | Plus coûteux, mais exact |
+
+Le choix courant : jeton d'accès court (5 à 15 minutes), confiance au jeton pour les lectures, et revérification en base pour les opérations sensibles.
+
+### Lire le jeton d'accès dans un cookie
+
+Une application web qui n'a pas besoin de jeton lisible par JavaScript peut placer **aussi** le jeton d'accès dans un cookie `httpOnly`. Le middleware accepte alors les deux sources :
+
+```js
+// fragment : extraction du jeton (en-tête Authorization ou cookie, cookie-parser requis)
+function extractToken(req) {
+  const [scheme, token] = (req.get('Authorization') ?? '').split(' ');
+  if (scheme === 'Bearer' && token) return token;
+  return req.cookies?.access_token ?? null;
+}
+```
+
+Dès que l'authentification passe par un cookie, le navigateur l'envoie automatiquement : les protections contre le CSRF de la section « CSRF : comprendre et se protéger » deviennent **obligatoires**, alors qu'elles ne le sont pas pour un jeton transmis dans l'en-tête `Authorization`.
+
 ## Le jeton de rafraîchissement
 
 Un jeton d'accès court limite les dégâts en cas de vol, mais obliger l'utilisateur à se reconnecter toutes les 15 minutes est inacceptable. Le **jeton de rafraîchissement** (*refresh token*), longue durée, stocké dans un cookie `httpOnly`, permet d'obtenir un nouveau jeton d'accès. On l'enregistre côté serveur **haché** (ce qui permet de le révoquer) et on le fait **tourner** : chaque utilisation en émet un nouveau et invalide l'ancien.
@@ -3897,6 +5625,163 @@ app.post('/auth/refresh', (req, res) => {
 ```
 
 En production, remplacez la `Map` par une table de la base ou Redis, avec une date d'expiration ; si un jeton déjà utilisé est présenté de nouveau, c'est le signe d'un vol : révoquez alors toute la famille de jetons de l'utilisateur.
+
+### Le cycle de vie complet des deux jetons
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant A as API Express
+    participant D as Base de données
+    C->>A: POST /api/auth/login (email, mot de passe)
+    A->>D: Enregistre le jeton de rafraîchissement (haché)
+    A-->>C: Jeton d'accès (corps JSON) + cookie refresh_token (httpOnly)
+    C->>A: GET /api/tasks avec Authorization: Bearer
+    A-->>C: 200
+    Note over C,A: 15 minutes plus tard, le jeton d'accès expire
+    C->>A: GET /api/tasks (jeton expiré)
+    A-->>C: 401 TOKEN_EXPIRED
+    C->>A: POST /api/auth/refresh (cookie envoyé automatiquement)
+    A->>D: Marque l'ancien jeton comme utilisé, crée le suivant
+    A-->>C: Nouveau jeton d'accès + nouveau cookie refresh_token
+    C->>A: GET /api/tasks avec le nouveau jeton
+    A-->>C: 200
+    C->>A: POST /api/auth/logout
+    A->>D: Révoque la famille de jetons
+    A-->>C: 204 + cookie supprimé
+```
+
+Les deux jetons ont des rôles complémentaires :
+
+| | Jeton d'accès | Jeton de rafraîchissement |
+|--|---------------|---------------------------|
+| Format | JWT signé, lisible par le client | Chaîne aléatoire **opaque** (aucun contenu) |
+| Durée de vie | Courte (5 à 15 minutes) | Longue (jours ou semaines) |
+| Vérification | Calcul de la signature, **sans base de données** | Recherche en **base de données** (empreinte) |
+| Envoyé à | Toutes les routes de l'API | Seulement `/auth/refresh` et `/auth/logout` |
+| Stockage côté client | Mémoire de l'application | Cookie `httpOnly` |
+| Révocable | Non (il expire seul) | Oui (on le supprime ou le marque révoqué en base) |
+
+Le jeton de rafraîchissement n'a pas besoin d'être un JWT : une valeur aléatoire de 48 octets, stockée **hachée** en base, suffit et ne contient aucune information exploitable si elle fuit.
+
+### Où transporter chaque jeton
+
+| Choix | Avantages | Limites |
+|-------|-----------|---------|
+| Jeton d'accès dans la mémoire de l'application, rafraîchissement en cookie `httpOnly` | Aucun jeton lisible par un script volé (XSS) à long terme ; le cookie ne part que vers `/auth` | Le jeton d'accès est perdu au rechargement de la page : on en redemande un par `/auth/refresh` au démarrage de l'application |
+| Les deux dans des cookies `httpOnly` | Aucun code de gestion côté client | Les protections CSRF deviennent nécessaires pour toutes les routes |
+| Les deux dans le corps de la réponse (application mobile) | Simple pour un client non navigateur | Le client doit les ranger dans un stockage sécurisé du système (trousseau, Keystore) |
+
+Quand le front-end et l'API sont sur des **origines différentes**, le cookie de rafraîchissement n'est envoyé que si le client demande les informations d'identification et que le serveur les autorise :
+
+```js
+// fragment : API (le paquet cors est décrit dans la chapitre « CORS : autoriser d'autres origines »)
+app.use(cors({ origin: ['https://app.example.com'], credentials: true }));
+```
+
+```js
+// fragment : navigateur
+await fetch('https://api.example.com/api/auth/refresh', {
+  method: 'POST',
+  credentials: 'include', // envoie et accepte les cookies d'un autre site
+});
+```
+
+Avec des origines sur des **sites** différents (domaines distincts), le cookie doit être déclaré `sameSite: 'none'` et `secure: true`, et les navigateurs bloquent de plus en plus les cookies tiers. La solution robuste est de servir le front-end et l'API sous le même site (par exemple `app.example.com` et `api.example.com`) ou derrière un même reverse proxy.
+
+### Les familles de jetons et la détection de réutilisation
+
+Avec la rotation, chaque jeton de rafraîchissement ne sert **qu'une fois**. Si un jeton déjà utilisé est présenté de nouveau, soit le client a un défaut, soit **quelqu'un a copié le jeton**. Pour réagir, on regroupe tous les jetons issus d'une même connexion dans une **famille** (un identifiant commun) et on enregistre l'état de chacun.
+
+```mermaid
+flowchart TD
+    A["Jeton présenté"] --> B{"Existe en base<br/>et non expiré ?"}
+    B -- non --> X1["401 : jeton invalide"]
+    B -- oui --> C{"Déjà utilisé<br/>ou révoqué ?"}
+    C -- non --> D["Marquer comme utilisé<br/>créer le jeton suivant<br/>de la même famille"]
+    C -- oui --> E{"Utilisé il y a moins<br/>de quelques secondes ?"}
+    E -- oui --> X2["401, sans autre action<br/>(appels simultanés légitimes)"]
+    E -- non --> F["Réutilisation suspecte :<br/>révoquer toute la famille"]
+    F --> X3["401 : reconnexion obligatoire"]
+```
+
+| État du jeton présenté | Décision |
+|------------------------|----------|
+| Inconnu ou expiré | Refuser (401) |
+| Valide et jamais utilisé | Accepter, le marquer « utilisé », émettre le suivant dans la même famille |
+| Utilisé il y a longtemps | **Réutilisation** : révoquer toute la famille, refuser |
+| Utilisé il y a quelques secondes | Refuser sans révoquer (probable double requête légitime) |
+| Déjà révoqué | Refuser |
+
+L'implémentation complète avec une base de données (modèle Prisma, transaction, test de concurrence) est présentée dans la section « Authentification persistée avec Prisma ».
+
+### Plusieurs onglets et appels simultanés
+
+Deux requêtes peuvent expirer en même temps, ou deux onglets du navigateur peuvent demander un rafraîchissement au même instant avec le même cookie. Sans précaution, la deuxième requête présente un jeton que la première vient de « consommer » et déclenche la détection de réutilisation : l'utilisateur est déconnecté sans raison. Deux protections complémentaires :
+
+- **côté serveur** : réclamer le jeton de façon **atomique** (une seule requête `UPDATE ... WHERE used_at IS NULL` réussit) et tolérer une courte **période de grâce** pendant laquelle un jeton tout juste utilisé est simplement refusé ;
+- **côté client** : ne lancer qu'**un seul** rafraîchissement à la fois et faire attendre les autres requêtes sur le même résultat.
+
+```js
+// fichier : client/api.js (code exécuté dans le navigateur)
+let accessToken = null;
+let refreshing = null; // promesse partagée par toutes les requêtes en attente
+
+async function refreshAccessToken() {
+  refreshing ??= fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
+    .then(async (response) => {
+      if (!response.ok) throw new Error('Session expirée');
+      accessToken = (await response.json()).accessToken;
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
+
+export async function api(path, options = {}) {
+  const send = () =>
+    fetch(`/api${path}`, {
+      ...options,
+      credentials: 'include',
+      headers: { ...options.headers, ...(accessToken && { Authorization: `Bearer ${accessToken}` }) },
+    });
+
+  let response = await send();
+  if (response.status === 401) {
+    try {
+      await refreshAccessToken(); // une seule requête de rafraîchissement, même si dix appels ont échoué
+    } catch {
+      return response;           // le rafraîchissement a échoué : l'application redirige vers la connexion
+    }
+    response = await send();     // on rejoue la requête une seule fois
+  }
+  return response;
+}
+```
+
+### Déconnexion et révocation
+
+Se déconnecter ne consiste pas à « supprimer le jeton côté client » : un jeton copié resterait utilisable. La déconnexion doit **détruire l'état côté serveur**.
+
+| Action | Ce qu'il faut faire |
+|--------|---------------------|
+| Déconnexion d'un appareil | Révoquer la **famille** du jeton de rafraîchissement présenté, puis effacer le cookie |
+| Déconnexion de tous les appareils | Révoquer tous les jetons de rafraîchissement de l'utilisateur |
+| Changement ou réinitialisation du mot de passe | Révoquer tous les jetons de rafraîchissement : un attaquant qui avait volé une session perd son accès |
+| Suspension d'un compte | Révoquer les jetons de rafraîchissement ; le jeton d'accès en cours expirera seul (≤ 15 minutes) |
+
+Pour effacer un cookie, `res.clearCookie` doit recevoir les **mêmes attributs** (`path`, `domain`, `sameSite`...) que `res.cookie` : sinon le navigateur considère qu'il s'agit d'un autre cookie et ne supprime rien. Dans Express 5, `clearCookie` ignore les options `maxAge` et `expires` : il suffit de réutiliser les autres options.
+
+Un jeton d'accès déjà émis reste valide jusqu'à son expiration. Si cette durée est inacceptable (par exemple pour un compte compromis), trois méthodes existent, de la plus simple à la plus coûteuse :
+
+| Méthode | Principe | Coût |
+|---------|----------|------|
+| Durée très courte | Diminuer `expiresIn` (5 minutes) | Plus de rafraîchissements |
+| Liste de refus (*denylist*) | Enregistrer le `jti` des jetons révoqués dans Redis, avec une expiration égale à la durée de vie restante du jeton ; `authenticate` la consulte | Une lecture Redis par requête |
+| Numéro de version | Colonne `tokenVersion` sur l'utilisateur, copiée dans le jeton ; on la compare à la base | Une lecture en base par requête |
+
+Les deux dernières méthodes réintroduisent un accès au stockage à chaque requête : elles retirent une partie de l'intérêt « sans état » du JWT. À réserver aux applications qui exigent une révocation immédiate.
 
 ## Connexion via un fournisseur externe (OAuth 2.0 et OpenID Connect)
 
@@ -4203,7 +6088,7 @@ if (err.name === 'CastError') {             // Mongoose : identifiant mal formé
 
 ## Les migrations de schéma
 
-La structure de la base évolue avec l'application. Une **migration** est un fichier versionné qui décrit une modification (créer une table, ajouter une colonne) et que l'on applique de façon ordonnée sur chaque environnement. Utilisez l'outil de votre bibliothèque (`node-pg-migrate`, migrations de Knex, Prisma Migrate), commitez les fichiers et ne modifiez jamais à la main la base de production. Évitez les options de synchronisation automatique du schéma (`synchronize` dans certains ORM) hors développement : elles peuvent supprimer des données.
+La structure de la base évolue avec l'application. Une **migration** est un fichier versionné qui décrit une modification (créer une table, ajouter une colonne) et que l'on applique de façon ordonnée sur chaque environnement. Utilisez l'outil de votre bibliothèque (`node-pg-migrate`, migrations de Knex, Prisma Migrate, détaillé dans le chapitre « Prisma ORM »), commitez les fichiers et ne modifiez jamais à la main la base de production. Évitez les options de synchronisation automatique du schéma (`synchronize` dans certains ORM) hors développement : elles peuvent supprimer des données.
 
 ## Le danger : l'injection SQL
 
@@ -4230,6 +6115,1408 @@ Les ORM protègent généralement contre ce problème, sauf si vous écrivez des
 - Réglez la taille du pool (`max` dans `pg.Pool`) en fonction de ce que supporte la base : plusieurs instances de l'application multiplient le nombre de connexions.
 - Avec MongoDB, les filtres construits à partir du client sont vulnérables à l'injection de **opérateurs** : un corps `{"email": {"$ne": null}}` transforme `find({ email: req.body.email })` en « tous les utilisateurs ». Validez les types (Zod : `z.string()`), ou activez `mongoose.set('sanitizeFilter', true)`.
 - Fermez proprement les connexions à l'arrêt : `await pool.end()` ou `await mongoose.disconnect()`.
+
+---
+
+# Concevoir une base de données relationnelle
+
+Avant d'utiliser un ORM, il faut comprendre ce qu'il manipule : une base de données **relationnelle**. Les notions de ce chapitre (tables, clés, relations, index, transactions) sont indépendantes d'Express et de Prisma ; elles expliquent chaque ligne du schéma Prisma présenté ensuite.
+
+## Le modèle relationnel
+
+Une base relationnelle (PostgreSQL, MySQL, SQLite, SQL Server) range les données dans des **tables**. Une table décrit **un type de chose** (utilisateurs, tâches) :
+
+- une **colonne** est un attribut (`email`), avec un **type** fixe (texte, entier, date...) ;
+- une **ligne** (ou enregistrement) est une occurrence (un utilisateur précis) ;
+- le **schéma** est l'ensemble des tables et de leurs colonnes. Il est **fixé à l'avance** et la base le fait respecter, ce qui la distingue d'une base de documents comme MongoDB où chaque document peut avoir sa propre forme.
+
+| id | email | role | created_at |
+|----|-------|------|------------|
+| 1 | awa@example.com | USER | 2026-12-01 09:00 |
+| 2 | koffi@example.com | ADMIN | 2026-12-02 14:30 |
+
+Le langage **SQL** interroge et modifie ces tables. Prisma le génère à votre place, mais le lire reste indispensable pour comprendre les performances et les erreurs :
+
+```sql
+-- créer une table
+CREATE TABLE users (
+  id         SERIAL PRIMARY KEY,
+  email      TEXT NOT NULL UNIQUE,
+  role       TEXT NOT NULL DEFAULT 'USER',
+  created_at TIMESTAMP NOT NULL DEFAULT now()
+);
+
+INSERT INTO users (email) VALUES ('awa@example.com');          -- ajouter
+SELECT id, email FROM users WHERE role = 'USER' ORDER BY id;   -- lire
+UPDATE users SET role = 'ADMIN' WHERE id = 1;                  -- modifier
+DELETE FROM users WHERE id = 2;                                -- supprimer
+```
+
+## Les types de colonnes
+
+| Besoin | Type SQL (PostgreSQL) | Type Prisma | Remarques |
+|--------|-----------------------|-------------|-----------|
+| Texte court ou long | `TEXT`, `VARCHAR(n)` | `String` | `TEXT` suffit en PostgreSQL |
+| Nombre entier | `INTEGER`, `BIGINT` | `Int`, `BigInt` | `BigInt` devient un `BigInt` JavaScript, que `JSON.stringify` refuse |
+| Nombre décimal | `DOUBLE PRECISION` | `Float` | Approximatif : à éviter pour l'argent |
+| Montant exact | `NUMERIC(10,2)` | `Decimal` | Ou un entier de centimes |
+| Vrai ou faux | `BOOLEAN` | `Boolean` | |
+| Date et heure | `TIMESTAMP`, `TIMESTAMPTZ` | `DateTime` | Stocker en UTC |
+| Données JSON | `JSONB` | `Json` | Pour des structures libres ; interrogeable mais moins contraint |
+| Valeur parmi une liste | `ENUM` | `enum` | Exemple : `USER`, `ADMIN` |
+
+> **Important.** N'utilisez jamais un nombre à virgule flottante pour de l'argent : `0.1 + 0.2` vaut `0.30000000000000004`. Stockez soit des **centimes** dans un entier, soit un type décimal exact (`NUMERIC`, `Decimal` dans Prisma, qui renvoie un objet `Decimal` et non un nombre JavaScript).
+
+## Les clés primaires
+
+Une **clé primaire** identifie une ligne de façon unique et stable. Elle est obligatoire et ne change jamais.
+
+| Choix | Exemple | Avantages | Inconvénients |
+|-------|---------|-----------|---------------|
+| Entier auto-incrémenté | `1, 2, 3...` | Compact, rapide, lisible | Prévisible : `/users/1`, `/users/2` laissent deviner le nombre de lignes et permettent l'énumération |
+| UUID | `3f2c...-4a1b-...` | Imprévisible, générable côté application | 16 octets, moins lisible |
+| CUID, ULID | `cm1x...` | Imprévisible, triable par date de création | Format propre à une bibliothèque |
+
+Une clé exposée dans une URL doit **toujours** être accompagnée d'un contrôle d'accès (section « Le contrôle d'accès à une ressource ») : un identifiant imprévisible ne remplace pas une autorisation.
+
+## Les contraintes d'intégrité
+
+Une **contrainte** est une règle que la base fait respecter, quelle que soit l'application qui écrit. C'est le dernier filet de sécurité, après la validation de l'API.
+
+| Contrainte | Rôle | Exemple |
+|------------|------|---------|
+| `NOT NULL` | La colonne doit avoir une valeur | `email` |
+| `UNIQUE` | Aucune valeur en double dans la colonne | `email` |
+| `DEFAULT` | Valeur utilisée quand aucune n'est fournie | `role = 'USER'` |
+| `CHECK` | Condition arbitraire sur la valeur | `price >= 0` |
+| `PRIMARY KEY` | `NOT NULL` + `UNIQUE`, identifie la ligne | `id` |
+| `FOREIGN KEY` | La valeur doit exister dans une autre table | `tasks.user_id` |
+
+Une violation de contrainte produit une erreur **attendue** (e-mail déjà pris) que l'API traduit en 409 ou 422, pas en 500 (section « Les erreurs de Prisma »).
+
+## Les relations entre tables
+
+Les données liées sont rangées dans des tables **séparées**, reliées par une **clé étrangère** : une colonne qui contient la clé primaire d'une autre table. Stocker plutôt les tâches « dans » l'utilisateur dupliquerait les informations et rendrait chaque modification risquée.
+
+### Un à plusieurs (1-N)
+
+Cas le plus fréquent : un utilisateur a **plusieurs** tâches, une tâche appartient à **un seul** utilisateur. La clé étrangère se place du côté « plusieurs ».
+
+```mermaid
+erDiagram
+    USER ||--o{ TASK : possede
+    USER {
+        int id PK
+        string email
+    }
+    TASK {
+        int id PK
+        string title
+        int user_id FK
+    }
+```
+
+```sql
+CREATE TABLE tasks (
+  id      SERIAL PRIMARY KEY,
+  title   TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- les tâches d'un utilisateur, avec son e-mail : une jointure
+SELECT u.email, t.title
+FROM users u
+JOIN tasks t ON t.user_id = u.id
+WHERE u.id = 1;
+```
+
+Une **jointure** (`JOIN`) recompose, au moment de la lecture, les informations réparties dans plusieurs tables.
+
+### Un à un (1-1)
+
+Une ligne de A correspond à **au plus une** ligne de B (utilisateur et profil). La clé étrangère porte une contrainte `UNIQUE` pour interdire un second profil.
+
+### Plusieurs à plusieurs (N-N)
+
+Un article a plusieurs étiquettes, une étiquette concerne plusieurs articles. Une clé étrangère ne suffit pas : on crée une **table de jointure** qui contient une ligne par association.
+
+```mermaid
+erDiagram
+    POST ||--o{ POST_TAG : a
+    TAG ||--o{ POST_TAG : classe
+    POST {
+        int id PK
+        string title
+    }
+    TAG {
+        int id PK
+        string name
+    }
+    POST_TAG {
+        int post_id FK
+        int tag_id FK
+    }
+```
+
+```sql
+CREATE TABLE post_tags (
+  post_id INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+  tag_id  INTEGER NOT NULL REFERENCES tags(id)  ON DELETE CASCADE,
+  PRIMARY KEY (post_id, tag_id)   -- une même association ne peut exister qu'une fois
+);
+```
+
+Quand l'association porte elle-même une information (date d'ajout, rôle dans un projet), la table de jointure devient une vraie entité.
+
+### Que devient une ligne liée quand on supprime l'autre ?
+
+L'**action référentielle** d'une clé étrangère (`ON DELETE`) décide du comportement :
+
+| Action | Effet à la suppression de la ligne parente | Cas d'usage |
+|--------|--------------------------------------------|-------------|
+| `CASCADE` | Les lignes liées sont supprimées aussi | Les tâches disparaissent avec leur utilisateur |
+| `RESTRICT` | La suppression est refusée s'il reste des lignes liées | Une catégorie encore utilisée |
+| `SET NULL` | La clé étrangère devient `NULL` (colonne facultative) | Un article dont l'auteur est supprimé |
+| `NO ACTION` | Comme `RESTRICT`, mais vérifié en fin de transaction | |
+
+Choisissez ce comportement **pour chaque relation** : un `CASCADE` mal placé supprime en silence des données précieuses.
+
+## La normalisation
+
+**Normaliser**, c'est répartir les données de façon à ne pas répéter la même information à plusieurs endroits. Trois règles suffisent pour la plupart des cas :
+
+1. **une valeur par cellule** : pas de liste d'étiquettes dans une colonne texte (`"a,b,c"`), mais une table liée ;
+2. **tout dépend de la clé** : une colonne décrit la ligne entière, pas une partie de sa clé ;
+3. **rien ne dépend d'une colonne non clé** : le nom de la ville ne se répète pas dans chaque commande, on stocke une référence vers une table `cities`.
+
+Un défaut de normalisation produit des **anomalies** : si le nom d'un client est copié dans mille commandes, le corriger demande mille modifications, et l'oubli d'une seule rend les données contradictoires. On accepte parfois de dupliquer volontairement une donnée (dénormalisation) pour accélérer une lecture, mais c'est une décision de performance mesurée, jamais un point de départ.
+
+## Les index
+
+Sans index, chercher `WHERE email = '...'` oblige la base à lire **toutes** les lignes (balayage séquentiel). Un **index** est une structure auxiliaire triée (le plus souvent un arbre B) qui permet de retrouver une ligne en quelques lectures, comme l'index d'un livre.
+
+| Quand créer un index | Exemple |
+|----------------------|---------|
+| Colonnes de filtrage fréquent | `WHERE user_id = ...` |
+| Colonnes de tri fréquent | `ORDER BY created_at DESC` |
+| Clés étrangères | `tasks.user_id` (PostgreSQL ne l'indexe pas automatiquement) |
+| Unicité | `UNIQUE` crée un index automatiquement |
+
+```sql
+CREATE INDEX tasks_user_id_idx ON tasks (user_id);
+CREATE INDEX tasks_user_done_idx ON tasks (user_id, done);  -- index composé : l'ordre des colonnes compte
+```
+
+Un index composé `(user_id, done)` sert les recherches sur `user_id` seul ou sur `user_id` et `done`, mais pas sur `done` seul. Chaque index **ralentit les écritures** et occupe de la place : indexez ce que vos requêtes utilisent réellement, pas toutes les colonnes. La commande `EXPLAIN ANALYZE` montre le plan d'exécution d'une requête et indique si un index est utilisé.
+
+## Les transactions et les propriétés ACID
+
+Une **transaction** regroupe plusieurs opérations en une seule unité. Les bases relationnelles garantissent les propriétés **ACID** :
+
+| Propriété | Garantie |
+|-----------|----------|
+| **A**tomicité | Tout réussit, ou rien n'est appliqué |
+| **C**ohérence | Les contraintes sont respectées avant et après la transaction |
+| **I**solation | Des transactions simultanées ne voient pas leurs états intermédiaires respectifs |
+| **D**urabilité | Une transaction validée survit à une panne |
+
+Le cas typique est le virement : débiter un compte et en créditer un autre doivent réussir ensemble. L'**isolation** a des niveaux (`READ COMMITTED` par défaut en PostgreSQL, `REPEATABLE READ`, `SERIALIZABLE`) : plus le niveau est strict, plus les anomalies de lecture concurrente sont évitées, au prix de transactions parfois refusées qu'il faut rejouer.
+
+## Relationnel ou document ?
+
+| Critère | Relationnel (PostgreSQL, MySQL) | Document (MongoDB) |
+|---------|---------------------------------|--------------------|
+| Structure | Schéma fixe, imposé par la base | Souple, par document |
+| Relations | Clés étrangères, jointures | Imbrication ou références manuelles |
+| Cohérence | Contraintes, transactions ACID au cœur du modèle | Possible, mais à la charge de l'application |
+| Cas typique | Données liées et contraintes fortes (commandes, comptes) | Données hétérogènes, structure évolutive |
+
+Le reste du cours utilise **PostgreSQL**, un choix par défaut solide pour une API ; les concepts de Prisma présentés ensuite s'appliquent aussi à MySQL, SQLite et SQL Server.
+
+## Conserver l'historique : suppression logique et horodatage
+
+Deux habitudes courantes dans les schémas d'application :
+
+- **horodater chaque ligne** : `createdAt` (rempli à la création) et `updatedAt` (mis à jour à chaque modification) aident au débogage et à l'audit ;
+- **suppression logique** (*soft delete*) : au lieu de supprimer la ligne, on renseigne une colonne `deletedAt`. On peut restaurer la donnée, mais **toutes** les requêtes doivent penser à ignorer les lignes supprimées, et une contrainte `UNIQUE` continue de compter les lignes « supprimées ». À utiliser quand l'historique a une valeur métier ou légale, pas par réflexe.
+
+---
+
+# Prisma ORM
+
+## Qu'est-ce que Prisma ?
+
+Un **ORM** (*Object-Relational Mapping*) fait le lien entre les tables d'une base relationnelle et les objets du langage : au lieu d'écrire du SQL en chaînes de caractères, on appelle des fonctions (`prisma.user.findMany(...)`) qui génèrent et exécutent le SQL correspondant. **Prisma ORM** se compose de quatre éléments :
+
+| Élément | Rôle |
+|---------|------|
+| **Prisma Schema** (`schema.prisma`) | Un fichier qui décrit les modèles (tables), leurs champs et leurs relations : la **source de vérité** |
+| **Prisma Client** | Une bibliothèque de requêtes **générée** à partir du schéma, avec autocomplétion et typage |
+| **Prisma Migrate** | Un outil qui traduit les changements du schéma en **migrations SQL** versionnées |
+| **Prisma Studio** | Une interface web pour consulter et modifier les données en développement |
+
+```mermaid
+flowchart LR
+    S["schema.prisma<br/>(modèles)"] -- "prisma migrate dev" --> M["migrations SQL<br/>+ base de données"]
+    S -- "prisma generate" --> C["Client généré<br/>(src/generated/prisma)"]
+    C -- "requêtes" --> A["Application Express"]
+    A -- "SQL via le pilote pg" --> M
+```
+
+> **Version.** Ce chapitre utilise **Prisma ORM 7** (PostgreSQL, Node.js 20.19 ou plus). Prisma 7 a changé la configuration par rapport aux versions 5 et 6 : fichier `prisma.config.ts`, **adaptateur de pilote** obligatoire, client généré dans votre projet, `.env` non chargé automatiquement. Une version 8 existe avec un flux de travail différent ; pour suivre ce cours, installez explicitement `prisma@7` et `@prisma/client@7`. Quand un article ou une réponse en ligne ne correspond pas à votre version, c'est presque toujours la cause du décalage.
+
+## Installation et initialisation
+
+On suppose une base PostgreSQL accessible (voir la section « Docker Compose pour le développement » pour en lancer une en une commande).
+
+```bash
+# outils de développement : CLI Prisma, runner pour exécuter le client généré, lecteur de .env pour la CLI
+npm install --save-dev prisma@7 tsx
+# bibliothèques utilisées par l'application
+npm install @prisma/client@7 @prisma/adapter-pg@7 pg dotenv
+
+npx prisma init --datasource-provider postgresql
+```
+
+`prisma init` crée :
+
+| Fichier | Contenu |
+|---------|---------|
+| `prisma/schema.prisma` | Le schéma, avec un bloc `datasource` et un bloc `generator` |
+| `prisma.config.ts` | La configuration de la CLI Prisma (chemin du schéma, des migrations, URL de la base) |
+| `.env` | La variable `DATABASE_URL` (le fichier est ajouté à `.gitignore`) |
+
+> **Remarque.** Selon la version 7.x installée, le fichier de configuration créé peut porter un autre nom (par exemple `prisma7.config.ts`). La CLI reconnaît les deux noms : choisissez-en un seul et supprimez l'autre.
+
+### L'URL de connexion
+
+`DATABASE_URL` regroupe tout ce qu'il faut pour joindre la base :
+
+```text
+postgresql://awa:motdepasse@localhost:5432/tasks_dev
+└─ pilote ─┘ └utilisateur┘ └─ mot de passe ─┘ └ hôte ┘ └port┘ └─ base ─┘
+```
+
+Si le mot de passe contient des caractères spéciaux (`@`, `/`, `:`, `#`, `%`), ils doivent être **encodés** (`encodeURIComponent('p@ss/word')` donne `p%40ss%2Fword`), sinon l'URL est mal lue. Cette variable est un secret : elle suit les règles de la section « Protéger les secrets ».
+
+### Le fichier `prisma.config.ts`
+
+Dans Prisma 7, la **CLI** (`prisma migrate`, `prisma generate`...) ne lit plus le fichier `.env` d'elle-même : c'est à `prisma.config.ts` de le charger, d'où l'import de `dotenv`. Ce fichier ne concerne que la CLI ; l'application, elle, lit sa configuration comme le reste du cours (`--env-file` et module `config`).
+
+```ts
+// fichier complet : prisma.config.ts
+import 'dotenv/config';
+import { defineConfig, env } from 'prisma/config';
+
+export default defineConfig({
+  schema: 'prisma/schema.prisma',          // emplacement du schéma
+  migrations: {
+    path: 'prisma/migrations',             // dossier des migrations
+    seed: 'tsx prisma/seed.js',            // commande lancée par « prisma db seed »
+  },
+  datasource: {
+    url: env('DATABASE_URL'),              // lit la variable et échoue si elle est absente
+  },
+});
+```
+
+| Clé | Rôle |
+|-----|------|
+| `schema` | Fichier (ou dossier) du schéma |
+| `migrations.path` | Où écrire et lire les migrations |
+| `migrations.seed` | Commande de remplissage initial |
+| `datasource.url` | URL utilisée par la CLI pour migrer la base |
+| `datasource.shadowDatabaseUrl` | Base temporaire pour `migrate dev` (voir plus loin) |
+
+## Le schéma Prisma
+
+Le schéma comporte trois sortes de blocs : `datasource`, `generator` et les **modèles** (avec leurs `enum`).
+
+```prisma
+// fichier : prisma/schema.prisma
+generator client {
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(USER)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  tasks Task[]
+}
+
+model Task {
+  id          Int       @id @default(autoincrement())
+  title       String
+  description String?
+  done        Boolean   @default(false)
+  dueDate     DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int
+
+  @@index([userId, done])
+}
+```
+
+### Le bloc `generator`
+
+| Option | Rôle |
+|--------|------|
+| `provider = "prisma-client"` | Le générateur actuel : il écrit le client dans **votre** projet, en fichiers TypeScript |
+| `output` | Dossier de sortie, **obligatoire** (ici `src/generated/prisma`, à ajouter à `.gitignore`) |
+| `importFileExtension` | Extension écrite dans les `import` du code généré (`"ts"` avec `tsx`, `"js"` pour une compilation par `tsc`) |
+
+Le client généré est du **TypeScript**, même dans un projet JavaScript. Pour que Node l'exécute, le plus simple est de lancer l'application avec **`tsx`** (qui exécute aussi bien le JavaScript que le TypeScript) : `tsx watch --env-file=.env src/server.js`. Les versions récentes de Node savent exécuter du TypeScript simple sans outil, mais `tsx` est la voie la plus fiable pour ce client.
+
+Le client se **régénère** à chaque modification du schéma : `npx prisma generate`. Dans Prisma 7, `migrate dev` ne le fait plus automatiquement.
+
+### Les types de champs
+
+| Type Prisma | Type SQL (PostgreSQL) | Type JavaScript |
+|-------------|-----------------------|-----------------|
+| `String` | `text` | `string` |
+| `Int` | `integer` | `number` |
+| `BigInt` | `bigint` | `bigint` |
+| `Float` | `double precision` | `number` |
+| `Decimal` | `decimal(65,30)` | objet `Decimal` |
+| `Boolean` | `boolean` | `boolean` |
+| `DateTime` | `timestamp(3)` | `Date` |
+| `Json` | `jsonb` | valeur JSON |
+| `Bytes` | `bytea` | `Uint8Array` |
+| `enum` | type énuméré | chaîne (`'USER'`) |
+
+Les modificateurs : `?` rend le champ **facultatif** (`String?` accepte `null`), `[]` désigne une **liste** (`Task[]` : relation « plusieurs »).
+
+### Les attributs de champ et de modèle
+
+Un attribut qui commence par `@` s'applique à un **champ**, par `@@` au **modèle** entier.
+
+| Attribut | Effet |
+|----------|-------|
+| `@id` | Clé primaire |
+| `@default(valeur)` | Valeur par défaut ; fonctions : `autoincrement()`, `now()`, `uuid()`, `cuid()`, `dbgenerated("...")` |
+| `@unique` | Contrainte d'unicité |
+| `@updatedAt` | Mis à jour automatiquement à chaque modification |
+| `@map("nom_colonne")` | Nom réel de la colonne en base |
+| `@db.VarChar(255)`, `@db.Uuid`... | Type natif précis de la base |
+| `@@id([a, b])` | Clé primaire composée |
+| `@@unique([a, b])` | Unicité d'une combinaison de champs |
+| `@@index([a, b])` | Index (l'ordre des champs compte) |
+| `@@map("nom_table")` | Nom réel de la table |
+
+```prisma
+// fragment : conventions de nommage SQL en snake_case, noms JavaScript en camelCase
+model User {
+  id        Int      @id @default(autoincrement())
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("users")
+}
+```
+
+## Les relations
+
+Une relation se déclare avec `@relation` côté **clé étrangère**, et avec un champ de type liste ou objet de l'autre côté. Le champ de relation (`user`, `tasks`) n'est **pas** une colonne : c'est un accès pratique que Prisma remplit à la demande.
+
+```prisma
+model Task {
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int                                  // la vraie colonne : la clé étrangère
+}
+```
+
+`fields` indique la colonne locale, `references` la colonne référencée, `onDelete` l'action référentielle (`Cascade`, `Restrict`, `SetNull`, `NoAction`).
+
+### Un à un
+
+```prisma
+model User {
+  id      Int      @id @default(autoincrement())
+  profile Profile?
+}
+
+model Profile {
+  id     Int    @id @default(autoincrement())
+  bio    String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int    @unique              // @unique : un seul profil par utilisateur
+}
+```
+
+### Plusieurs à plusieurs
+
+**Implicite** : Prisma crée lui-même la table de jointure. C'est le plus simple quand l'association ne porte aucune donnée.
+
+```prisma
+model Post {
+  id   Int   @id @default(autoincrement())
+  tags Tag[]
+}
+
+model Tag {
+  id    Int    @id @default(autoincrement())
+  name  String @unique
+  posts Post[]
+}
+```
+
+**Explicite** : on écrit soi-même la table de jointure, ce qui permet d'y ajouter des champs.
+
+```prisma
+model Membership {
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  projectId Int
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId    Int
+  role      String   @default("member")
+  joinedAt  DateTime @default(now())
+
+  @@id([projectId, userId])
+}
+```
+
+### Plusieurs relations entre les deux mêmes modèles
+
+Quand deux modèles sont liés de plusieurs façons, on **nomme** chaque relation :
+
+```prisma
+model Task {
+  id         Int   @id @default(autoincrement())
+  author     User  @relation("TaskAuthor", fields: [authorId], references: [id])
+  authorId   Int
+  assignee   User? @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  assigneeId Int?
+}
+
+model User {
+  id            Int    @id @default(autoincrement())
+  authoredTasks Task[] @relation("TaskAuthor")
+  assignedTasks Task[] @relation("TaskAssignee")
+}
+```
+
+## Les migrations avec Prisma Migrate
+
+Une **migration** est un fichier SQL daté qui fait passer la base d'un état à l'état suivant. L'ensemble des migrations, rejouées dans l'ordre, reconstruit la base de zéro. Elles sont **versionnées dans Git** avec le code, de sorte que la base évolue en même temps que l'application.
+
+```bash
+npx prisma migrate dev --name init
+```
+
+Cette commande, réservée au **développement** :
+
+1. compare le schéma à l'historique des migrations ;
+2. génère le fichier SQL de la différence ;
+3. l'applique à la base de développement ;
+4. enregistre la migration dans la table `_prisma_migrations`.
+
+```text
+prisma/
+├── schema.prisma
+└── migrations/
+    ├── migration_lock.toml                  # fixe le type de base (postgresql)
+    └── 20261211093000_init/
+        └── migration.sql
+```
+
+```sql
+-- fichier : prisma/migrations/20261211093000_init/migration.sql (extrait généré)
+CREATE TYPE "Role" AS ENUM ('USER', 'ADMIN');
+
+CREATE TABLE "User" (
+    "id" SERIAL NOT NULL,
+    "email" TEXT NOT NULL,
+    "passwordHash" TEXT NOT NULL,
+    "role" "Role" NOT NULL DEFAULT 'USER',
+    CONSTRAINT "User_pkey" PRIMARY KEY ("id")
+);
+
+CREATE UNIQUE INDEX "User_email_key" ON "User"("email");
+```
+
+Un changement de schéma suit toujours le même cycle : modifier `schema.prisma` → `npx prisma migrate dev --name ajout_priorite` → `npx prisma generate` → committer le schéma **et** le dossier de migration.
+
+| Commande | Usage | Environnement |
+|----------|-------|---------------|
+| `prisma migrate dev` | Crée et applique les migrations ; peut **réinitialiser** la base en cas de dérive | Développement uniquement |
+| `prisma migrate deploy` | Applique les migrations **en attente**, sans jamais en créer ni réinitialiser | Test, préproduction, production |
+| `prisma migrate status` | Liste les migrations appliquées et en attente | Tous |
+| `prisma migrate reset` | Supprime la base, rejoue toutes les migrations, lance le seed | Développement et tests |
+| `prisma migrate resolve --applied <nom>` | Déclare une migration comme déjà appliquée (ou `--rolled-back`) | Réparation après incident |
+| `prisma db push` | Aligne la base sur le schéma **sans** fichier de migration | Prototypage seulement |
+| `prisma db pull` | Lit la base existante et écrit le schéma | Reprise d'une base existante |
+| `prisma generate` | Régénère le client | Après toute modification du schéma |
+| `prisma studio` | Ouvre l'interface de consultation des données | Développement |
+
+> **Important.** Ne modifiez **jamais** une migration déjà appliquée ailleurs (collègue, préproduction, production) : Prisma enregistre une empreinte de chaque fichier et refuse de continuer en cas de différence. Pour corriger, créez une **nouvelle** migration.
+
+### Modifier une migration avant de l'appliquer
+
+Prisma ne devine pas toujours votre intention. Renommer une colonne dans le schéma se traduit, par défaut, par **supprimer l'ancienne colonne puis créer la nouvelle**, donc par une perte de données. Pour garder le contrôle, on crée la migration sans l'appliquer, on corrige le SQL, puis on l'applique :
+
+```bash
+npx prisma migrate dev --create-only --name rename_title
+# éditer prisma/migrations/<date>_rename_title/migration.sql, puis :
+npx prisma migrate dev
+```
+
+```sql
+-- remplacer DROP COLUMN + ADD COLUMN par :
+ALTER TABLE "Task" RENAME COLUMN "name" TO "title";
+```
+
+La même technique sert aux **migrations de données** : ajouter une colonne obligatoire à une table qui contient déjà des lignes demande une valeur initiale (étape de `UPDATE` dans le fichier SQL).
+
+### La base fantôme
+
+Pour calculer la différence, `migrate dev` crée une base temporaire, la **base fantôme** (*shadow database*), y rejoue les migrations, puis la supprime. L'utilisateur de la base doit donc avoir le droit de créer des bases. Si ce n'est pas possible (hébergeur géré), indiquez une base dédiée avec `datasource.shadowDatabaseUrl` dans `prisma.config.ts`.
+
+### Reprendre une base existante
+
+Pour démarrer Prisma sur une base qui existe déjà : `npx prisma db pull` écrit le schéma d'après la base ; on crée ensuite une migration « de référence » (*baseline*) à partir de ce schéma, qu'on déclare comme déjà appliquée avec `prisma migrate resolve --applied <nom>`, de sorte que seules les modifications futures soient jouées.
+
+> **Attention.** `prisma db push` et `prisma migrate reset` détruisent ou écrasent des données. Ne les lancez jamais contre une base de production, et vérifiez la valeur de `DATABASE_URL` avant chaque commande destructive.
+
+## Créer le client et le partager
+
+Dans Prisma 7, le client reçoit un **adaptateur de pilote** : un objet qui sait parler à la base via un pilote Node (`pg` pour PostgreSQL). Le pool de connexions est donc celui de `pg`, configurable directement.
+
+```js
+// fichier complet : src/lib/prisma.js
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../generated/prisma/client.ts';
+import { config } from '../config/index.js';
+
+const adapter = new PrismaPg({
+  connectionString: config.databaseUrl,
+  max: 10,                        // connexions maximum dans le pool
+  connectionTimeoutMillis: 5_000, // attente maximale pour obtenir une connexion
+  idleTimeoutMillis: 30_000,      // fermeture d'une connexion inactive
+});
+
+export const prisma = new PrismaClient({
+  adapter,
+  log: config.isProduction ? ['warn', 'error'] : ['warn', 'error', 'query'],
+});
+```
+
+Règles à respecter :
+
+- **une seule instance** de `PrismaClient` par processus : chaque instance ouvre son propre pool, et en créer une par requête épuise rapidement les connexions de la base. Le module ES est évalué une seule fois, donc exporter l'instance suffit ;
+- `max` multiplié par le nombre de processus ou de conteneurs ne doit pas dépasser la limite de connexions de la base (100 par défaut dans PostgreSQL) ;
+- **définissez toujours un délai de connexion** : le pilote `pg` n'en impose aucun par défaut, et une base saturée ferait attendre indéfiniment les requêtes ;
+- le paramètre `?schema=` de l'URL n'est pas lu par le pilote `pg`. Pour utiliser un schéma PostgreSQL autre que `public`, passez-le à l'adaptateur : `new PrismaPg({ connectionString }, { schema: 'app' })` ;
+- le client se connecte **à la première requête** ; `await prisma.$connect()` au démarrage permet de détecter une base injoignable plus tôt.
+
+```js
+// fragment : src/server.js, démarrage et arrêt propres
+import { prisma } from './lib/prisma.js';
+import { app } from './app.js';
+import { config } from './config/index.js';
+
+await prisma.$connect(); // échoue immédiatement si la base est injoignable
+
+const server = app.listen(config.port, () => console.log(`API sur le port ${config.port}`));
+
+async function shutdown(signal) {
+  console.log(`${signal} reçu, arrêt en cours`);
+  server.close(async () => {
+    await prisma.$disconnect(); // ferme proprement le pool
+    process.exit(0);
+  });
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
+```
+
+## Lire des données
+
+Toutes les méthodes se trouvent sur `prisma.<modèle>` (le nom du modèle avec une minuscule initiale : `prisma.user`, `prisma.task`) et sont **asynchrones**.
+
+| Méthode | Retour |
+|---------|--------|
+| `findUnique({ where })` | Un enregistrement ou `null` ; `where` n'accepte que des champs `@id` ou `@unique` |
+| `findUniqueOrThrow({ where })` | Un enregistrement, ou lève l'erreur `P2025` |
+| `findFirst({ where, orderBy })` | Le premier enregistrement qui correspond, ou `null` |
+| `findMany({ where, orderBy, skip, take })` | Un tableau (éventuellement vide) |
+| `count({ where })` | Un nombre |
+
+```js
+// fragment
+const user = await prisma.user.findUnique({ where: { email: 'awa@example.com' } });
+
+const tasks = await prisma.task.findMany({
+  where: { userId: 1, done: false },
+  orderBy: [{ dueDate: 'asc' }, { id: 'asc' }], // plusieurs critères de tri
+  take: 20,                                     // limite (équivalent de LIMIT)
+});
+```
+
+### Filtrer
+
+Un filtre est un objet. Chaque champ accepte une valeur simple (égalité) ou un objet d'**opérateurs** :
+
+| Opérateur | Exemple | Signification |
+|-----------|---------|---------------|
+| `equals`, `not` | `{ role: { not: 'ADMIN' } }` | Égal, différent |
+| `in`, `notIn` | `{ id: { in: [1, 2, 3] } }` | Dans une liste |
+| `lt`, `lte`, `gt`, `gte` | `{ dueDate: { lt: new Date() } }` | Comparaisons |
+| `contains`, `startsWith`, `endsWith` | `{ title: { contains: 'api' } }` | Recherche dans du texte |
+| `mode: 'insensitive'` | `{ title: { contains: 'api', mode: 'insensitive' } }` | Ignore la casse (PostgreSQL) |
+| `AND`, `OR`, `NOT` | `{ OR: [{ done: true }, { dueDate: null }] }` | Combinaisons logiques |
+| `some`, `every`, `none` | `{ tasks: { some: { done: false } } }` | Filtre sur une relation « plusieurs » |
+| `is`, `isNot` | `{ profile: { is: null } }` | Filtre sur une relation « un » |
+
+```js
+// fragment : utilisateurs qui ont au moins une tâche en retard
+const late = await prisma.user.findMany({
+  where: { tasks: { some: { done: false, dueDate: { lt: new Date() } } } },
+});
+```
+
+### Choisir les champs : `select`, `include` et `omit`
+
+Par défaut, une requête renvoie **tous les champs** du modèle, sans les relations. Trois options modifient ce comportement :
+
+| Option | Effet | Exemple |
+|--------|-------|---------|
+| `select` | Ne renvoie que les champs listés (relations comprises) | `select: { id: true, email: true }` |
+| `include` | Renvoie tous les champs **plus** les relations listées | `include: { tasks: true }` |
+| `omit` | Renvoie tous les champs **sauf** ceux listés | `omit: { passwordHash: true }` |
+
+`select` ne peut pas être combiné avec `include` ni `omit` au même niveau.
+
+```js
+// fragment : un utilisateur avec ses cinq dernières tâches, sans exposer le hash
+const user = await prisma.user.findUnique({
+  where: { id: 1 },
+  select: {
+    id: true,
+    email: true,
+    tasks: { where: { done: false }, orderBy: { createdAt: 'desc' }, take: 5, select: { id: true, title: true } },
+  },
+});
+```
+
+> **Sécurité.** Un `findMany` sans `select` ni `omit` sur `User` renvoie `passwordHash`. Pour qu'un oubli ne fuite jamais un secret, on déclare l'exclusion **globalement** à la création du client : `new PrismaClient({ adapter, omit: { user: { passwordHash: true } } })`. Dans la seule requête qui en a besoin (la connexion), on la réactive avec `omit: { passwordHash: false }`.
+
+### Pagination
+
+```js
+// fragment : pagination par décalage (page numérotée)
+const page = 3;
+const limit = 20;
+
+const [items, total] = await Promise.all([
+  prisma.task.findMany({ where: { userId }, orderBy: { id: 'desc' }, skip: (page - 1) * limit, take: limit }),
+  prisma.task.count({ where: { userId } }),
+]);
+```
+
+```js
+// fragment : pagination par curseur (défilement infini, grandes tables)
+const items = await prisma.task.findMany({
+  where: { userId },
+  orderBy: { id: 'desc' },
+  take: 20,
+  ...(cursorId && { cursor: { id: cursorId }, skip: 1 }), // skip: 1 saute le curseur lui-même
+});
+const nextCursor = items.length === 20 ? items.at(-1).id : null;
+```
+
+La pagination par décalage devient lente quand `skip` est grand (la base lit puis ignore les lignes) et peut sauter ou répéter des éléments si des données sont insérées entre deux pages. La pagination par curseur, qui s'appuie sur un tri stable et un index, ne souffre pas de ces défauts.
+
+### Agréger
+
+```js
+// fragment
+const stats = await prisma.task.aggregate({
+  where: { userId },
+  _count: true,
+  _min: { dueDate: true },
+});
+
+const byStatus = await prisma.task.groupBy({
+  by: ['done'],
+  where: { userId },
+  _count: { _all: true },
+});
+// [ { done: false, _count: { _all: 12 } }, { done: true, _count: { _all: 30 } } ]
+```
+
+## Écrire des données
+
+| Méthode | Effet |
+|---------|-------|
+| `create({ data })` | Crée un enregistrement et le renvoie |
+| `createMany({ data: [...], skipDuplicates })` | Crée plusieurs enregistrements en une requête ; renvoie `{ count }` |
+| `update({ where, data })` | Modifie un enregistrement ; lève `P2025` s'il n'existe pas |
+| `updateMany({ where, data })` | Modifie tous ceux qui correspondent ; renvoie `{ count }` |
+| `upsert({ where, create, update })` | Met à jour s'il existe, crée sinon |
+| `delete({ where })` | Supprime un enregistrement ; lève `P2025` s'il n'existe pas |
+| `deleteMany({ where })` | Supprime tous ceux qui correspondent ; renvoie `{ count }` |
+
+```js
+// fragment (les champs `views` et `archived` sont des exemples hypothétiques, absents du schéma ci-dessus)
+const task = await prisma.task.create({
+  data: { title: 'Écrire le cours', userId: 1 },
+});
+
+await prisma.task.update({
+  where: { id: task.id },
+  data: { done: true, views: { increment: 1 } }, // opération atomique : pas de lecture préalable
+});
+
+await prisma.task.updateMany({ where: { userId: 1, done: true }, data: { archived: true } });
+```
+
+Dans `data`, un champ absent ou `undefined` est **ignoré** (« ne pas modifier »), alors que `null` **écrit** `NULL` (si le champ est facultatif). C'est exactement la sémantique d'un `PATCH`, ce qui rend le schéma Zod de modification de la section précédente compatible tel quel : `prisma.task.update({ where, data: req.validated.body })`.
+
+### Les écritures imbriquées
+
+Une écriture peut créer, relier ou modifier des enregistrements liés dans **la même opération**, qui est automatiquement **transactionnelle** (tout ou rien) :
+
+```js
+// fragment : créer un utilisateur et sa première tâche
+await prisma.user.create({
+  data: {
+    email: 'awa@example.com',
+    passwordHash,
+    tasks: { create: [{ title: 'Découvrir l\'application' }] },
+  },
+});
+
+// relier des enregistrements existants
+await prisma.post.update({
+  where: { id: 1 },
+  data: { tags: { connect: [{ id: 3 }, { id: 5 }], disconnect: [{ id: 2 }] } },
+});
+```
+
+`connectOrCreate` relie un enregistrement s'il existe et le crée sinon ; `set` remplace l'ensemble des liens d'une relation.
+
+## Les transactions
+
+Deux formes :
+
+```js
+// 1. Transaction « séquentielle » : tableau d'opérations indépendantes, exécutées ensemble
+const [, deleted] = await prisma.$transaction([
+  prisma.task.updateMany({ where: { userId: 1 }, data: { done: true } }),
+  prisma.refreshToken.deleteMany({ where: { userId: 1 } }),
+]);
+
+// 2. Transaction « interactive » : une fonction, avec des décisions entre les requêtes
+//    (modèle Account hypothétique avec un champ balance)
+const transfer = await prisma.$transaction(
+  async (tx) => {
+    const source = await tx.account.findUniqueOrThrow({ where: { id: fromId } });
+    if (source.balance < amount) throw new AppError('Solde insuffisant', 422);
+
+    await tx.account.update({ where: { id: fromId }, data: { balance: { decrement: amount } } });
+    return tx.account.update({ where: { id: toId }, data: { balance: { increment: amount } } });
+  },
+  { maxWait: 2_000, timeout: 5_000, isolationLevel: 'Serializable' }
+);
+```
+
+- dans une transaction interactive, **toutes** les requêtes passent par `tx` (et non par `prisma`), sinon elles sortent de la transaction ;
+- **lever une exception** annule tout (`ROLLBACK`) et la transmet à l'appelant ;
+- les options : `maxWait` (attente d'une connexion), `timeout` (durée maximale de la transaction, 5 secondes par défaut) et `isolationLevel` (niveau d'isolation, voir le chapitre précédent) ;
+- gardez les transactions **courtes** : pas d'appel réseau (e-mail, API externe) à l'intérieur, car la transaction retient une connexion du pool et des verrous.
+
+## Les requêtes SQL brutes
+
+Pour une requête que l'API de Prisma ne sait pas exprimer, `$queryRaw` exécute du SQL. Utilisée avec une **chaîne étiquetée** (*tagged template*), elle transmet les valeurs comme des **paramètres**, pas par concaténation : c'est protégé contre l'injection SQL.
+
+```js
+// fragment : valeur transmise comme paramètre
+const rows = await prisma.$queryRaw`SELECT id, title FROM "Task" WHERE "userId" = ${userId} AND title ILIKE ${'%' + search + '%'}`;
+
+// vérification de disponibilité de la base
+await prisma.$queryRaw`SELECT 1`;
+```
+
+> **Sécurité.** `$queryRawUnsafe(texte)` et `$executeRawUnsafe(texte)` exécutent une **chaîne** : y insérer une valeur de l'utilisateur par concaténation ouvre une injection SQL. Réservez-les à du SQL entièrement écrit par vous, et préférez toujours la forme avec chaîne étiquetée. Notez aussi que `COUNT(*)` renvoie un `BigInt` dans une requête brute, que `JSON.stringify` ne sait pas convertir.
+
+## Les erreurs de Prisma
+
+Les erreurs de Prisma sont des classes importées de l'espace de noms `Prisma` du client généré. Les plus fréquentes :
+
+| Classe ou code | Cause | Statut HTTP habituel |
+|----------------|-------|----------------------|
+| `PrismaClientKnownRequestError` `P2002` | Violation d'unicité (`@unique`) | `409` |
+| `PrismaClientKnownRequestError` `P2025` | `update`, `delete` ou `...OrThrow` sans enregistrement correspondant | `404` |
+| `PrismaClientKnownRequestError` `P2003` | Violation de clé étrangère (relation absente ou encore référencée) | `409` ou `422` |
+| `PrismaClientKnownRequestError` `P2000` | Valeur trop longue pour la colonne | `422` |
+| `PrismaClientValidationError` | Requête mal formée côté code (champ inconnu, type incorrect) | `500` (c'est un bogue du code) |
+| `PrismaClientInitializationError` | Connexion impossible à la base | `503` |
+
+```js
+// fragment : traiter un doublon à l'endroit où il se produit
+import { Prisma } from '../generated/prisma/client.ts';
+
+try {
+  return await prisma.user.create({ data: { email, passwordHash } });
+} catch (error) {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+    throw new AppError('Cet e-mail est déjà utilisé', 409);
+  }
+  throw error; // toute autre erreur remonte au gestionnaire central
+}
+```
+
+Cette écriture est préférable à « chercher si l'e-mail existe, puis créer » : entre la lecture et l'écriture, une autre requête peut insérer le même e-mail, et seule la **contrainte `UNIQUE`** de la base est fiable face à la concurrence. La traduction systématique de ces erreurs se fait dans le gestionnaire central (section « Centraliser la traduction des erreurs »).
+
+## Intégrer Prisma dans l'architecture Express
+
+Le dépôt de données (*repository*) de la section précédente se réécrit avec Prisma. Il reste la **seule** couche qui connaît la base ; les contrôleurs et les services n'importent jamais `prisma`.
+
+```js
+// fichier : src/modules/tasks/tasks.repository.js
+import { prisma } from '../../lib/prisma.js';
+
+const taskSelect = { id: true, title: true, description: true, done: true, dueDate: true, createdAt: true };
+
+export const tasksRepository = {
+  async list(userId, { page, limit, done, search }) {
+    const where = {
+      userId, // TOUJOURS filtrer par propriétaire
+      ...(done !== undefined && { done }),
+      ...(search && { title: { contains: search, mode: 'insensitive' } }),
+    };
+
+    const [items, total] = await Promise.all([
+      prisma.task.findMany({ where, select: taskSelect, orderBy: { id: 'desc' }, skip: (page - 1) * limit, take: limit }),
+      prisma.task.count({ where }),
+    ]);
+    return { items, total };
+  },
+
+  // la combinaison id + userId empêche de lire la tâche d'un autre utilisateur
+  findOwned(userId, id) {
+    return prisma.task.findFirst({ where: { id, userId }, select: taskSelect });
+  },
+
+  create(userId, data) {
+    return prisma.task.create({ data: { ...data, userId }, select: taskSelect });
+  },
+
+  async updateOwned(userId, id, data) {
+    const { count } = await prisma.task.updateMany({ where: { id, userId }, data });
+    return count === 0 ? null : this.findOwned(userId, id);
+  },
+
+  async deleteOwned(userId, id) {
+    const { count } = await prisma.task.deleteMany({ where: { id, userId } });
+    return count > 0;
+  },
+};
+```
+
+`update` et `delete` n'acceptent dans `where` que des champs uniques : on ne peut donc pas y ajouter `userId` pour vérifier la propriété. `updateMany` et `deleteMany` acceptent n'importe quel filtre, et leur `count` indique si la ligne existait **et** appartenait bien à l'utilisateur, en une seule requête atomique.
+
+```js
+// fichier : src/modules/tasks/tasks.routes.js
+import { Router } from 'express';
+import { authenticate } from '../../middlewares/authenticate.js';
+import { validateRequest } from '../../middlewares/validate-request.js';
+import { AppError } from '../../utils/app-error.js';
+import { tasksRepository } from './tasks.repository.js';
+import { createTaskSchema, updateTaskSchema, taskIdParamsSchema, listTasksQuerySchema } from './tasks.schema.js';
+
+export const tasksRouter = Router();
+tasksRouter.use(authenticate);
+
+tasksRouter.get('/', validateRequest({ query: listTasksQuerySchema }), async (req, res) => {
+  const { page, limit } = req.validated.query;
+  const { items, total } = await tasksRepository.list(req.user.id, req.validated.query);
+  res.json({ data: items, meta: { page, limit, total, pages: Math.ceil(total / limit) } });
+});
+
+tasksRouter.post('/', validateRequest({ body: createTaskSchema }), async (req, res) => {
+  const task = await tasksRepository.create(req.user.id, req.validated.body);
+  res.status(201).location(`/api/tasks/${task.id}`).json({ data: task });
+});
+
+tasksRouter.get('/:id', validateRequest({ params: taskIdParamsSchema }), async (req, res) => {
+  const task = await tasksRepository.findOwned(req.user.id, req.validated.params.id);
+  if (!task) throw new AppError('Tâche introuvable', 404); // 404 aussi pour la tâche d'un autre : on ne révèle pas son existence
+  res.json({ data: task });
+});
+
+tasksRouter.patch('/:id', validateRequest({ params: taskIdParamsSchema, body: updateTaskSchema }), async (req, res) => {
+  const task = await tasksRepository.updateOwned(req.user.id, req.validated.params.id, req.validated.body);
+  if (!task) throw new AppError('Tâche introuvable', 404);
+  res.json({ data: task });
+});
+
+tasksRouter.delete('/:id', validateRequest({ params: taskIdParamsSchema }), async (req, res) => {
+  if (!(await tasksRepository.deleteOwned(req.user.id, req.validated.params.id))) {
+    throw new AppError('Tâche introuvable', 404);
+  }
+  res.status(204).end();
+});
+```
+
+Observations :
+
+- aucune route ne contient de `try/catch` : Express 5 transmet les promesses rejetées au gestionnaire d'erreurs ;
+- `req.validated.body` est passé à `data` : le schéma `strictObject` a déjà éliminé tout champ non prévu, ce qui évite l'**affectation de masse** (un client qui enverrait `userId` ou `id` dans le corps) ;
+- un `404` plutôt qu'un `403` pour la ressource d'autrui évite de confirmer qu'elle existe.
+
+## Remplir la base : le seed
+
+Un **seed** est un script qui insère des données initiales (administrateur, catégories, jeux de démonstration). Il se lance avec `npx prisma db seed` (commande définie dans `migrations.seed`) ou automatiquement par `migrate reset`. Dans Prisma 7, `migrate dev` ne le lance plus tout seul.
+
+```js
+// fichier complet : prisma/seed.js
+import bcrypt from 'bcryptjs';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '../src/generated/prisma/client.ts';
+
+const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }) });
+
+try {
+  await prisma.user.upsert({            // upsert : le script peut être relancé sans créer de doublon
+    where: { email: 'admin@example.com' },
+    update: {},
+    create: {
+      email: 'admin@example.com',
+      passwordHash: await bcrypt.hash(process.env.SEED_ADMIN_PASSWORD ?? 'changez-moi', 12),
+      role: 'ADMIN',
+    },
+  });
+  console.log('Seed terminé');
+} finally {
+  await prisma.$disconnect();
+}
+```
+
+Un mot de passe d'administrateur ne doit jamais être écrit en clair dans le seed d'un dépôt : lisez-le dans une variable d'environnement, et n'exécutez pas le seed de développement en production.
+
+## Étendre le client
+
+`$extends` ajoute des comportements communs sans modifier chaque requête. Exemple : une suppression logique, où `findMany` ignore automatiquement les lignes marquées supprimées.
+
+```js
+// fragment : src/lib/prisma.js (suppose un champ deletedAt DateTime? dans le modèle Task)
+const base = new PrismaClient({ adapter });
+
+export const prisma = base.$extends({
+  query: {
+    task: {
+      async findMany({ args, query }) {
+        args.where = { deletedAt: null, ...args.where }; // une condition explicite sur deletedAt reste prioritaire
+        return query(args);
+      },
+    },
+  },
+});
+```
+
+Une extension ne couvre que les opérations qu'elle déclare : ici, ni `findFirst`, ni les lectures de tâches via une relation (`include: { tasks: true }`). Vérifiez chaque chemin d'accès, ou préférez une règle explicite dans le dépôt de données.
+
+## Performances et pièges
+
+- **Le problème N+1** : charger 50 utilisateurs, puis exécuter une requête par utilisateur pour ses tâches, fait 51 requêtes. On le règle avec `include` ou `select` sur la relation (une seule opération côté code), ou avec un `findMany({ where: { userId: { in: ids } } })` suivi d'un regroupement.
+- **Limiter les résultats** : tout `findMany` exposé par l'API a un `take` maximal, même quand le client ne demande rien.
+- **Sélectionner le nécessaire** : `select` réduit les données transférées, surtout pour les colonnes `Json` ou texte long.
+- **Indexer ce qui est filtré** : chaque relation filtrée (`userId`) et chaque champ de tri fréquent mérite un `@@index`. Activez `log: ['query']` en développement pour voir le SQL réel, et utilisez `EXPLAIN ANALYZE` sur les requêtes lentes.
+- **`BigInt` et `Decimal` dans le JSON** : `JSON.stringify` échoue sur un `BigInt`, et un `Decimal` est sérialisé en chaîne. Convertissez-les explicitement avant d'envoyer la réponse (section « JSON : personnaliser la sérialisation »).
+- **Dates** : `DateTime` est stocké en UTC ; le format ISO 8601 produit par `res.json` conserve cette information.
+
+## Visualiser les données avec Prisma Studio
+
+`npx prisma studio` ouvre dans le navigateur une interface pour parcourir, filtrer et modifier les tables. Elle est pratique en développement. Ne l'exposez jamais en production et ne la pointez pas vers une base de production depuis un poste personnel sans précaution : elle permet de tout modifier, sans validation ni journal.
+
+---
+
+# Authentification persistée avec Prisma
+
+Ce chapitre assemble les notions des chapitres précédents : JWT d'accès, jeton de rafraîchissement avec rotation, Prisma, validation Zod, configuration validée et gestion centralisée des erreurs. Les jetons de rafraîchissement sont stockés en base, **hachés**, ce qui permet de les révoquer, de les faire tourner et de détecter leur réutilisation.
+
+## Les modèles
+
+```prisma
+// fragment : prisma/schema.prisma (à ajouter aux modèles User et Task)
+model User {
+  id            Int            @id @default(autoincrement())
+  email         String         @unique
+  passwordHash  String
+  role          Role           @default(USER)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  tasks         Task[]
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique        // empreinte SHA-256 : le jeton lui-même n'est jamais stocké
+  familyId  String                   // identifiant commun à tous les jetons d'une même connexion
+  expiresAt DateTime
+  usedAt    DateTime?                // renseigné quand le jeton a été échangé (rotation)
+  revokedAt DateTime?                // renseigné quand la famille est révoquée
+  userAgent String?
+  createdAt DateTime  @default(now())
+
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+```
+
+Pourquoi ces choix :
+
+- `tokenHash` : si la base fuit, les empreintes ne permettent pas de reconstituer les jetons. Un hachage rapide (SHA-256) suffit ici, contrairement aux mots de passe, car le jeton est une valeur **aléatoire de 384 bits**, impossible à deviner par force brute ;
+- `familyId`, `usedAt`, `revokedAt` : ils portent l'état décrit dans la section « Les familles de jetons et la détection de réutilisation » ;
+- `onDelete: Cascade` : supprimer un utilisateur supprime ses jetons ;
+- les index sur `userId` (déconnexion globale), `familyId` (révocation d'une famille) et `expiresAt` (nettoyage) correspondent aux requêtes du service.
+
+## Le service des jetons de rafraîchissement
+
+Le service est créé par une **fonction fabrique** qui reçoit ses dépendances (client Prisma, durée de vie). Cela rend le code testable avec une base de test ou un faux client, comme pour le dépôt de données vu plus tôt.
+
+```js
+// fichier complet : src/services/refresh-tokens.service.js
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { AppError } from '../utils/app-error.js';
+
+const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+
+export function createRefreshTokenService({ prisma, ttlMs, graceMs = 10_000 }) {
+  // crée un jeton ; « db » permet de l'exécuter à l'intérieur d'une transaction
+  async function issue(userId, { familyId = randomUUID(), userAgent = null, db = prisma } = {}) {
+    const token = randomBytes(48).toString('base64url'); // 384 bits d'aléa
+    await db.refreshToken.create({
+      data: {
+        tokenHash: hashToken(token),
+        familyId,
+        userId,
+        userAgent,
+        expiresAt: new Date(Date.now() + ttlMs),
+      },
+    });
+    return token; // la seule fois où la valeur en clair existe côté serveur
+  }
+
+  async function rotate(token, { userAgent = null } = {}) {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const current = await tx.refreshToken.findUnique({
+        where: { tokenHash: hashToken(token) },
+        include: { user: true },
+      });
+
+      if (!current || current.expiresAt <= new Date()) return { status: 'invalid' };
+
+      if (current.usedAt || current.revokedAt) {
+        const recentlyUsed = current.usedAt && Date.now() - current.usedAt.getTime() < graceMs;
+        if (!recentlyUsed && !current.revokedAt) {
+          // jeton déjà échangé il y a longtemps : réutilisation suspecte, on révoque toute la famille
+          await tx.refreshToken.updateMany({
+            where: { familyId: current.familyId, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+        return { status: 'invalid' };
+      }
+
+      // réclamation atomique : une seule requête concurrente peut faire passer usedAt de NULL à une date
+      const claimed = await tx.refreshToken.updateMany({
+        where: { id: current.id, usedAt: null, revokedAt: null },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count === 0) return { status: 'invalid' };
+
+      const next = await issue(current.userId, { familyId: current.familyId, userAgent, db: tx });
+      return { status: 'ok', user: current.user, token: next };
+    });
+
+    // on lève l'erreur APRÈS la transaction : lever à l'intérieur annulerait la révocation de la famille
+    if (outcome.status !== 'ok') {
+      throw new AppError('Jeton de rafraîchissement invalide', 401, { code: 'REFRESH_INVALID' });
+    }
+    return outcome;
+  }
+
+  async function revokeFamily(token) {
+    const current = await prisma.refreshToken.findUnique({ where: { tokenHash: hashToken(token) } });
+    if (!current) return; // idempotent : se déconnecter deux fois n'est pas une erreur
+    await prisma.refreshToken.updateMany({
+      where: { familyId: current.familyId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+  }
+
+  async function revokeAllForUser(userId) {
+    await prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+  }
+
+  async function deleteExpired() {
+    const { count } = await prisma.refreshToken.deleteMany({ where: { expiresAt: { lt: new Date() } } });
+    return count;
+  }
+
+  return { issue, rotate, revokeFamily, revokeAllForUser, deleteExpired };
+}
+```
+
+Trois points délicats :
+
+1. **La réclamation atomique.** Lire le jeton, vérifier `usedAt`, puis écrire laisserait deux requêtes simultanées passer toutes les deux. `updateMany({ where: { id, usedAt: null } })` est exécuté en **une seule instruction SQL** : la base ne laisse qu'une requête modifier la ligne, et `count` indique laquelle a gagné.
+2. **Lever l'erreur après la transaction.** Une exception levée dans `$transaction` provoque un `ROLLBACK`, qui annulerait aussi la révocation de la famille. Le résultat est donc renvoyé sous forme d'objet, et l'erreur est levée une fois la transaction validée.
+3. **La période de grâce** (`graceMs`) : un jeton utilisé il y a quelques secondes est simplement refusé, sans révoquer la famille, pour absorber les requêtes simultanées légitimes. Un attaquant qui rejouerait le jeton dans cet intervalle ne déclencherait pas la révocation : c'est un compromis, réglable (0 le supprime).
+
+## Le service d'authentification
+
+```js
+// fichier complet : src/services/auth.service.js
+import bcrypt from 'bcryptjs';
+import { Prisma } from '../generated/prisma/client.ts';
+import { config } from '../config/index.js';
+import { signAccessToken } from '../auth/tokens.js';
+import { AppError } from '../utils/app-error.js';
+
+const publicUser = { id: true, email: true, role: true };
+
+export function createAuthService({ prisma, refreshTokens }) {
+  // calculé une fois au démarrage : sert à comparer même quand l'e-mail n'existe pas
+  const dummyHash = bcrypt.hashSync('mot-de-passe-factice', config.bcryptCost);
+
+  async function register({ email, password }) {
+    const passwordHash = await bcrypt.hash(password, config.bcryptCost);
+    try {
+      return await prisma.user.create({ data: { email, passwordHash }, select: publicUser });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new AppError('Cet e-mail est déjà utilisé', 409);
+      }
+      throw error;
+    }
+  }
+
+  async function login({ email, password }, meta) {
+    const user = await prisma.user.findUnique({ where: { email } });
+
+    // la comparaison a toujours lieu : le temps de réponse ne révèle pas si l'e-mail existe
+    const passwordOk = await bcrypt.compare(password, user?.passwordHash ?? dummyHash);
+    if (!user || !passwordOk) throw new AppError('Identifiants invalides', 401);
+
+    return {
+      accessToken: signAccessToken(user),
+      refreshToken: await refreshTokens.issue(user.id, meta),
+    };
+  }
+
+  async function refresh(refreshToken, meta) {
+    const { user, token } = await refreshTokens.rotate(refreshToken, meta);
+    return { accessToken: signAccessToken(user), refreshToken: token };
+  }
+
+  return {
+    register,
+    login,
+    refresh,
+    logout: refreshTokens.revokeFamily,
+    logoutAll: refreshTokens.revokeAllForUser,
+  };
+}
+```
+
+> **Remarque.** Si `omit` global a été configuré sur `passwordHash` (section « Choisir les champs : `select`, `include` et `omit` »), la lecture de l'utilisateur dans `login` doit réactiver le champ : `prisma.user.findUnique({ where: { email }, omit: { passwordHash: false } })`.
+
+## Les routes et le cookie
+
+```js
+// fichier complet : src/routes/auth.routes.js
+import { Router } from 'express';
+import { config } from '../config/index.js';
+import { authenticate } from '../middlewares/authenticate.js';
+import { validateRequest } from '../middlewares/validate-request.js';
+import { AppError } from '../utils/app-error.js';
+import { registerSchema, loginSchema } from '../schemas/auth.schema.js';
+
+const COOKIE = 'refresh_token';
+
+// les mêmes options doivent servir à poser ET à effacer le cookie
+const cookieOptions = {
+  httpOnly: true,                    // illisible par JavaScript
+  secure: config.isProduction,       // HTTPS seulement en production
+  sameSite: 'strict',                // jamais envoyé depuis un autre site
+  path: '/api/auth',                 // envoyé uniquement vers les routes d'authentification
+};
+
+export function createAuthRouter(authService) {
+  const router = Router();
+  const meta = (req) => ({ userAgent: req.get('User-Agent') ?? null });
+  const setRefreshCookie = (res, token) =>
+    res.cookie(COOKIE, token, { ...cookieOptions, maxAge: config.jwt.refreshTtlMs });
+
+  router.post('/register', validateRequest({ body: registerSchema }), async (req, res) => {
+    res.status(201).json({ data: await authService.register(req.validated.body) });
+  });
+
+  router.post('/login', validateRequest({ body: loginSchema }), async (req, res) => {
+    const { accessToken, refreshToken } = await authService.login(req.validated.body, meta(req));
+    setRefreshCookie(res, refreshToken);
+    res.json({ accessToken });
+  });
+
+  router.post('/refresh', async (req, res) => {
+    const current = req.cookies[COOKIE];
+    if (!current) throw new AppError('Jeton de rafraîchissement manquant', 401);
+
+    try {
+      const { accessToken, refreshToken } = await authService.refresh(current, meta(req));
+      setRefreshCookie(res, refreshToken);
+      res.json({ accessToken });
+    } catch (error) {
+      res.clearCookie(COOKIE, cookieOptions); // un cookie refusé est inutile : on le supprime
+      throw error;
+    }
+  });
+
+  router.post('/logout', async (req, res) => {
+    const current = req.cookies[COOKIE];
+    if (current) await authService.logout(current);
+    res.clearCookie(COOKIE, cookieOptions);
+    res.status(204).end();
+  });
+
+  router.post('/logout-all', authenticate, async (req, res) => {
+    await authService.logoutAll(req.user.id);
+    res.clearCookie(COOKIE, cookieOptions);
+    res.status(204).end();
+  });
+
+  return router;
+}
+```
+
+```js
+// fichier : src/schemas/auth.schema.js
+import { z } from 'zod';
+
+const email = z.string().trim().toLowerCase().pipe(z.email());
+
+export const registerSchema = z.strictObject({
+  email,
+  password: z.string().min(8, 'Au moins 8 caractères').max(72, 'Au plus 72 caractères'),
+});
+
+// à la connexion, on ne révèle pas les règles de format du mot de passe
+export const loginSchema = z.strictObject({ email, password: z.string().min(1).max(72) });
+```
+
+```js
+// fichier : src/app.js (assemblage, extrait)
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import { requestContext } from './utils/request-context.js';
+import { createAuthRouter } from './routes/auth.routes.js';
+import { tasksRouter } from './modules/tasks/tasks.routes.js';
+import { notFound, errorHandler } from './middlewares/error-handler.js';
+
+export function createApp({ authService }) {
+  const app = express();
+
+  app.use(requestContext);
+  app.use(express.json({ limit: '10kb' }));
+  app.use(cookieParser());
+
+  app.use('/api/auth', createAuthRouter(authService));
+  app.use('/api/tasks', tasksRouter);
+
+  app.use(notFound);
+  app.use(errorHandler);
+  return app;
+}
+```
+
+```js
+// fichier : src/server.js (assemblage des dépendances)
+import { prisma } from './lib/prisma.js';
+import { config } from './config/index.js';
+import { createApp } from './app.js';
+import { createRefreshTokenService } from './services/refresh-tokens.service.js';
+import { createAuthService } from './services/auth.service.js';
+
+const refreshTokens = createRefreshTokenService({ prisma, ttlMs: config.jwt.refreshTtlMs });
+const authService = createAuthService({ prisma, refreshTokens });
+const app = createApp({ authService });
+
+// nettoyage quotidien des jetons expirés
+setInterval(() => refreshTokens.deleteExpired().catch(console.error), 24 * 3600 * 1000).unref();
+
+app.listen(config.port);
+```
+
+`.unref()` permet au processus de s'arrêter normalement même si la minuterie est encore programmée. Quand l'application tourne en plusieurs instances, le nettoyage est plutôt confié à une tâche planifiée unique (cron de la plateforme, ou outil de planification de l’hébergeur).
+
+## Autorisation par rôle
+
+Le rôle est lu dans le jeton d'accès (`req.user.role`). Un middleware paramétrable protège les routes réservées :
+
+```js
+// fichier : src/middlewares/require-role.js
+import { AppError } from '../utils/app-error.js';
+
+export const requireRole = (...roles) => (req, res, next) => {
+  if (!roles.includes(req.user.role)) throw new AppError('Accès interdit', 403);
+  next();
+};
+
+// utilisation : router.delete('/users/:id', authenticate, requireRole('ADMIN'), handler)
+```
+
+Comme expliqué plus haut, le rôle du jeton reste valable jusqu'à l'expiration du jeton d'accès. Pour une opération sensible (changer le rôle d'un utilisateur, supprimer un compte), relisez l'utilisateur en base dans le gestionnaire avant d'agir.
+
+## Changer le mot de passe
+
+Changer de mot de passe est le moment où l'on **révoque tous les jetons de rafraîchissement** : si quelqu'un avait volé une session, il perd son accès.
+
+```js
+// fragment : src/services/auth.service.js (fonction supplémentaire)
+async function changePassword(userId, { currentPassword, newPassword }) {
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
+
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    throw new AppError('Mot de passe actuel incorrect', 403);
+  }
+
+  const passwordHash = await bcrypt.hash(newPassword, config.bcryptCost);
+
+  // les deux écritures réussissent ou échouent ensemble
+  await prisma.$transaction([
+    prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
+    prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } }),
+  ]);
+}
+```
 
 ---
 
@@ -4594,6 +7881,179 @@ app.get('/after-login', (req, res) => {
 ### Les dépendances et la chaîne d'approvisionnement
 
 La majorité du code d'une application Node vient de paquets tiers. Versionnez `package-lock.json`, installez en production avec `npm ci`, lancez régulièrement `npm audit`, et automatisez les mises à jour (Dependabot, Renovate). Méfiez-vous des paquets peu connus, de noms proches de paquets populaires, et lisez les changements avant une mise à jour majeure. Exécutez l'application avec un utilisateur sans privilèges (c'est le rôle de `USER node` dans le Dockerfile du chapitre sur la production).
+
+## Limiter les tentatives de connexion par compte
+
+Le limiteur global de la section précédente compte les requêtes **par adresse IP**. Pour la connexion, deux autres attaques échappent à ce compteur :
+
+- le **bourrage d'identifiants** (*credential stuffing*) : un attaquant essaie des paires e-mail/mot de passe issues de fuites, depuis des milliers d'adresses IP ;
+- l'attaque **ciblée** sur un compte : beaucoup d'essais sur une même adresse e-mail.
+
+On ajoute donc un limiteur dont la **clé** combine l'adresse e-mail et l'IP, très strict, uniquement sur la route de connexion.
+
+```js
+// fichier : src/middlewares/login-limiter.js
+import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+
+export const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,     // fenêtre de 15 minutes
+  limit: 5,                     // 5 tentatives par fenêtre et par clé
+  skipSuccessfulRequests: true, // les connexions réussies ne comptent pas
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  // clé : e-mail + IP ; ipKeyGenerator normalise les adresses IPv6 (sinon une même machine contournerait la limite)
+  keyGenerator: (req) => `${String(req.body?.email ?? '').toLowerCase()}|${ipKeyGenerator(req.ip)}`,
+  message: { error: 'Trop de tentatives, réessayez plus tard' },
+});
+
+// utilisation : router.post('/login', loginLimiter, validateRequest({ body: loginSchema }), handler)
+```
+
+Le limiteur doit venir **après** `express.json()` (il lit `req.body`) et reposer sur une adresse IP fiable : sans le bon réglage de `trust proxy`, toutes les requêtes semblent venir du proxy. Avec plusieurs instances du serveur, le compteur en mémoire est propre à chaque instance : un magasin partagé (Redis) devient nécessaire. Enfin, un verrouillage **définitif** d'un compte après N échecs permet à un attaquant de bloquer n'importe quel utilisateur : préférez un délai temporaire.
+
+## Réinitialiser un mot de passe
+
+La réinitialisation est la fonction la plus attaquée d'un système d'authentification, car elle contourne le mot de passe. Un schéma sûr repose sur un **jeton à usage unique, de courte durée, stocké haché**, envoyé par e-mail.
+
+```mermaid
+sequenceDiagram
+    participant U as Utilisateur
+    participant A as API
+    participant D as Base de données
+    participant M as Service d'e-mail
+    U->>A: POST /auth/forgot-password (e-mail)
+    A->>D: Crée un jeton (haché, valable 30 min)
+    A->>M: Envoie le lien contenant le jeton
+    A-->>U: 202 (même réponse que l'e-mail existe ou non)
+    U->>A: POST /auth/reset-password (jeton, nouveau mot de passe)
+    A->>D: Vérifie le jeton, change le mot de passe
+    A->>D: Marque le jeton utilisé, révoque les sessions
+    A-->>U: 204
+```
+
+```prisma
+// fragment : prisma/schema.prisma
+model PasswordResetToken {
+  id        Int       @id @default(autoincrement())
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user   User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId Int
+
+  @@index([userId])
+}
+```
+
+```js
+// fichier : src/services/password-reset.service.js
+import { createHash, randomBytes } from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { config } from '../config/index.js';
+import { AppError } from '../utils/app-error.js';
+
+const hashToken = (token) => createHash('sha256').update(token).digest('hex');
+const TTL_MS = 30 * 60 * 1000;
+
+export function createPasswordResetService({ prisma, sendEmail }) {
+  async function requestReset(email) {
+    const user = await prisma.user.findUnique({ where: { email } });
+    if (!user) return; // aucune erreur, aucune différence visible : on ne révèle pas quels e-mails existent
+
+    const token = randomBytes(32).toString('base64url');
+    await prisma.passwordResetToken.create({
+      data: { tokenHash: hashToken(token), userId: user.id, expiresAt: new Date(Date.now() + TTL_MS) },
+    });
+    await sendEmail(user.email, `${config.publicUrl}/reset-password?token=${token}`);
+  }
+
+  async function resetPassword(token, newPassword) {
+    const passwordHash = await bcrypt.hash(newPassword, config.bcryptCost);
+
+    const changed = await prisma.$transaction(async (tx) => {
+      // réclamation atomique : le jeton ne peut servir qu'une fois, même avec deux requêtes simultanées
+      const claimed = await tx.passwordResetToken.updateMany({
+        where: { tokenHash: hashToken(token), usedAt: null, expiresAt: { gt: new Date() } },
+        data: { usedAt: new Date() },
+      });
+      if (claimed.count === 0) return false;
+
+      const record = await tx.passwordResetToken.findUniqueOrThrow({ where: { tokenHash: hashToken(token) } });
+      await tx.user.update({ where: { id: record.userId }, data: { passwordHash } });
+      await tx.refreshToken.updateMany({ where: { userId: record.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+      return true;
+    });
+
+    if (!changed) throw new AppError('Lien invalide ou expiré', 400);
+  }
+
+  return { requestReset, resetPassword };
+}
+```
+
+```js
+// fragment : routes
+// forgotLimiter : un limiteur construit comme loginLimiter (par exemple 3 demandes par heure et par adresse)
+// sendEmail : fonction d'envoi d'e-mail injectée à la création du service
+router.post('/forgot-password', forgotLimiter, validateRequest({ body: forgotSchema }), async (req, res) => {
+  await passwordReset.requestReset(req.validated.body.email);
+  res.status(202).json({ message: 'Si cette adresse existe, un e-mail vient d\'être envoyé' });
+});
+
+router.post('/reset-password', validateRequest({ body: resetSchema }), async (req, res) => {
+  await passwordReset.resetPassword(req.validated.body.token, req.validated.body.password);
+  res.status(204).end();
+});
+```
+
+Les principes à retenir :
+
+| Principe | Raison |
+|----------|--------|
+| Même réponse que l'e-mail existe ou non | Empêche d'énumérer les comptes |
+| Jeton aléatoire d'au moins 256 bits, **haché** en base | Une fuite de la base ne donne pas de liens utilisables |
+| Courte durée (15 à 60 minutes) et usage unique | Limite la fenêtre d'attaque |
+| Réclamation atomique (`updateMany` sur `usedAt: null`) | Deux requêtes simultanées ne peuvent pas utiliser le même jeton |
+| Révocation de tous les jetons de rafraîchissement | Les sessions volées sont coupées |
+| Limiteur strict sur `/forgot-password` | Évite l'envoi massif d'e-mails à une victime |
+| Lien en `POST` après une page de formulaire | Un jeton dans l'URL peut apparaître dans les journaux et l'en-tête `Referer` : évitez de charger des ressources tierces sur cette page |
+
+La **vérification de l'adresse e-mail** à l'inscription suit exactement le même schéma (jeton haché à usage unique envoyé par e-mail, colonne `emailVerifiedAt` renseignée à la validation).
+
+## Contrôler les champs écrits : l'affectation de masse
+
+L'**affectation de masse** (*mass assignment*) consiste à transmettre directement le corps de la requête à la base : `prisma.user.update({ where, data: req.body })`. Un client qui ajoute `"role": "ADMIN"` ou `"userId": 1` dans le corps modifie des champs qu'il ne devrait pas toucher. Trois défenses se cumulent :
+
+1. un schéma Zod **strict** (`z.strictObject`) qui refuse les clés inconnues, ou `z.object` qui les supprime ;
+2. l'usage de `req.validated.body` (jamais `req.body`) dans les services ;
+3. des champs sensibles (rôle, propriétaire, solde) **renseignés par le serveur**, jamais lus depuis le corps : `data: { ...req.validated.body, userId: req.user.id }`, avec `userId` placé **après** l'étalement pour qu'il ne puisse pas être écrasé.
+
+## Contrôler le contenu : la Content Security Policy
+
+Helmet active par défaut une **politique de sécurité du contenu** (CSP) : un en-tête qui indique au navigateur quelles sources de scripts, de styles et d'images sont autorisées, ce qui limite fortement l'effet d'une faille XSS. Une API qui ne renvoie que du JSON n'en tire que peu de bénéfice, mais une application qui sert aussi du HTML doit la configurer.
+
+```js
+// fragment
+import helmet from 'helmet';
+
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: true, // conserve les valeurs par défaut de Helmet et ajoute les suivantes
+      directives: {
+        'script-src': ["'self'"],                       // uniquement les scripts de votre domaine
+        'img-src': ["'self'", 'data:', 'https://cdn.example.com'],
+        'connect-src': ["'self'", 'https://api.example.com'],
+        'frame-ancestors': ["'none'"],                  // interdit l'intégration dans une iframe
+      },
+    },
+  })
+);
+```
+
+Une règle qui bloque un script légitime se voit dans la console du navigateur. Pour tester sans casser la production, remplacez temporairement `contentSecurityPolicy` par `reportOnly: true` dans l'objet de configuration : le navigateur signale les violations sans les bloquer.
 
 ## HTTPS
 
@@ -5025,6 +8485,237 @@ Le projet exige `JWT_SECRET` : placez une valeur de test dans un fichier `.env.t
 - `request.agent(app)` crée un client qui **conserve les cookies** entre les requêtes : indispensable pour tester une session.
 - `node --test --experimental-test-coverage` affiche la couverture de code.
 - Pour une base réelle, utilisez une base **dédiée aux tests**, vidée avant chaque test ou chaque fichier, jamais la base de développement.
+
+## Tester avec une base de données Prisma
+
+Une route qui lit ou écrit en base ne peut pas être vraiment testée sans base. Trois approches, du plus rapide au plus fidèle :
+
+| Approche | Principe | Limite |
+|----------|----------|--------|
+| Faux dépôt de données | Le service reçoit un objet qui imite le dépôt ou le client Prisma (injection de dépendances) | Ne vérifie ni le SQL, ni les contraintes, ni les transactions |
+| SQLite en mémoire | Une base légère, sans installation | Types, fonctions et comportements différents de PostgreSQL : un test qui passe peut échouer en production |
+| **Base PostgreSQL de test** | La même base qu'en production, dédiée aux tests | Plus lente, demande de gérer l'isolation entre tests |
+
+Pour les tests d'intégration, la troisième approche est la plus fiable : les contraintes `UNIQUE`, les clés étrangères, les transactions et les erreurs `P2002` se comportent comme en production.
+
+### Préparer la base de test
+
+La base de test est une base **séparée** (`tasks_test`), décrite dans `.env.test`. Un garde-fou empêche de lancer par erreur les tests contre une autre base, car ils **vident les tables**.
+
+```text
+# fichier : .env.test
+NODE_ENV=test
+DATABASE_URL=postgresql://awa:motdepasse@localhost:5432/tasks_test
+JWT_ACCESS_SECRET=secret-de-test-secret-de-test-secret-de-test
+JWT_ACCESS_TTL=15m
+BCRYPT_COST=10
+```
+
+```js
+// fichier complet : test/setup-db.js (appliquer les migrations sur la base de test)
+import { execFileSync } from 'node:child_process';
+
+const url = process.env.DATABASE_URL ?? '';
+if (!/_test(\?|$)/.test(url)) {
+  console.error('Refus : DATABASE_URL ne désigne pas une base de test (nom finissant par _test)');
+  process.exit(1);
+}
+
+// la variable DATABASE_URL, déjà chargée par --env-file, est héritée par la commande ;
+// dotenv (dans prisma.config.ts) n'écrase jamais une variable déjà définie
+execFileSync('npx', ['prisma', 'migrate', 'deploy'], { stdio: 'inherit', shell: true });
+```
+
+```json
+{
+  "scripts": {
+    "pretest": "node --env-file=.env.test test/setup-db.js",
+    "test": "tsx --env-file=.env.test --test --test-concurrency=1 \"test/**/*.test.js\""
+  }
+}
+```
+
+`--test-concurrency=1` fait exécuter les fichiers de test **l'un après l'autre** : par défaut, Node lance plusieurs fichiers en parallèle, qui se disputeraient les mêmes tables. `tsx` est utilisé comme lanceur parce que le client Prisma généré est du TypeScript.
+
+### Remettre la base à zéro entre les tests
+
+```js
+// fichier : test/helpers/db.js
+import { prisma } from '../../src/lib/prisma.js';
+
+// noms de tables fixes : aucune donnée externe n'entre dans cette requête SQL
+export async function resetDatabase() {
+  await prisma.$executeRawUnsafe(
+    'TRUNCATE TABLE "RefreshToken", "PasswordResetToken", "Task", "User" RESTART IDENTITY CASCADE'
+  );
+}
+
+export { prisma };
+```
+
+`TRUNCATE ... RESTART IDENTITY CASCADE` vide les tables, remet les compteurs d'identifiants à 1 et suit les clés étrangères : chaque test repart d'un état connu et ses identifiants sont prévisibles. Appeler `resetDatabase()` dans `beforeEach` isole les tests les uns des autres.
+
+### Un test d'intégration complet
+
+```js
+// fichier complet : test/tasks.test.js
+import { test, describe, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { createApp } from '../src/app.js';
+import { createRefreshTokenService } from '../src/services/refresh-tokens.service.js';
+import { createAuthService } from '../src/services/auth.service.js';
+import { config } from '../src/config/index.js';
+import { prisma, resetDatabase } from './helpers/db.js';
+
+const refreshTokens = createRefreshTokenService({ prisma, ttlMs: config.jwt.refreshTtlMs, graceMs: 0 });
+const app = createApp({ authService: createAuthService({ prisma, refreshTokens }) });
+
+// inscrit un utilisateur, le connecte et renvoie son jeton d'accès
+async function loginAs(email) {
+  const credentials = { email, password: 'MotDePasse123!' };
+  await request(app).post('/api/auth/register').send(credentials);
+  const res = await request(app).post('/api/auth/login').send(credentials);
+  return res.body.accessToken;
+}
+
+describe('tâches', () => {
+  beforeEach(resetDatabase);
+  after(() => prisma.$disconnect()); // sans cela, le pool garde le processus ouvert
+
+  test('un utilisateur ne voit que ses propres tâches', async () => {
+    const awa = await loginAs('awa@example.com');
+    const koffi = await loginAs('koffi@example.com');
+
+    const created = await request(app).post('/api/tasks').set('Authorization', `Bearer ${awa}`).send({ title: 'Privée' });
+    assert.equal(created.status, 201);
+
+    const list = await request(app).get('/api/tasks').set('Authorization', `Bearer ${koffi}`);
+    assert.deepEqual(list.body.data, []);
+
+    const direct = await request(app).get(`/api/tasks/${created.body.data.id}`).set('Authorization', `Bearer ${koffi}`);
+    assert.equal(direct.status, 404); // 404 et non 403 : l'existence n'est pas révélée
+  });
+
+  test('un corps avec un champ inconnu est refusé', async () => {
+    const token = await loginAs('awa@example.com');
+    const res = await request(app).post('/api/tasks').set('Authorization', `Bearer ${token}`).send({ title: 'x', userId: 999 });
+    assert.equal(res.status, 422);
+  });
+});
+```
+
+### Tester les jetons d'accès et de rafraîchissement
+
+`supertest.agent` conserve les cookies entre les requêtes, comme un navigateur : il suffit pour tester le cycle complet.
+
+```js
+// fichier complet : test/auth.test.js
+import { test, describe, beforeEach, after } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import jwt from 'jsonwebtoken';
+import { createApp } from '../src/app.js';
+import { createRefreshTokenService } from '../src/services/refresh-tokens.service.js';
+import { createAuthService } from '../src/services/auth.service.js';
+import { config } from '../src/config/index.js';
+import { prisma, resetDatabase } from './helpers/db.js';
+
+const refreshTokens = createRefreshTokenService({ prisma, ttlMs: config.jwt.refreshTtlMs, graceMs: 0 });
+const app = createApp({ authService: createAuthService({ prisma, refreshTokens }) });
+const credentials = { email: 'awa@example.com', password: 'MotDePasse123!' };
+
+describe('authentification', () => {
+  beforeEach(async () => {
+    await resetDatabase();
+    await request(app).post('/api/auth/register').send(credentials);
+  });
+  after(() => prisma.$disconnect());
+
+  test('la connexion pose un cookie httpOnly limité à /api/auth', async () => {
+    const res = await request(app).post('/api/auth/login').send(credentials);
+    const cookie = res.headers['set-cookie'][0];
+    assert.match(cookie, /refresh_token=/);
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    assert.match(cookie, /Path=\/api\/auth/);
+  });
+
+  test('un jeton d\'accès expiré est refusé avec le code TOKEN_EXPIRED', async () => {
+    const expired = jwt.sign({ role: 'USER' }, config.jwt.accessSecret, {
+      subject: '1', issuer: 'tasks-api', audience: 'tasks-web', expiresIn: -10, // déjà expiré
+    });
+    const res = await request(app).get('/api/tasks').set('Authorization', `Bearer ${expired}`);
+    assert.equal(res.status, 401);
+    assert.equal(res.body.details.code, 'TOKEN_EXPIRED');
+  });
+
+  test('le rafraîchissement fait tourner le jeton', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/auth/login').send(credentials);
+
+    assert.equal((await agent.post('/api/auth/refresh')).status, 200);
+    assert.equal(await prisma.refreshToken.count(), 2); // l'ancien (utilisé) et le nouveau
+    assert.equal(await prisma.refreshToken.count({ where: { usedAt: null } }), 1);
+  });
+
+  test('rejouer un ancien jeton révoque toute la famille', async () => {
+    const login = await request(app).post('/api/auth/login').send(credentials);
+    const first = login.headers['set-cookie'][0].split(';')[0]; // « refresh_token=valeur »
+
+    const rotated = await request(app).post('/api/auth/refresh').set('Cookie', first);
+    assert.equal(rotated.status, 200);
+
+    const replay = await request(app).post('/api/auth/refresh').set('Cookie', first); // jeton déjà utilisé
+    assert.equal(replay.status, 401);
+
+    const newest = rotated.headers['set-cookie'][0].split(';')[0];
+    const afterRevocation = await request(app).post('/api/auth/refresh').set('Cookie', newest);
+    assert.equal(afterRevocation.status, 401); // même le jeton légitime est révoqué
+  });
+
+  test('deux rafraîchissements simultanés : un seul réussit', async () => {
+    const login = await request(app).post('/api/auth/login').send(credentials);
+    const cookie = login.headers['set-cookie'][0].split(';')[0];
+
+    const [a, b] = await Promise.all([
+      request(app).post('/api/auth/refresh').set('Cookie', cookie),
+      request(app).post('/api/auth/refresh').set('Cookie', cookie),
+    ]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 401]);
+  });
+
+  test('la déconnexion révoque le jeton et efface le cookie', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/auth/login').send(credentials);
+
+    assert.equal((await agent.post('/api/auth/logout')).status, 204);
+    assert.equal((await agent.post('/api/auth/refresh')).status, 401);
+  });
+});
+```
+
+Les tests créent des utilisateurs avec un coût de hachage bas (`BCRYPT_COST=10` dans `.env.test`) pour rester rapides : un coût élevé multiplie par plusieurs centaines de millisecondes chaque inscription.
+
+> **Remarque.** Le test des deux rafraîchissements simultanés doit s'exécuter contre une **vraie** base : c'est la base qui arbitre l'écriture concurrente. Avec un faux client en mémoire qui exécute les requêtes de façon séquentielle, ce test ne démontrerait rien.
+
+### Tester le gestionnaire d'erreurs
+
+```js
+// fragment : un bogue ne doit jamais fuiter son message interne
+test('une erreur inattendue renvoie un 500 générique', async () => {
+  const app = express();
+  app.get('/boom', () => { throw new Error('mot de passe de la base : hunter2'); });
+  app.use(errorHandler);
+
+  const res = await request(app).get('/boom');
+  assert.equal(res.status, 500);
+  assert.equal(res.body.error, 'Erreur interne du serveur');
+  assert.ok(!JSON.stringify(res.body).includes('hunter2'));
+});
+```
+
+Pour garder la sortie des tests lisible, le journal d'erreur de `errorHandler` peut être désactivé pour ce cas avec `mock.method(console, 'error', () => {})` du module `node:test`.
 
 ## Que tester
 
@@ -5538,6 +9229,44 @@ app.post('/users', (req: Request, res: Response) => {
 
 Les gestionnaires peuvent être `async` : leur type de retour est une promesse, et Express 5 transmet un rejet au gestionnaire d'erreurs.
 
+## Typer les données Prisma
+
+Prisma génère des types à partir du schéma : modèles, entrées (`data`) et résultats d'une requête précise. En TypeScript, un `select` modifie le type retourné, et le compilateur détecte un champ inexistant.
+
+```ts
+// fragment : src/modules/tasks/tasks.repository.ts
+import { Prisma } from '../../generated/prisma/client.js';
+import { prisma } from '../../lib/prisma.js';
+
+// un select réutilisable, vérifié par le compilateur
+const taskSelect = { id: true, title: true, done: true } satisfies Prisma.TaskSelect;
+
+// le type EXACT de ce que renvoie une requête avec ce select
+export type TaskSummary = Prisma.TaskGetPayload<{ select: typeof taskSelect }>;
+
+export function listTasks(userId: number): Promise<TaskSummary[]> {
+  return prisma.task.findMany({ where: { userId }, select: taskSelect });
+}
+
+// type d'entrée généré pour une création
+export function createTask(data: Prisma.TaskUncheckedCreateInput) {
+  return prisma.task.create({ data });
+}
+```
+
+| Type | Contenu |
+|------|---------|
+| `Task` (importé du client) | Le modèle complet tel qu'il est stocké |
+| `Prisma.TaskCreateInput` | Données de création avec relations imbriquées (`user: { connect: ... }`) |
+| `Prisma.TaskUncheckedCreateInput` | Données de création avec les clés étrangères directes (`userId`) |
+| `Prisma.TaskWhereInput` | Un filtre `where` |
+| `Prisma.TaskSelect`, `Prisma.TaskInclude` | Les objets `select` et `include` |
+| `Prisma.TaskGetPayload<{ ... }>` | Le type d'un résultat pour un `select` ou `include` donné |
+
+> **Remarque.** Avec une compilation par `tsc`, le générateur doit produire des imports qui désignent les fichiers compilés : écrivez `importFileExtension = "js"` dans le bloc `generator` du schéma, comme dans le projet TypeScript ci-dessus (les imports se terminent par `.js`). Avec `tsx`, utilisez `"ts"`. Les deux réglages ne se mélangent pas : choisissez selon la façon dont l'application s'exécute.
+
+Pour les erreurs, `error instanceof Prisma.PrismaClientKnownRequestError` rétrécit le type : `error.code` et `error.meta` sont alors accessibles et typés.
+
 ## Ajouter une propriété à `Request`
 
 Si un middleware ajoute `req.user`, déclarez-le pour que TypeScript le connaisse :
@@ -5682,6 +9411,138 @@ CMD ["node", "dist/server.js"]
 
 Deux points de vigilance : lancez `node` directement (`CMD ["node", ...]`) et non `npm start`, car npm ne relaie pas toujours le signal `SIGTERM` à l'application, ce qui empêche l'arrêt propre ; et si le processus se comporte mal comme processus principal du conteneur (processus zombies), démarrez le conteneur avec `docker run --init`.
 
+## Docker Compose pour le développement
+
+**Docker Compose** décrit plusieurs conteneurs dans un seul fichier. En développement, il sert surtout à lancer la base de données sans l'installer sur la machine.
+
+```yaml
+# fichier : compose.yaml
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: awa
+      POSTGRES_PASSWORD: motdepasse
+      POSTGRES_DB: tasks_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data   # les données survivent à l'arrêt du conteneur
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U awa -d tasks_dev"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  db-data:
+```
+
+```bash
+docker compose up -d db        # démarre la base en arrière-plan
+npx prisma migrate dev         # applique les migrations
+docker compose down            # arrête (les données restent) ; ajoutez -v pour tout effacer
+```
+
+La base de tests (`tasks_test`) peut être créée dans le même conteneur : `docker compose exec db createdb -U awa tasks_test`. Les identifiants de ce fichier sont réservés au développement local ; en production, ils viennent du gestionnaire de secrets.
+
+## Prisma et les migrations en production
+
+En production, on n'utilise **jamais** `prisma migrate dev` (qui peut réinitialiser la base) ni `prisma db push`, mais uniquement `prisma migrate deploy`, qui applique les migrations en attente, dans l'ordre, sans rien créer.
+
+### Quand lancer les migrations ?
+
+| Stratégie | Principe | Remarques |
+|-----------|----------|-----------|
+| **Étape de déploiement** (recommandé) | Une commande dédiée lance `migrate deploy` avant de démarrer la nouvelle version | Exécutée **une seule fois**, par la plateforme ou la CI ; un échec bloque le déploiement |
+| Au démarrage de l'application | Le script de démarrage lance `migrate deploy` puis le serveur | Risqué avec plusieurs instances qui démarrent en même temps, et retarde le démarrage |
+| À la main | Un opérateur lance la commande | À éviter : oublis et divergences |
+
+Plusieurs instances qui exécutent `migrate deploy` en parallèle sont protégées par un verrou côté base, mais chaque conteneur a alors besoin de la CLI Prisma et d'un accès d'écriture au schéma. Une étape unique est plus simple et plus sûre.
+
+### Le Dockerfile avec Prisma
+
+Le client doit être **généré** pendant la construction de l'image, et la CLI Prisma n'est pas nécessaire à l'exécution du serveur (seulement à l'étape de migration).
+
+```dockerfile
+# fichier : Dockerfile
+FROM node:22-slim AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY prisma ./prisma
+COPY prisma.config.ts ./
+# la génération n'a pas besoin de la vraie base : une URL factice satisfait seulement la lecture de la configuration
+RUN DATABASE_URL="postgresql://placeholder:placeholder@localhost:5432/placeholder" npx prisma generate
+COPY src ./src
+
+FROM node:22-slim
+ENV NODE_ENV=production
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci --omit=dev && npm install --no-save tsx@4   # tsx exécute le client généré (TypeScript)
+COPY --from=build /app/src ./src
+USER node
+EXPOSE 3000
+CMD ["node", "--import", "tsx", "src/server.js"]
+```
+
+```dockerfile
+# fichier : Dockerfile.migrate (image dédiée à l'étape de migration)
+FROM node:22-slim
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci                      # inclut prisma, qui est une dépendance de développement
+COPY prisma ./prisma
+COPY prisma.config.ts ./
+CMD ["npx", "prisma", "migrate", "deploy"]
+```
+
+Au moment de la migration, `DATABASE_URL` est fournie à l'exécution (`docker run --env DATABASE_URL=...` ou variable de la plateforme) : elle n'est jamais écrite dans l'image. L'image Debian (`slim`) évite les problèmes de bibliothèque OpenSSL qu'on rencontre avec certaines images Alpine et les moteurs de Prisma.
+
+```yaml
+# fragment : compose.yaml complet avec l'application et une étape de migration
+services:
+  db:
+    image: postgres:17
+    environment: { POSTGRES_USER: awa, POSTGRES_PASSWORD: motdepasse, POSTGRES_DB: tasks }
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U awa -d tasks"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build: { context: ., dockerfile: Dockerfile.migrate }
+    environment:
+      DATABASE_URL: postgresql://awa:motdepasse@db:5432/tasks
+    depends_on:
+      db: { condition: service_healthy }   # attend que la base accepte les connexions
+
+  api:
+    build: .
+    env_file: .env.production
+    ports: ["3000:3000"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }   # ne démarre que si les migrations ont réussi
+```
+
+### Des migrations sans interruption de service
+
+Pendant un déploiement progressif, l'**ancienne** et la **nouvelle** version du code utilisent la même base en même temps. Une migration doit donc rester compatible avec les deux. Le principe « étendre, migrer, contracter » :
+
+| Étape | Exemple : renommer `name` en `title` |
+|-------|--------------------------------------|
+| 1. **Étendre** | Ajouter la colonne `title` (facultative) ; déployer un code qui écrit dans les deux colonnes |
+| 2. **Migrer** | Copier les données de `name` vers `title` (script ou migration SQL) |
+| 3. **Basculer** | Déployer un code qui lit et écrit seulement `title` |
+| 4. **Contracter** | Supprimer la colonne `name` dans une migration ultérieure |
+
+Les opérations dangereuses : supprimer ou renommer une colonne encore lue, ajouter une colonne `NOT NULL` sans valeur par défaut à une grande table, créer un index sur une grosse table sans l'option `CONCURRENTLY` (qui évite de bloquer les écritures pendant la construction ; à écrire à la main dans le fichier SQL de la migration). **Sauvegardez** toujours la base avant une migration destructive, et testez la migration sur une copie des données réelles.
+
+### Pool de connexions et nombre d'instances
+
+Chaque processus ouvre jusqu'à `max` connexions (section « Créer le client et le partager »). Avec 4 conteneurs et `max: 10`, la base reçoit 40 connexions. PostgreSQL en accepte 100 par défaut, et chaque connexion consomme de la mémoire côté base. Quand le nombre d'instances augmente (ou avec des fonctions *serverless* qui démarrent à la demande), on place un **concentrateur de connexions** (PgBouncer, ou le service de pooling du fournisseur) entre l'application et la base, et l'on réduit `max`.
+
 ## Arrêt propre (graceful shutdown)
 
 Quand l'hébergeur arrête votre application, il envoie un signal `SIGTERM`. Au lieu de couper brutalement les requêtes en cours, on arrête d'accepter de nouvelles connexions, on termine les requêtes en cours, puis on ferme la base.
@@ -5757,6 +9618,25 @@ app.get('/health/ready', async (req, res) => {
 });
 ```
 
+## Vérifier la base dans la route de santé
+
+La route de **disponibilité** (*readiness*) de la section « Routes de santé » doit refléter l'état des dépendances : une API qui ne joint plus sa base ne doit plus recevoir de trafic.
+
+```js
+// fragment
+app.get('/health/ready', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ready' });
+  } catch (error) {
+    req.log?.error?.(error);
+    res.status(503).json({ status: 'unavailable' }); // aucune information interne dans la réponse
+  }
+});
+```
+
+La route de **vivacité** (*liveness*) ne teste, elle, **pas** la base : si la base tombe, redémarrer l'application ne la réparerait pas et provoquerait une boucle de redémarrages inutile.
+
 ## Reverse proxy Nginx (configuration minimale)
 
 ```nginx
@@ -5813,6 +9693,43 @@ flowchart LR
     E -->|"échec"| F["Retour à la version précédente"]
     E -->|"succès"| G["Version en production"]
 ```
+
+## Intégration continue avec une base de données
+
+Les tests d'intégration ont besoin d'une base. Les services de la CI (ici GitHub Actions) peuvent lancer un conteneur PostgreSQL pour la durée du travail.
+
+```yaml
+# fichier : .github/workflows/ci.yml
+name: CI
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: awa
+          POSTGRES_PASSWORD: motdepasse
+          POSTGRES_DB: tasks_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U awa -d tasks_test"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://awa:motdepasse@localhost:5432/tasks_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npx prisma migrate deploy
+      - run: npm test
+```
+
+Les secrets réels (clés de signature, mot de passe de la base de production) ne s'écrivent jamais dans ce fichier : ils se déclarent dans les **secrets** du dépôt et se lisent avec `${{ secrets.NOM }}`. Les valeurs de test ci-dessus sont factices et n'ouvrent l'accès à rien.
 
 ## Observabilité et passage à l'échelle
 
@@ -6488,8 +10405,8 @@ Les tests de ce fichier partagent volontairement l'état en mémoire et dépende
 
 Le projet est volontairement minimal. Pour l'amener vers une application réelle :
 
-- remplacer les services en mémoire par une base de données et un dépôt (section « Accéder à une base de données ») ;
-- ajouter le jeton de rafraîchissement (section « Le jeton de rafraîchissement ») ;
+- remplacer les services en mémoire par une base de données et un dépôt (chapitres « Accéder à une base de données » et « Prisma ORM ») ;
+- ajouter le jeton de rafraîchissement persistant avec rotation (chapitre « Authentification persistée avec Prisma ») ;
 - ajouter la journalisation avec Pino et un identifiant de requête ;
 - distinguer routes de vivacité et de disponibilité (liveness et readiness) et créer un Dockerfile (section « Mise en production et déploiement ») ;
 - documenter l'API avec OpenAPI ;
@@ -6512,4 +10429,4 @@ Le projet est volontairement minimal. Pour l'amener vers une application réelle
 
 ---
 
-Fin du cours. Pour aller plus loin, la documentation officielle (expressjs.com) détaille chaque méthode de l'API, et chaque paquet cité (Helmet, Multer, Mongoose, Zod, Socket.IO) dispose de sa propre documentation.
+Fin du cours. Pour aller plus loin, la documentation officielle (expressjs.com) détaille chaque méthode de l'API, et chaque paquet cité (Helmet, Multer, Mongoose, Prisma, Zod, Socket.IO) dispose de sa propre documentation.
