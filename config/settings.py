@@ -6,6 +6,7 @@ Toutes les valeurs sensibles ou propres à l'environnement viennent du fichier `
 """
 
 import os
+import re
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
@@ -107,6 +108,71 @@ LOGIN_TRUSTED_DEVICE_DAYS = env_int("DJANGO_LOGIN_TRUSTED_DEVICE_DAYS", 30)
 TRUSTED_PROXIES = env_list("DJANGO_TRUSTED_PROXIES")
 # En-tête portant l'IP du client : X-Forwarded-For (liste), ou X-Real-IP / CF-Connecting-IP (valeur unique).
 PROXY_IP_HEADER = os.environ.get("DJANGO_PROXY_IP_HEADER", "").strip() or "X-Forwarded-For"
+
+# ---------------------------------------------------------------------------
+# Administration Django : chemin d'accès
+#
+# Le site d'administration n'est PAS servi sous « /admin/ », le premier chemin que les robots essaient. Son chemin
+# se règle à UN seul endroit, DJANGO_ADMIN_URL (.env), lu ici dans ADMIN_URL et utilisé par config/urls.py.
+# Les liens de l'admin, les redirections et reverse("admin:...") en découlent : changer la valeur suffit.
+#
+# Ce n'est qu'une réduction de visibilité (« security through obscurity »). Elle ne remplace NI l'authentification,
+# NI les permissions, NI la protection CSRF, NI la limitation des tentatives de connexion, qui restent actives.
+# ---------------------------------------------------------------------------
+ADMIN_URL_MIN_LENGTH = 8  # caractères, « / » exclus
+ADMIN_URL_SEGMENT = re.compile(r"[A-Za-z0-9_-]+")
+# Noms trop prévisibles. Comparés segment par segment, sans casse, ni chiffres, ni « - » / « _ » :
+# « Admin », « admin2024 » et « back-office » sont donc refusés comme « admin » et « backoffice ».
+ADMIN_URL_FORBIDDEN = frozenset({
+    "admin", "admins", "administrator", "administrators", "administration", "administrateur", "administrateurs",
+    "dashboard", "backoffice", "backend", "manage", "manager", "management", "gestion", "root", "superuser",
+    "staff", "login", "signin", "panel", "cpanel", "control", "controlpanel", "console", "django", "djangoadmin",
+    "wpadmin", "wplogin", "secure", "private", "secret", "portal", "portail",
+})
+# Premiers segments déjà pris par les routes de l'application : l'admin y serait masqué (ou les masquerait).
+# Un test (accounts/tests.py) vérifie que cette liste suit config/urls.py.
+ADMIN_URL_RESERVED = frozenset({"accounts", "language", "editor", "populate-step", "static"})
+# Valeur de développement (DEBUG=1 uniquement) : en production, DJANGO_ADMIN_URL est obligatoire, car une valeur
+# écrite dans le dépôt n'est un secret pour personne.
+ADMIN_URL_DEV_DEFAULT = "espace-cl-dev"
+
+
+def normalize_admin_url(raw: str) -> str:
+    """``" /Gestion-x7k2/ "`` -> ``"Gestion-x7k2/"`` : sans « / » initial, avec « / » final (attendu par ``path()``)."""
+    value = (raw or "").strip().strip("/")
+    segments = value.split("/")
+    if not value or not all(ADMIN_URL_SEGMENT.fullmatch(segment) for segment in segments):
+        raise ImproperlyConfigured(
+            "DJANGO_ADMIN_URL ne peut contenir que des lettres, des chiffres, « - » et « _ », "
+            "avec « / » pour séparer des segments non vides."
+        )
+    for segment in segments:
+        if re.sub(r"[\d_-]", "", segment.lower()) in ADMIN_URL_FORBIDDEN:
+            raise ImproperlyConfigured(
+                f"DJANGO_ADMIN_URL : « {segment} » est un nom trop prévisible (admin, dashboard, gestion…). "
+                "Choisissez une valeur aléatoire."
+            )
+    if segments[0].lower() in ADMIN_URL_RESERVED:
+        raise ImproperlyConfigured(
+            f"DJANGO_ADMIN_URL ne peut pas commencer par « {segments[0]} » : ce chemin est déjà utilisé par l'application."
+        )
+    if len(value.replace("/", "")) < ADMIN_URL_MIN_LENGTH:
+        raise ImproperlyConfigured(
+            f"DJANGO_ADMIN_URL doit contenir au moins {ADMIN_URL_MIN_LENGTH} caractères (« {value} » est trop court). "
+            "Exemple de valeur aléatoire : python -c \"import secrets; print(secrets.token_urlsafe(9))\""
+        )
+    return value + "/"
+
+
+_admin_url = os.environ.get("DJANGO_ADMIN_URL", "").strip()
+if not _admin_url:
+    if not DEBUG:
+        raise ImproperlyConfigured(
+            "DJANGO_ADMIN_URL est obligatoire lorsque DJANGO_DEBUG=0 : chemin non prévisible de l'administration "
+            "(ex. DJANGO_ADMIN_URL=q7Zk-m2Xv9Lp). Voir README, « Configuration »."
+        )
+    _admin_url = ADMIN_URL_DEV_DEFAULT
+ADMIN_URL = normalize_admin_url(_admin_url)
 
 INSTALLED_APPS = [
     "django.contrib.admin",

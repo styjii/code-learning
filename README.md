@@ -113,6 +113,7 @@ cp .env.example .env               # Windows : copy .env.example .env
 ```ini
 DJANGO_SECRET_KEY=<une clé générée, voir ci-dessous>
 DJANGO_DEBUG=1                     # développement local
+# DJANGO_ADMIN_URL=<valeur aléatoire>   # optionnel en développement (défaut : espace-cl-dev) ; obligatoire en production
 ```
 
 Pour générer une clé secrète :
@@ -162,7 +163,7 @@ Ouvrez ensuite `https://localhost:8443/`. Sur un autre appareil, installez d'abo
 
 ## Utilisation
 
-1. **Connexion** sur `/accounts/login/`. Il n'y a pas d'inscription : créez les comptes avec `createsuperuser`, ou dans `/admin/` (*Utilisateurs > Ajouter*).
+1. **Connexion** sur `/accounts/login/`. Il n'y a pas d'inscription : créez les comptes avec `createsuperuser`, ou dans l'administration (*Utilisateurs > Ajouter*). Elle n'est **pas** sous `/admin/` : son adresse est `/<DJANGO_ADMIN_URL>/` (en développement, sans réglage : `/espace-cl-dev/`), voir [Configuration](#configuration-env).
 2. **Premier lancement** : l'accueil convertit les cours un par un et affiche une barre de progression (annulable). Les pages sont ensuite servies depuis le cache.
 3. **Cours** : choisissez une carte sur l'accueil, naviguez par sections, recherchez avec `/` ou `Ctrl + K`.
 4. **Éditeurs** : bouton `</>` en haut d'un cours, ou directement <http://127.0.0.1:8000/editor/codelab-js/> (les anciennes adresses `/editor/`, `/editor/python/` et `/editor/typescript/` redirigent vers les nouvelles). Le commutateur **Web | Python | TypeScript** passe de l'un à l'autre (détails : [Les éditeurs en ligne](#les-éditeurs-en-ligne)).
@@ -223,7 +224,7 @@ code-learning/
 ├── language/      pages de cours (config.py = catalogue, topics/ = Markdown)
 ├── core/          conversion Markdown -> HTML à onglets
 ├── editor/        éditeurs Monaco (Web, Python, TypeScript), projets, aperçu, import/export zip, préférences
-├── templates/     base.html et partials partagés (thème, logo, déconnexion)
+├── templates/     base.html, page d'erreur 404.html et partials partagés (thème, logo, déconnexion)
 ├── static/        CSS/JS communs, polices, icônes, Bootstrap, Pyodide
 ├── manage.py
 ├── requirements.txt
@@ -332,6 +333,7 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 | `DJANGO_SECRET_KEY` | clé secrète (**obligatoire**) | — |
 | `DJANGO_DEBUG` | `1` développement, `0` production | `0` |
 | `DJANGO_ALLOWED_HOSTS` | hôtes autorisés, séparés par des virgules (obligatoire si `DEBUG=0`) | — |
+| `DJANGO_ADMIN_URL` | chemin de l'administration, sans nom prévisible (`admin`, `dashboard`, `gestion`…), 8 caractères minimum, lettres/chiffres/`-`/`_` (**obligatoire si `DEBUG=0`**). Générer : `python -c "import secrets; print(secrets.token_urlsafe(9))"` | `espace-cl-dev` (si `DEBUG=1`) |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | origines HTTPS de confiance | — |
 | `DJANGO_HTTPS` | cookies `Secure` + redirection HTTPS | actif si `DEBUG=0` |
 | `DJANGO_HSTS_SECONDS` | durée HSTS en secondes (0 = désactivé) | `0` |
@@ -353,6 +355,7 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 ## Sécurité
 
 - **Authentification** : `StrictLoginRequiredMiddleware` (`accounts/middleware.py`) refuse par défaut toute route sans connexion : redirection vers la page de connexion pour les pages, `401` JSON pour l'API REST et les appels `fetch()`, y compris pour une vue DRF déclarée par erreur avec `AllowAny`. Seules la page de connexion et celle de l'admin sont publiques (`accounts/test_auth_coverage.py` le vérifie sur toutes les routes). Déconnexion par `POST` uniquement.
+- **URL de l'administration** : l'admin Django n'est pas servi sous `/admin/` (qui répond `404`) mais sous `DJANGO_ADMIN_URL`, réglage unique lu dans `ADMIN_URL` (`config/settings.py`) et utilisé par `config/urls.py` ; liens, redirections et `reverse("admin:…")` en découlent. Les noms prévisibles et les valeurs trop courtes sont refusés au démarrage. **Ce n'est qu'une réduction de visibilité** (*security through obscurity*) : elle ne remplace ni l'authentification, ni les permissions, ni la protection CSRF, ni la limitation des tentatives, qui s'appliquent à l'identique sur la nouvelle adresse. Avec `DJANGO_DEBUG=1`, la page 404 de Django liste toutes les routes, donc ce chemin : n'exposez jamais un serveur en mode debug. Pour changer l'adresse, modifiez `DJANGO_ADMIN_URL` et redémarrez (aucun autre fichier à toucher) ; mettez à jour vos favoris et les éventuelles règles du serveur web ou du proxy qui visaient `/admin/` (liste d'IP autorisées, authentification HTTP…).
 - **Force brute** : blocage temporaire (`DJANGO_LOGIN_LOCKOUT_SECONDS`) après plusieurs échecs, avec trois compteurs complémentaires (`accounts/throttle.py`) :
   - **(IP, identifiant)**, seuil strict : un attaquant ne peut bloquer que sa propre IP ;
   - **IP seule** : un poste qui essaie de nombreux identifiants ;
@@ -376,7 +379,7 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 
 ## Déploiement en production
 
-1. Dans `.env` : `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY` unique, `DJANGO_ALLOWED_HOSTS=votre-domaine.fr`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://votre-domaine.fr`.
+1. Dans `.env` : `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY` unique, `DJANGO_ALLOWED_HOSTS=votre-domaine.fr`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://votre-domaine.fr`, et `DJANGO_ADMIN_URL=<valeur aléatoire>` (obligatoire : l'application refuse de démarrer sans ; voir la table ci-dessus pour la générer).
 2. Servez en HTTPS. Derrière un proxy inverse, ajoutez `DJANGO_BEHIND_PROXY=1` (et `DJANGO_TRUSTED_PROXIES` si le proxy n'est pas sur la machine ou un réseau privé). Le proxy doit **ajouter** l'IP du client à `X-Forwarded-For` (nginx : `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Une fois HTTPS validé, activez HSTS (ex. `DJANGO_HSTS_SECONDS=31536000`).
    Avec plusieurs workers, configurez aussi un cache partagé : `pip install redis` puis `DJANGO_CACHE_URL=redis://127.0.0.1:6379/1`.
 3. Appliquez les migrations et collectez les fichiers statiques :
@@ -435,6 +438,10 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se lance à c
 | Symptôme | Cause et solution |
 |---|---|
 | `DJANGO_SECRET_KEY est absent` | `.env` manquant ou clé vide : `cp .env.example .env` puis renseignez la clé. |
+| `DJANGO_ADMIN_URL est obligatoire` | Vous êtes en `DJANGO_DEBUG=0` : définissez `DJANGO_ADMIN_URL` (valeur aléatoire, voir la table de configuration). |
+| `DJANGO_ADMIN_URL : « … » est un nom trop prévisible` ou `… au moins 8 caractères` | Choisissez une valeur aléatoire plus longue : `python -c "import secrets; print(secrets.token_urlsafe(9))"`. |
+| La page 404 personnalisée n'apparaît pas en local | Avec `DJANGO_DEBUG=1`, Django affiche sa page technique (qui liste les routes), toujours avec le statut `404` ; `templates/404.html` n'est utilisé que si `DEBUG=0`. Pour la voir : `DJANGO_DEBUG=0 DJANGO_HTTPS=0 DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost DJANGO_ADMIN_URL=<valeur> python manage.py runserver --insecure` (`--insecure` sert les fichiers statiques sans `DEBUG`), puis ouvrez une adresse inexistante. |
+| `/admin/` renvoie 404 | Normal : l'administration est sous `/<DJANGO_ADMIN_URL>/` (en développement sans réglage : `/espace-cl-dev/`). |
 | `DJANGO_ALLOWED_HOSTS est obligatoire` | Vous êtes en `DJANGO_DEBUG=0` : renseignez les hôtes, ou passez à `1` en local. |
 | La page redirige vers `https://` en local | `DJANGO_DEBUG=0` active la redirection HTTPS. Mettez `DJANGO_DEBUG=1` (ou `DJANGO_HTTPS=0`). |
 | Console : « Cross-Origin-Opener-Policy header has been ignored… untrustworthy » | Page ouverte en HTTP sur une adresse IP du réseau. Utilisez `http://localhost:8000` ou `runserver_https` (voir « HTTPS en développement »). |

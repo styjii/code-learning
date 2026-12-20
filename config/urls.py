@@ -1,5 +1,6 @@
 """Routes du projet. Toutes exigent une connexion, sauf la page de connexion (voir accounts)."""
 
+from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth.decorators import login_not_required
 from django.urls import include, path
@@ -19,7 +20,7 @@ admin.site.login = admin_login
 
 urlpatterns = [
     path("accounts/", include("accounts.urls")),
-    path("admin/", admin.site.urls),
+    path(settings.ADMIN_URL, admin.site.urls),  # chemin non prévisible : voir DJANGO_ADMIN_URL (config/settings.py)
     path("", include("webapp.urls")),
     path("language/", include("language.urls")),
     path("editor/", include("editor.urls")),

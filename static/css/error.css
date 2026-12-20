@@ -1,0 +1,66 @@
+/* Page d'erreur 404 : même langage visuel que la page de connexion (thème clair / sombre via theme.css). */
+
+.error-page {
+    position: relative;
+    display: grid;
+    min-height: 100vh;
+    min-height: 100dvh;
+    place-items: center;
+    padding: 1.5rem 1rem;
+    background:
+        radial-gradient(45% 50% at 15% 10%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
+        radial-gradient(40% 45% at 90% 85%, color-mix(in srgb, #a855f7 16%, transparent), transparent 70%),
+        var(--bg);
+}
+
+.error-theme { position: absolute; top: 0.75rem; right: 0.75rem; }
+
+.error-card {
+    width: min(480px, 100%);
+    padding: 2.25rem 1.75rem 2rem;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    text-align: center;
+    animation: error-rise 0.5s var(--ease) both;
+}
+
+@keyframes error-rise { from { opacity: 0; transform: translateY(12px); } }
+
+@media (prefers-reduced-motion: reduce) {
+    .error-card { animation: none; }
+}
+
+.error-card .brand { justify-content: center; margin-bottom: 1.5rem; }
+
+/* Dégradé de la marque : même couple de couleurs que le logo (partials/logo.html). */
+.error-code {
+    margin: 0;
+    background: linear-gradient(135deg, #4f8cff, #8b5cf6);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    font-family: var(--font-heading);
+    font-size: clamp(4.5rem, 24vw, 7rem);
+    font-weight: 800;
+    line-height: 1;
+    letter-spacing: -0.04em;
+}
+
+.error-card h1 {
+    margin: 0.6rem 0 0.5rem;
+    color: var(--text-strong);
+    font-size: clamp(1.4rem, 5vw, 1.7rem);
+    letter-spacing: -0.02em;
+}
+
+.error-lead { margin: 0 auto 1.6rem; max-width: 36ch; color: var(--muted); font-size: 0.95rem; }
+
+.error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.6rem; }
+.error-actions .btn { min-height: 44px; padding-inline: 1.4rem; }
+
+@media (max-width: 420px) {
+    .error-card { padding: 1.75rem 1.25rem 1.5rem; }
+    .error-actions .btn { width: 100%; }
+}
