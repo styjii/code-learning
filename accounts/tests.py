@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -5,6 +8,8 @@ from django.core.cache import cache
 from django.core.exceptions import ImproperlyConfigured
 from django.test import Client, SimpleTestCase, TestCase
 from django.urls import URLResolver, get_resolver, resolve, reverse
+
+from dotenv import dotenv_values
 
 from config import settings as project_settings
 
@@ -231,3 +236,42 @@ class NormalizeAdminUrlTests(SimpleTestCase):
         for raw in ("accounts", "language/k3x9q2m7", "editor/k3x9q2m7", "populate-step", "Accounts/k3x9q2m7"):
             with self.subTest(raw=raw), self.assertRaises(ImproperlyConfigured):
                 project_settings.normalize_admin_url(raw)
+
+
+class EnvExampleTests(SimpleTestCase):
+    """.env.example doit rester le reflet exact des variables lues par config/settings.py."""
+
+    # Lues par Django lui-même (createsuperuser --noinput), pas par config/settings.py.
+    DJANGO_NATIVE = {"DJANGO_SUPERUSER_USERNAME", "DJANGO_SUPERUSER_EMAIL", "DJANGO_SUPERUSER_PASSWORD"}
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        path = Path(settings.BASE_DIR) / ".env.example"
+        assert path.is_file(), ".env.example est introuvable à la racine du projet."
+        cls.text = path.read_text(encoding="utf-8")
+        cls.values = dotenv_values(path)
+        cls.active = set(cls.values)
+        cls.optional = set(re.findall(r"^# ((?:DJANGO|EDITOR)_[A-Z_]+)=", cls.text, re.M))  # « # NOM=valeur »
+        source = Path(project_settings.__file__).read_text(encoding="utf-8")
+        cls.used = set(re.findall(r'(?:env_bool|env_list|env_int|environ\.get)\(\s*"((?:DJANGO|EDITOR)_[A-Z_]+)"', source))
+
+    def test_the_scan_finds_the_settings(self):
+        self.assertIn("DJANGO_SECRET_KEY", self.used)
+        self.assertIn("DJANGO_ADMIN_URL", self.used)
+        self.assertGreaterEqual(len(self.used), 20)  # garde-fou : l'analyse du code ne doit pas devenir muette
+
+    def test_every_variable_read_by_the_code_is_documented(self):
+        self.assertEqual(sorted(self.used - self.active - self.optional), [])
+
+    def test_no_obsolete_variable(self):
+        self.assertEqual(sorted((self.active | self.optional) - self.used - self.DJANGO_NATIVE), [])
+
+    def test_file_is_well_formed(self):
+        self.assertEqual([name for name, value in self.values.items() if value is None], [])
+        self.assertNotIn("\r", self.text)
+
+    def test_no_secret_in_the_template(self):
+        sensitive = re.compile(r"SECRET|PASSWORD|TOKEN|KEY")
+        self.assertEqual({k: v for k, v in self.values.items() if sensitive.search(k) and v}, {})
+        self.assertEqual(re.findall(r"^#\s*\w*(?:SECRET|PASSWORD|TOKEN)\w*=\S+", self.text, re.M), [])
