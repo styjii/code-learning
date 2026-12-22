@@ -7,7 +7,9 @@ Toutes les valeurs sensibles ou propres à l'environnement viennent du fichier `
 
 import os
 import re
+import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
@@ -55,7 +57,11 @@ CSRF_TRUSTED_ORIGINS = env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 HTTPS = env_bool("DJANGO_HTTPS", not DEBUG)
 SESSION_COOKIE_SECURE = HTTPS
 CSRF_COOKIE_SECURE = HTTPS
+# HSTS « preload » (liste des navigateurs) : engagement long et difficile à annuler, à décider soi-même au moment
+# voulu. On écarte donc ce seul avertissement de « check --deploy », pour que la CI échoue sur tous les autres.
+SILENCED_SYSTEM_CHECKS = ["security.W021"]
 SECURE_SSL_REDIRECT = HTTPS
+SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]  # sonde de santé (webapp.views.health) : jamais redirigée
 SECURE_HSTS_SECONDS = env_int("DJANGO_HSTS_SECONDS", 0) if HTTPS else 0
 SECURE_HSTS_INCLUDE_SUBDOMAINS = SECURE_HSTS_SECONDS > 0
 BEHIND_PROXY = env_bool("DJANGO_BEHIND_PROXY", False)
@@ -131,7 +137,9 @@ ADMIN_URL_FORBIDDEN = frozenset({
 })
 # Premiers segments déjà pris par les routes de l'application : l'admin y serait masqué (ou les masquerait).
 # Un test (accounts/tests.py) vérifie que cette liste suit config/urls.py.
-ADMIN_URL_RESERVED = frozenset({"accounts", "language", "editor", "populate-step", "static"})
+ADMIN_URL_RESERVED = frozenset({
+    "accounts", "language", "editor", "populate-step", "static", "healthz", "robots.txt", "sitemap.xml",
+})
 # Valeur de développement (DEBUG=1 uniquement) : en production, DJANGO_ADMIN_URL est obligatoire, car une valeur
 # écrite dans le dépôt n'est un secret pour personne.
 ADMIN_URL_DEV_DEFAULT = "espace-cl-dev"
@@ -174,6 +182,60 @@ if not _admin_url:
     _admin_url = ADMIN_URL_DEV_DEFAULT
 ADMIN_URL = normalize_admin_url(_admin_url)
 
+# ---------------------------------------------------------------------------
+# Publication et référencement (app « seo »)
+#
+# Par défaut TOUT le site exige une connexion : aucune page n'est indexable, robots.txt interdit tout et chaque
+# réponse porte « X-Robots-Tag: noindex ». DJANGO_PUBLIC_COURSES=1 ouvre en lecture, SANS connexion, l'accueil et
+# les pages de cours : elles deviennent indexables (métadonnées, données structurées, sitemap.xml). Les éditeurs,
+# l'API, l'aperçu, l'administration et la connexion restent privés ou non indexés dans tous les cas.
+# C'est un choix de produit : n'activez ce réglage que si le contenu des cours peut être public.
+# ---------------------------------------------------------------------------
+PUBLIC_COURSES = env_bool("DJANGO_PUBLIC_COURSES", False)
+
+
+def normalize_site_url(raw: str) -> str:
+    """``" https://Cours.example.com/ "`` -> ``"https://cours.example.com"`` ; ``""`` = déduit de chaque requête."""
+    value = (raw or "").strip().rstrip("/")
+    if not value:
+        return ""
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query or parts.fragment:
+        raise ImproperlyConfigured(
+            "DJANGO_SITE_URL doit être une adresse sans chemin, ex. https://cours.example.com (schéma http ou https)."
+        )
+    return f"{parts.scheme}://{parts.netloc.lower()}"
+
+
+# Adresse publique canonique (liens canoniques, Open Graph, sitemap). À renseigner dès que le site répond sous
+# plusieurs noms (www et domaine nu) : sinon chaque nom aurait ses propres adresses « canoniques ».
+SITE_URL = normalize_site_url(os.environ.get("DJANGO_SITE_URL", ""))
+
+# ---------------------------------------------------------------------------
+# Journaux : sans cette configuration, Django n'écrit AUCUNE erreur 500 sur la console quand DEBUG=0.
+# Tout sort sur la sortie d'erreur (stderr), que gunicorn / systemd / Docker collectent.
+# ---------------------------------------------------------------------------
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+LOG_LEVEL = (os.environ.get("DJANGO_LOG_LEVEL", "").strip() or "INFO").upper()
+if LOG_LEVEL not in LOG_LEVELS:
+    raise ImproperlyConfigured(f"DJANGO_LOG_LEVEL doit valoir l'une de ces valeurs : {', '.join(LOG_LEVELS)}.")
+if sys.argv[1:2] == ["test"]:
+    LOG_LEVEL = "CRITICAL"  # les erreurs 4xx/5xx provoquées exprès par les tests ne doivent pas polluer leur sortie
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"standard": {"format": "{asctime} {levelname} {name} {message}", "style": "{"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "standard"}},
+    "root": {"handlers": ["console"], "level": "WARNING"},
+    "loggers": {
+        # Erreurs 5xx (avec trace), avertissements de sécurité, 4xx ; « django.server » garde sa configuration.
+        "django": {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False},
+        **{app: {"handlers": ["console"], "level": LOG_LEVEL, "propagate": False}
+           for app in ("accounts", "editor", "language", "webapp", "seo")},
+    },
+}
+
 INSTALLED_APPS = [
     "django.contrib.admin",
     "django.contrib.auth",
@@ -181,15 +243,20 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "django.contrib.sitemaps",
     "rest_framework",
     "webapp",
     "accounts",
     "language",
     "editor",
+    "seo",
 ]
 
 MIDDLEWARE = [
+    # Compression : une page de cours pèse jusqu'à 4 Mo de HTML (≈ 600 Ko en gzip). En premier : elle compresse la réponse finale.
+    "django.middleware.gzip.GZipMiddleware",
     "django.middleware.security.SecurityMiddleware",
+    "seo.middleware.RobotsTagMiddleware",  # avant l'authentification : « noindex » aussi sur les redirections de connexion
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -244,10 +311,23 @@ def cache_from_url(url: str) -> dict:
 
 CACHES = {"default": cache_from_url(os.environ.get("DJANGO_CACHE_URL", ""))}
 
+# SQLite. DJANGO_DB_PATH place la base hors du dossier du code (production : dossier de données dédié, sauvegardé).
+# Réglages recommandés par Django pour SQLite avec plusieurs processus : journal WAL (lectures et écriture
+# simultanées), attente de 20 s sur un verrou au lieu d'échouer, transactions d'écriture « IMMEDIATE ».
+_db_path = os.environ.get("DJANGO_DB_PATH", "").strip()
+DB_PATH = Path(_db_path).expanduser() if _db_path else BASE_DIR / "db.sqlite3"
+if _db_path and not DB_PATH.parent.is_dir():
+    raise ImproperlyConfigured(f"DJANGO_DB_PATH : le dossier {DB_PATH.parent} n'existe pas.")
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": DB_PATH,
+        "OPTIONS": {
+            "timeout": 20,
+            "transaction_mode": "IMMEDIATE",
+            "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+        },
     }
 }
 

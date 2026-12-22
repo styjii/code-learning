@@ -2,11 +2,14 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
-from django.test import Client, TestCase, override_settings
+from django.test import Client, RequestFactory, TestCase, override_settings
+from django.views import defaults as default_views
+from django.views.csrf import csrf_failure
 from django.urls import reverse
 
 
 class HomeViewTests(TestCase):
+    @override_settings(PUBLIC_COURSES=False)  # le site privé est le réglage par défaut
     def test_anonymous_is_redirected_to_login(self):
         response = self.client.get(reverse("index"))
         self.assertRedirects(response, f"{reverse('login')}?next={reverse('index')}")
@@ -84,6 +87,7 @@ class NotFoundPageTests(TestCase):
         self.assertTemplateNotUsed(response, "404.html")
 
     # --- le reste du site est inchangé ----------------------------------------------------------------
+    @override_settings(PUBLIC_COURSES=False)  # le site privé est le réglage par défaut
     def test_existing_pages_are_not_affected(self):
         self.assertEqual(self.client.get(reverse("login")).status_code, 200)
         self.assertRedirects(self.client.get(reverse("index")), f"{reverse('login')}?next={reverse('index')}")
@@ -109,3 +113,110 @@ class NotFoundPageTests(TestCase):
         self.assertEqual(response.status_code, 404)
         self.assertContains(response, "Preview not found or expired.", status_code=404)
         self.assertTemplateNotUsed(response, "404.html")
+
+
+class HealthTests(TestCase):
+    """Sonde de santé /healthz/ : publique, jamais redirigée vers HTTPS, jamais mise en cache."""
+
+    def test_ok(self):
+        response = self.client.get("/healthz/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+        self.assertIn("no-store", response["Cache-Control"])
+
+    def test_head_is_allowed_and_post_is_not(self):
+        self.assertEqual(self.client.head("/healthz/").status_code, 200)
+        self.assertEqual(self.client.post("/healthz/").status_code, 405)
+
+    def test_reports_an_unreachable_database(self):
+        with mock.patch("webapp.views.connection") as connection, self.assertLogs("webapp.views", "ERROR"):
+            connection.cursor.side_effect = RuntimeError("base injoignable")
+            response = self.client.get("/healthz/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"status": "error"})
+        self.assertNotIn("injoignable", response.content.decode())  # aucun détail interne
+
+    @override_settings(SECURE_SSL_REDIRECT=True)
+    def test_is_not_redirected_to_https(self):
+        client = Client()  # nouveau client : le middleware relit SECURE_SSL_REDIRECT
+        self.assertEqual(client.get("/healthz/").status_code, 200)
+        self.assertEqual(client.get("/n-existe-pas/").status_code, 301)  # le reste, lui, est redirigé
+
+
+class PopulateStepErrorTests(TestCase):
+    def setUp(self):
+        get_user_model().objects.create_user("lecteur", password=PASSWORD)
+        self.client.login(username="lecteur", password=PASSWORD)
+
+    def test_error_details_go_to_the_logs_not_to_the_client(self):
+        with mock.patch("webapp.views.process_language_entry", side_effect=RuntimeError("/srv/secret/cours.md")):
+            with self.assertLogs("webapp.views", "ERROR") as logs:
+                response = self.client.get("/populate-step/?index=0")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["status"], "error")
+        self.assertNotIn("/srv/secret", response.content.decode())
+        self.assertIn("/srv/secret/cours.md", "\n".join(logs.output))  # la trace complète est bien journalisée
+
+    @override_settings(DEBUG=True)
+    def test_details_are_shown_in_development(self):
+        with mock.patch("webapp.views.process_language_entry", side_effect=RuntimeError("détail utile")):
+            response = self.client.get("/populate-step/?index=0")
+        self.assertEqual(response.json()["message"], "détail utile")
+
+    def test_invalid_index_is_a_400(self):
+        self.assertEqual(self.client.get("/populate-step/?index=abc").status_code, 400)
+
+
+class CompressionTests(TestCase):
+    def test_pages_are_gzipped_when_the_browser_accepts_it(self):
+        get_user_model().objects.create_user("lecteur", password=PASSWORD)
+        self.client.login(username="lecteur", password=PASSWORD)
+        compressed = self.client.get("/", HTTP_ACCEPT_ENCODING="gzip, deflate")
+        self.assertEqual(compressed["Content-Encoding"], "gzip")
+        self.assertIn("Accept-Encoding", compressed["Vary"])
+        self.assertNotIn("Content-Encoding", self.client.get("/"))
+
+
+class ErrorPagesTests(TestCase):
+    """Pages 400 / 403 / 403 CSRF / 500 : même habillage que la 404, statut HTTP correct, rendues sans contexte."""
+
+    def setUp(self):
+        self.request = RequestFactory().get("/")
+
+    def assertErrorPage(self, response, status, title):
+        self.assertEqual(response.status_code, status)
+        html = response.content.decode()
+        self.assertIn(title, html)
+        self.assertIn("css/error.css", html)
+        self.assertIn('name="robots" content="noindex, nofollow"', html)
+        self.assertIn(f">{status}</p>", html)
+
+    def test_handlers_render_the_custom_templates(self):
+        self.assertErrorPage(default_views.bad_request(self.request, Exception()), 400, "Requête invalide")
+        self.assertErrorPage(default_views.permission_denied(self.request, Exception()), 403, "Accès refusé")
+        self.assertErrorPage(csrf_failure(self.request, reason="test"), 403, "Vérification de sécurité échouée")
+        # Django rend la 500 sans requête ni contexte : le gabarit ne doit en dépendre ni directement ni via base.html.
+        self.assertErrorPage(default_views.server_error(self.request), 500, "Une erreur est survenue")
+
+    def test_error_pages_link_back_to_the_site(self):
+        for response in (default_views.permission_denied(self.request, Exception()), default_views.server_error(self.request)):
+            self.assertIn(f'href="{reverse("index")}"', response.content.decode())
+        self.assertIn(f'href="{reverse("login")}"', csrf_failure(self.request, reason="test").content.decode())
+
+    def test_real_csrf_failure_shows_the_page(self):
+        response = Client(enforce_csrf_checks=True).post(reverse("login"), {"username": "a", "password": "b"})
+        self.assertErrorPage(response, 403, "Vérification de sécurité échouée")
+
+    def test_unexpected_exception_shows_the_500_page_and_is_logged(self):
+        get_user_model().objects.create_user("lecteur", password=PASSWORD)
+        client = Client(raise_request_exception=False)
+        client.login(username="lecteur", password=PASSWORD)
+        with mock.patch("webapp.views.render", side_effect=RuntimeError("boom")), self.assertLogs("django.request", "ERROR") as logs:
+            response = client.get("/")
+        self.assertErrorPage(response, 500, "Une erreur est survenue")
+        self.assertNotIn("boom", response.content.decode())
+        self.assertIn("boom", "\n".join(logs.output))  # l'erreur 500 est bien journalisée (trace complète)
+
+    def test_unknown_host_is_a_400_page(self):
+        response = Client().get("/", HTTP_HOST="pirate.example.net")
+        self.assertErrorPage(response, 400, "Requête invalide")

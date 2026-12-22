@@ -1,4 +1,4 @@
-{% load static %}<!DOCTYPE html>
+{% load static seo %}<!DOCTYPE html>
 <html lang="fr" data-theme="dark">
 <head>
     <meta charset="UTF-8">
@@ -6,6 +6,7 @@
     <title>{% block title %}Langage Learning{% endblock %}</title>
     <meta name="description" content="{% block description %}Guides complets pour apprendre à programmer, et un éditeur de code en ligne.{% endblock %}">
     <meta name="color-scheme" content="dark light">
+    {% seo_meta %}
 
     {# Applique le thème avant le premier affichage (évite le flash). #}
     <script>

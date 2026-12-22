@@ -1,0 +1,8 @@
+{% extends "errors/error.html" %}
+
+{% block title %}Vérification de sécurité échouée (403) · Langage Learning{% endblock %}
+{% block error_description %}Vérification de sécurité échouée.{% endblock %}
+{% block error_code %}403{% endblock %}
+{% block error_title %}Vérification de sécurité échouée{% endblock %}
+{% block error_lead %}Le formulaire a expiré ou votre navigateur refuse les cookies. Rechargez la page de connexion, puis réessayez.{% endblock %}
+{% block error_actions %}<a class="btn btn-primary" href="{% url 'login' %}">Retour à la connexion</a>{% endblock %}

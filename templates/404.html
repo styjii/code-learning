@@ -1,37 +1,7 @@
-{% extends "base.html" %}
-{% load static %}
-
-{% comment %}
-    Page d'erreur 404 (« Not Found »). Django la rend automatiquement, avec le statut HTTP 404, pour toute URL
-    inexistante et pour toute vue qui lève Http404, UNIQUEMENT quand DEBUG est désactivé (en DEBUG, Django affiche
-    sa page technique, qui liste les routes). Les URLs absolues ({% url %}, {% static %}) la rendent valable à
-    n'importe quelle profondeur de chemin.
-{% endcomment %}
+{% extends "errors/error.html" %}
 
 {% block title %}Page introuvable (404) · Langage Learning{% endblock %}
-{% block description %}La page demandée est introuvable.{% endblock %}
-{% block styles %}<link rel="stylesheet" href="{% static 'css/error.css' %}">{% endblock %}
-
-{% block body %}
-<main class="error-page">
-    <div class="error-theme">{% include "partials/theme_toggle.html" %}</div>
-
-    <section class="error-card" aria-labelledby="error-title">
-        <div class="brand">
-            {% include "partials/logo.html" with logo_id="error" %}
-            <span>Langage Learning</span>
-        </div>
-
-        <p class="error-code" aria-hidden="true">404</p>
-        <h1 id="error-title">Page introuvable</h1>
-        <p class="error-lead">La page que vous cherchez n'existe pas ou a été déplacée. Vérifiez l'adresse saisie, ou revenez à l'accueil pour retrouver les cours.</p>
-
-        <div class="error-actions">
-            <a class="btn btn-primary" href="{% url 'index' %}">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5 10v10h5v-6h4v6h5V10"/></svg>
-                Retour à l'accueil
-            </a>
-        </div>
-    </section>
-</main>
-{% endblock %}
+{% block error_description %}Page introuvable.{% endblock %}
+{% block error_code %}404{% endblock %}
+{% block error_title %}Page introuvable{% endblock %}
+{% block error_lead %}La page que vous cherchez n'existe pas ou a été déplacée. Vérifiez l'adresse saisie, ou revenez à l'accueil pour retrouver les cours.{% endblock %}

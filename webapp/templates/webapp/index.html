@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}CodeLearn · Apprendre à coder, concrétiser vos idées{% endblock %}
-{% block description %}CodeLearn : des cours, exercices et projets de programmation en français, avec un éditeur en ligne pour pratiquer.{% endblock %}
+{% block title %}{{ seo.title }}{% endblock %}
+{% block description %}{{ seo.description }}{% endblock %}
 {% block body_attrs %}class="home"{% endblock %}
 {% block styles %}<link rel="stylesheet" href="{% static 'webapp/css/style.css' %}">{% endblock %}
 

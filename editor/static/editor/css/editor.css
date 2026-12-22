@@ -19,6 +19,8 @@
     background: var(--surface);
 }
 .file-tabs::-webkit-scrollbar { display: none; }
+/* Le tablist ne contient que les onglets (ARIA) ; il ne change rien à la mise en page. */
+.file-tablist { display: contents; }
 
 .file-tabs .tab {
     position: relative;

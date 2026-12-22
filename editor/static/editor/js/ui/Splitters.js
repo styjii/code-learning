@@ -116,12 +116,18 @@ export class Splitters {
             if (persist) write(spec.key, ratio.toFixed(4));
         };
 
+        // Un séparateur focalisable doit exposer sa valeur (ARIA) : sans taille mémorisée, on mesure la taille réelle.
+        const syncValue = (axis) => {
+            const total = spec.total(axis);
+            if (total > 0) handle.setAttribute("aria-valuenow", String(Math.round((spec.current(axis) / total) * 100)));
+        };
+
         // Remet la taille mémorisée dans les bornes actuelles (rotation de l'écran, fenêtre plus petite).
         const refresh = () => {
             const axis = spec.axis();
             handle.dataset.axis = axis;
             handle.setAttribute("aria-orientation", axis === "x" ? "vertical" : "horizontal");
-            if (ratio == null) return;
+            if (ratio == null) return syncValue(axis);
             const total = spec.total(axis);
             const [low, high] = spec.bounds(total);
             if (!total || high < low) return;
@@ -171,7 +177,7 @@ export class Splitters {
             if (Splitters.#locked) return;
             ratio = null;
             spec.clear();
-            handle.removeAttribute("aria-valuenow");
+            syncValue(spec.axis());
             write(spec.key, null);
         });
 

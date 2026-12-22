@@ -7,6 +7,7 @@ from django.views.generic import TemplateView
 from .catalog import category_title, grouped_catalog, serialize
 from .config import PAGES
 from .services import get_page_html
+from seo import meta as seo_meta
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +57,12 @@ class MarkdownPageView(TemplateView):
             logger.exception("Erreur de chargement pour %s", self.key)
             notice = "Impossible de charger ce cours pour le moment."
 
+        canonical = seo_meta.absolute_url(self.request, self.request.path)
         context.update({
+            "seo": seo_meta.build(
+                self.request, title=f"{page.title} · {seo_meta.SITE_NAME}", description=page.description,
+                path=self.request.path, structured=seo_meta.course_data(
+                    self.request, name=page.title, description=page.description, url=canonical)),
             "page": serialize(page),
             "page_title": page.title,
             "category_title": category_title(page.category),

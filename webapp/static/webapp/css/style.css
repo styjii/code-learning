@@ -869,6 +869,8 @@ html:not(.js) .swoosh path { stroke-dashoffset: 0; }
 .site-footer { border-top: 1px solid var(--h-line); background: color-mix(in srgb, var(--h-bg) 90%, #000); }
 .footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.6rem 2rem; max-width: 1320px; margin: 0 auto; padding: 2.2rem 1.5rem; }
 .footer-brand .brand-mark { font-size: 1.5rem; }
+/* Thème clair : le pied de page est plus sombre que le fond de la page, l'orange vif y manque de contraste (WCAG AA). */
+[data-theme="light"] .footer-brand .brand-mark b { color: #c2410c; }
 .footer-brand p { margin-top: 0.25rem; padding-left: 3.4rem; color: var(--h-muted); font-size: 0.8rem; }
 .footer-links { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem 2.2rem; padding: 0 2rem; }
 .footer-links a { position: relative; padding: 0.2rem 0; color: var(--h-text); font-size: 0.9rem; transition: color 0.2s; }

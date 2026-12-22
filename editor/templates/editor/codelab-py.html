@@ -35,7 +35,7 @@
             <div class="pane-foot"><span id="pane-lang">Python</span><span id="py-lang-state" class="py-lang-state" aria-live="polite"></span><span>UTF-8</span></div>
         </section>
 
-        <section id="output-container" aria-label="Console" data-view="console">
+        <section id="output-container" aria-label="Exécution" data-view="console">
             <div id="control-button">
                 <span class="pane-title"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 17 6-6-6-6M12 19h8"/></svg>Exécution</span>
                 <span id="py-status" class="py-status" role="status" aria-live="polite"></span>
@@ -43,13 +43,13 @@
             </div>
             <section class="console-dock" aria-label="Console">
                 <header class="console-head">
-                    <h3 class="console-title">Console</h3>
+                    <h2 class="console-title">Console</h2>
                     <span class="count" id="console-count">0</span>
                     <span class="console-ro">Sortie du programme</span>
                     <span class="toolbar-spacer"></span>
                     <button type="button" class="icon-btn" id="py-clear" title="Effacer la console" aria-label="Effacer la console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg></button>
                 </header>
-                <div id="console" aria-label="Sortie du programme"></div>
+                <div id="console" role="log" aria-label="Sortie du programme"></div>
             </section>
             <details id="py-stdin" class="py-stdin" hidden>
                 <summary>Entrée standard</summary>

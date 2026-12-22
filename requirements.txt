@@ -1,7 +1,7 @@
-Django>=5.1
-djangorestframework>=3.15
-Markdown>=3.6
-beautifulsoup4>=4.12
-Pygments>=2.17
-python-dotenv>=1.0
-redis>=5.0        # cache partagé : requis si DJANGO_CACHE_URL=redis://… (production, plusieurs processus)
+Django>=5.1,<7
+djangorestframework>=3.15,<4
+Markdown>=3.6,<4
+beautifulsoup4>=4.12,<5
+Pygments>=2.17,<3
+python-dotenv>=1.0,<2
+redis>=5.0,<9        # cache partagé : requis si DJANGO_CACHE_URL=redis://… (production, plusieurs processus)

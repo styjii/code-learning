@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% comment %}
+    Squelette des pages d'erreur (400, 403, 403_csrf, 404, 500). Django les rend avec le bon statut HTTP : 404 / 500
+    seulement quand DEBUG est désactivé (en DEBUG, Django affiche sa page technique). La 500 est rendue SANS requête
+    ni contexte : n'ajoutez ici ni variable de contexte, ni accès à la base de données, ni balise qui en dépend.
+    Les enfants définissent : title, error_code, error_title, error_lead (et, au besoin, error_actions).
+{% endcomment %}
+
+{% block description %}{% block error_description %}{% endblock %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'css/error.css' %}">{% endblock %}
+
+{% block body %}
+<main class="error-page">
+    <div class="error-theme">{% include "partials/theme_toggle.html" %}</div>
+
+    <section class="error-card" aria-labelledby="error-title">
+        <div class="brand">
+            {% include "partials/logo.html" with logo_id="error" %}
+            <span>Langage Learning</span>
+        </div>
+
+        <p class="error-code" aria-hidden="true">{% block error_code %}{% endblock %}</p>
+        <h1 id="error-title">{% block error_title %}{% endblock %}</h1>
+        <p class="error-lead">{% block error_lead %}{% endblock %}</p>
+
+        <div class="error-actions">
+            {% block error_actions %}
+            <a class="btn btn-primary" href="{% url 'index' %}">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5M5 10v10h5v-6h4v6h5V10"/></svg>
+                Retour à l'accueil
+            </a>
+            {% endblock %}
+        </div>
+    </section>
+</main>
+{% endblock %}

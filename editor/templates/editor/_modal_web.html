@@ -1,8 +1,8 @@
 {# Fenêtres propres aux éditeurs à aperçu (Web et TypeScript) : délai de l'aperçu automatique, bibliothèques CDN. #}
 <div id="preview-controls" class="custom-modal-overlay">
-    <div class="custom-modal">
+    <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modal-preview-title">
         <div class="custom-modal-header">
-            <h2 class="custom-modal-title">Aperçu automatique</h2>
+            <h2 class="custom-modal-title" id="modal-preview-title">Aperçu automatique</h2>
             <button class="custom-modal-close" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="custom-modal-body">
@@ -15,9 +15,9 @@
 </div>
 
 <div id="head-controls" class="custom-modal-overlay">
-    <div class="custom-modal">
+    <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modal-cdn-title">
         <div class="custom-modal-header">
-            <h2 class="custom-modal-title">Bibliothèques (CDN)</h2>
+            <h2 class="custom-modal-title" id="modal-cdn-title">Bibliothèques (CDN)</h2>
             <button class="custom-modal-close" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="custom-modal-body">

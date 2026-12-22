@@ -1,5 +1,6 @@
 """Authentification obligatoire sur TOUTES les routes (refus par défaut)."""
 
+from django.conf import settings
 from django.contrib.auth.middleware import LoginRequiredMiddleware
 from django.http import JsonResponse
 from django.utils.cache import add_never_cache_headers
@@ -52,6 +53,8 @@ class StrictLoginRequiredMiddleware(LoginRequiredMiddleware):
     """
 
     def process_view(self, request, view_func, view_args, view_kwargs):
+        if settings.PUBLIC_COURSES and getattr(view_func, "is_public_if_courses_open", False):
+            return None  # accueil et pages de cours, ouverts en lecture par DJANGO_PUBLIC_COURSES
         if is_drf_view(view_func) and not getattr(view_func, "is_public", False):
             if request.user.is_authenticated:
                 return None

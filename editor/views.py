@@ -287,6 +287,20 @@ def clean_preview_storage(raw):
     return data
 
 
+def json_string_list(raw, field):
+    """
+    Liste de chaînes envoyée en JSON par l'éditeur (adresses CDN) : ``[]`` si absente ; 400 si ce n'est pas du JSON
+    valide ou pas une liste de chaînes (sans cela, ``json.loads`` ou la boucle du gabarit lèverait une erreur 500).
+    """
+    try:
+        value = json.loads(raw or "[]")
+    except ValueError:
+        raise ValidationError({field: ["JSON invalide."]})
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ValidationError({field: ["Une liste de chaînes est attendue."]})
+    return value
+
+
 class LivePreviewView(APIView):
     def post(self, request):
         """
@@ -304,8 +318,8 @@ class LivePreviewView(APIView):
         html = request.POST.get("html", "")
         css = request.POST.get("css", "")
         js = request.POST.get("js", "")
-        cdn_css = json.loads(request.POST.get("cdn_css", "[]"))
-        cdn_js = json.loads(request.POST.get("cdn_js", "[]"))
+        cdn_css = json_string_list(request.POST.get("cdn_css"), "cdn_css")
+        cdn_js = json_string_list(request.POST.get("cdn_js"), "cdn_js")
         # L'éditeur TypeScript envoie le JavaScript compilé avec module=1 : il est exécuté comme module ES.
         module = request.POST.get("module") == "1"
 

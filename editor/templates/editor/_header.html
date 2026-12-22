@@ -1,5 +1,6 @@
 {# En-tête commun des trois éditeurs. Variables : more_menu (gabarit du menu « ••• »), has_preview (aperçu + CDN), save_id. #}
 <header class="app-header">
+    <h1 class="sr-only">Éditeur de code en ligne{% for e in editors %}{% if e.id == editor %} : {{ e.label }}{% endif %}{% endfor %}</h1>
     <a class="brand" href="{% url 'index' %}" title="Retour à l'accueil" aria-label="Éditeur : retour à l'accueil">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg>
     </a>

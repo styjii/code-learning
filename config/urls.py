@@ -19,6 +19,7 @@ def admin_login(request, extra_context=None):
 admin.site.login = admin_login
 
 urlpatterns = [
+    path("", include("seo.urls")),  # robots.txt, sitemap.xml
     path("accounts/", include("accounts.urls")),
     path(settings.ADMIN_URL, admin.site.urls),  # chemin non prévisible : voir DJANGO_ADMIN_URL (config/settings.py)
     path("", include("webapp.urls")),

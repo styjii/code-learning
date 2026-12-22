@@ -1,0 +1,69 @@
+# Proxy inverse nginx pour Code Learning (à adapter : domaine, certificats, chemins marqués « À ADAPTER »).
+# Placez ce fichier dans /etc/nginx/conf.d/code-learning.conf (ou sites-available), puis : nginx -t && systemctl reload nginx
+#
+# .env côté application : DJANGO_BEHIND_PROXY=1, DJANGO_ALLOWED_HOSTS=cours.example.com,
+# DJANGO_CSRF_TRUSTED_ORIGINS=https://cours.example.com, DJANGO_SITE_URL=https://cours.example.com
+
+upstream code_learning {
+    server 127.0.0.1:8000;  # gunicorn (deploy/gunicorn.conf.py)
+}
+
+# HTTP : redirection vers HTTPS, sauf la sonde de santé (équilibreur, supervision).
+server {
+    listen 80;
+    listen [::]:80;
+    server_name cours.example.com;  # À ADAPTER
+
+    location = /healthz/ {
+        proxy_pass http://code_learning;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    # HTTP/2 : « listen … http2 » fonctionne sur toutes les versions (nginx ≥ 1.25.1 la signale comme dépréciée :
+    # vous pouvez alors retirer « http2 » ici et ajouter la directive « http2 on; »).
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name cours.example.com;  # À ADAPTER
+
+    ssl_certificate     /etc/letsencrypt/live/cours.example.com/fullchain.pem;  # À ADAPTER
+    ssl_certificate_key /etc/letsencrypt/live/cours.example.com/privkey.pem;    # À ADAPTER
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    # Import .zip de l'éditeur : 5 Mo maximum (EDITOR_ZIP_MAX_UPLOAD_KB), avec une marge pour le formulaire.
+    client_max_body_size 6m;
+
+    # Compression. Les pages de cours pèsent jusqu'à 4 Mo de HTML : Django les compresse déjà (GZipMiddleware) et
+    # nginx laisse passer une réponse déjà compressée. Cette section sert aux fichiers statiques (JS, CSS, WASM…).
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css text/javascript application/javascript application/json application/wasm
+               image/svg+xml application/xml;
+
+    # Fichiers statiques : « python manage.py collectstatic » les rassemble dans STATIC_ROOT.
+    # Les noms ne contiennent pas d'empreinte : un jour de cache, puis revalidation (ETag / Last-Modified).
+    location /static/ {
+        alias /srv/code-learning/staticfiles/;  # À ADAPTER : STATIC_ROOT
+        expires 1d;
+        add_header Cache-Control "public";
+        access_log off;
+    }
+
+    location / {
+        proxy_pass http://code_learning;
+        proxy_set_header Host $host;
+        # Ajoute l'adresse du client à la fin de l'en-tête : Django n'en croit que la partie ajoutée par ses proxys
+        # de confiance (DJANGO_TRUSTED_PROXIES), un en-tête falsifié par le client ne contourne donc pas la limitation
+        # des tentatives de connexion.
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;  # aligné sur « timeout » de gunicorn.conf.py
+    }
+}

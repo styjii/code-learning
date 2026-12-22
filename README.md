@@ -224,10 +224,13 @@ code-learning/
 ├── language/      pages de cours (config.py = catalogue, topics/ = Markdown)
 ├── core/          conversion Markdown -> HTML à onglets
 ├── editor/        éditeurs Monaco (Web, Python, TypeScript), projets, aperçu, import/export zip, préférences
+├── seo/           référencement : métadonnées, JSON-LD, robots.txt, sitemap.xml, en-tête noindex
+├── deploy/        exemples de production : gunicorn.conf.py, nginx.conf.example
 ├── templates/     base.html, page d'erreur 404.html et partials partagés (thème, logo, déconnexion)
 ├── static/        CSS/JS communs, polices, icônes, Bootstrap, Pyodide
 ├── manage.py
 ├── requirements.txt
+├── requirements-prod.txt   (+ gunicorn)
 └── .env.example
 ```
 
@@ -335,6 +338,10 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 | `DJANGO_ALLOWED_HOSTS` | hôtes autorisés, séparés par des virgules (obligatoire si `DEBUG=0`) | — |
 | `DJANGO_ADMIN_URL` | chemin de l'administration, sans nom prévisible (`admin`, `dashboard`, `gestion`…), 8 caractères minimum, lettres/chiffres/`-`/`_` (**obligatoire si `DEBUG=0`**). Générer : `python -c "import secrets; print(secrets.token_urlsafe(9))"` | `espace-cl-dev` (si `DEBUG=1`) |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | origines HTTPS de confiance | — |
+| `DJANGO_PUBLIC_COURSES` | `1` = accueil et cours lisibles sans connexion et indexables (voir [Référencement](#référencement-seo)) ; `0` = tout est privé | `0` |
+| `DJANGO_SITE_URL` | adresse publique canonique sans chemin (`https://cours.example.com`) : liens canoniques, aperçus de liens, sitemap | déduite de la requête |
+| `DJANGO_DB_PATH` | fichier SQLite (dossier existant) ; en production, hors du dossier du code | `db.sqlite3` à la racine |
+| `DJANGO_LOG_LEVEL` | niveau des journaux : `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` | `INFO` |
 | `DJANGO_HTTPS` | cookies `Secure` + redirection HTTPS | actif si `DEBUG=0` |
 | `DJANGO_HSTS_SECONDS` | durée HSTS en secondes (0 = désactivé) | `0` |
 | `DJANGO_BEHIND_PROXY` | `1` derrière un proxy inverse : lit `X-Forwarded-Proto` et l'IP réelle du client | `0` |
@@ -376,31 +383,53 @@ Toutes les valeurs sensibles sont lues dans `.env` (jamais versionné, voir `.gi
 - **Options TypeScript** : liste blanche dans `editor/typescript_config.py` (type et valeur vérifiés, clés inconnues refusées), à l'écriture comme à la lecture ; `module` est imposé et non modifiable.
 - **Aperçu** : servi avec `Content-Security-Policy: sandbox` et dans une iframe `sandbox` : le code de l'utilisateur ne peut pas utiliser sa session.
 - **Clickjacking** : `X-Frame-Options: DENY` sur le site (sauf l'aperçu, volontairement intégrable).
+- **Erreurs** : les pages 400, 403 (dont l'échec CSRF), 404 et 500 sont personnalisées et **sans détail technique** ; la cause et la trace vont dans les journaux. `populate-step` ne renvoie plus le message de l'exception hors `DEBUG`, et l'aperçu répond `400` (et non `500`) à des listes CDN invalides.
+- **Indexation** : refus par défaut (`X-Robots-Tag: noindex`, `<meta robots>`, `robots.txt` en liste blanche qui ne révèle aucun chemin privé). Voir [Référencement](#référencement-seo).
+- **Contrôle continu** : la CI exécute `check --deploy` en configuration de production (tout avertissement de sécurité Django fait échouer le build) et vérifie que la collecte des fichiers statiques réussit.
+- **Limite connue : pas de `Content-Security-Policy` globale.** L'éditeur exécute du code utilisateur (Monaco, Pyodide) et exige `blob:` et `wasm-unsafe-eval` ; seul l'aperçu a sa CSP `sandbox`. Une politique globale se prépare en mode « rapport seul » (`SECURE_CSP_REPORT_ONLY`, Django ≥ 6) sur un serveur de test avant d'être appliquée.
 
 ## Déploiement en production
 
-1. Dans `.env` : `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY` unique, `DJANGO_ALLOWED_HOSTS=votre-domaine.fr`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://votre-domaine.fr`, et `DJANGO_ADMIN_URL=<valeur aléatoire>` (obligatoire : l'application refuse de démarrer sans ; voir la table ci-dessus pour la générer).
-2. Servez en HTTPS. Derrière un proxy inverse, ajoutez `DJANGO_BEHIND_PROXY=1` (et `DJANGO_TRUSTED_PROXIES` si le proxy n'est pas sur la machine ou un réseau privé). Le proxy doit **ajouter** l'IP du client à `X-Forwarded-For` (nginx : `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`). Une fois HTTPS validé, activez HSTS (ex. `DJANGO_HSTS_SECONDS=31536000`).
-   Avec plusieurs workers, configurez aussi un cache partagé : `pip install redis` puis `DJANGO_CACHE_URL=redis://127.0.0.1:6379/1`.
-3. Appliquez les migrations et collectez les fichiers statiques :
+La chaîne recommandée est **nginx (HTTPS) → gunicorn → Django**, avec des exemples prêts à adapter dans `deploy/` (testés : redirection HTTPS, en-têtes de sécurité, compression, statiques, limite d'envoi, journalisation des erreurs 500).
+
+1. **Dépendances** : `pip install -r requirements-prod.txt` (ajoute gunicorn à `requirements.txt`).
+2. **`.env`** (modèle : `.env.example`) : `DJANGO_DEBUG=0`, `DJANGO_SECRET_KEY` unique, `DJANGO_ALLOWED_HOSTS=votre-domaine.fr`, `DJANGO_CSRF_TRUSTED_ORIGINS=https://votre-domaine.fr`, `DJANGO_SITE_URL=https://votre-domaine.fr` et `DJANGO_ADMIN_URL=<valeur aléatoire>` (obligatoire : l'application refuse de démarrer sans ; voir la table de configuration pour la générer).
+3. **Derrière nginx** : `DJANGO_BEHIND_PROXY=1` (et `DJANGO_TRUSTED_PROXIES` si le proxy n'est pas sur la machine ou un réseau privé). Le proxy doit **ajouter** l'IP du client à `X-Forwarded-For` : c'est déjà le cas dans `deploy/nginx.conf.example`. Une fois HTTPS validé, activez HSTS (ex. `DJANGO_HSTS_SECONDS=31536000`).
+4. **Cache partagé** (obligatoire avec plusieurs processus, sinon la limitation des tentatives de connexion est multipliée par leur nombre) : `DJANGO_CACHE_URL=redis://127.0.0.1:6379/1`.
+5. **Base de données** : SQLite en mode WAL (déjà réglé), placée **hors du dossier du code** avec `DJANGO_DB_PATH=/var/lib/code-learning/db.sqlite3` (dossier existant, inscriptible par l'utilisateur de l'application). Le dossier du code, lui, n'a pas besoin d'être inscriptible.
+6. **Mise en place, à chaque déploiement** :
 
    ```bash
    python manage.py migrate
-   python manage.py collectstatic
-   python manage.py check --deploy   # avertit si le cache n'est pas partagé/atomique
+   python manage.py collectstatic --noinput
+   python manage.py warm_courses        # prépare les pages de cours (sinon, 1,5 s et plus à la première visite de chacune)
+   python manage.py check --deploy      # doit répondre « no issues » une fois le cache partagé et HSTS réglés
    ```
 
-4. Lancez l'application avec un serveur WSGI de votre choix (gunicorn, uWSGI...) derrière nginx ou Apache.
-5. Servez `staticfiles/` avec votre serveur web (ou WhiteNoise). Le dossier est volumineux (Monaco, Pyodide) : activez la compression et le cache navigateur.
-6. Le dossier du projet doit être **inscriptible** par l'application : `db.sqlite3` y est créé.
-7. Pensez à sauvegarder `db.sqlite3` (comptes, projets). Le contenu des cours (`PageContent`) n'est qu'un cache, régénéré automatiquement.
+7. **Lancement** : `gunicorn -c deploy/gunicorn.conf.py config.wsgi` (service systemd ou conteneur), derrière nginx (`deploy/nginx.conf.example`). nginx sert `staticfiles/` (volumineux : Monaco, Pyodide ; compression et un jour de cache déjà réglés) et limite les envois à 6 Mo. Les pages HTML sont compressées par Django (une page de cours pèse jusqu'à 4 Mo, ≈ 650 Ko en gzip).
+8. **Supervision** : `GET /healthz/` répond `200 {"status": "ok"}` si la base répond (`503` sinon), sans connexion ni redirection HTTPS : à brancher sur votre équilibreur ou votre supervision.
+9. **Journaux** : tout sort sur la sortie d'erreur (gunicorn, `journalctl -u …`, Docker), au niveau `DJANGO_LOG_LEVEL`. Les erreurs 500 y figurent avec leur trace ; le visiteur, lui, voit une page sans détail technique.
+10. **Entretien** : planifiez `python manage.py clearsessions` (une fois par jour, cron ou timer systemd) pour purger les sessions expirées, et sauvegardez la base avec `sqlite3 db.sqlite3 ".backup '/chemin/sauvegarde.sqlite3'"` (ne copiez pas le fichier à chaud : le mode WAL utilise aussi `-wal` et `-shm`). Seuls les comptes, projets et préférences comptent : le contenu des cours (`PageContent`) n'est qu'un cache, régénéré par `warm_courses`.
+
+### Référencement (SEO)
+
+Par défaut **le site est entièrement privé** : toutes les pages exigent une connexion, `robots.txt` interdit tout, chaque réponse porte `X-Robots-Tag: noindex` et `sitemap.xml` répond 404. Rien n'est donc indexé.
+
+Avec `DJANGO_PUBLIC_COURSES=1`, l'accueil et les pages de cours deviennent lisibles sans connexion et **indexables** :
+
+- balises par page : `title`, description, lien canonique, Open Graph, Twitter Cards (image `static/images/og-cover.png`, 1200 × 630) ;
+- données structurées JSON-LD : `WebSite` (accueil), `Course` et `BreadcrumbList` (cours) ;
+- `sitemap.xml` (accueil + cours, avec `lastmod`) et `robots.txt` en liste blanche, qui ne cite ni l'administration, ni les éditeurs, ni la connexion ;
+- toujours privés ou `noindex` : éditeurs, API, aperçus, administration, connexion, pages d'erreur, sonde de santé.
+
+C'est un **choix de produit** : n'activez ce réglage que si le contenu des cours peut être public. Renseignez `DJANGO_SITE_URL` pour que les adresses canoniques soient les mêmes quel que soit le nom par lequel le site est atteint. Après l'activation, déclarez `https://votre-domaine.fr/sitemap.xml` dans la Google Search Console.
 
 ## Tests
 
 Les tests ont besoin d'une clé secrète : avec un `.env` en place, rien à faire ; sinon `export DJANGO_SECRET_KEY=test DJANGO_DEBUG=1` (PowerShell : `$env:DJANGO_SECRET_KEY="test"; $env:DJANGO_DEBUG="1"`).
 
 ```bash
-python manage.py test accounts editor language webapp   # vues et URLs : connexion, éditeurs, pages de cours, accueil
+python manage.py test accounts editor language seo webapp   # connexion, éditeurs, cours, accueil, référencement, erreurs
 python manage.py makemigrations --check --dry-run  # un modèle modifié sans migration fait échouer la commande
 ```
 
@@ -441,6 +470,10 @@ Le workflow [`.github/workflows/ci.yml`](.github/workflows/ci.yml) se lance à c
 | `DJANGO_ADMIN_URL est obligatoire` | Vous êtes en `DJANGO_DEBUG=0` : définissez `DJANGO_ADMIN_URL` (valeur aléatoire, voir la table de configuration). |
 | `DJANGO_ADMIN_URL : « … » est un nom trop prévisible` ou `… au moins 8 caractères` | Choisissez une valeur aléatoire plus longue : `python -c "import secrets; print(secrets.token_urlsafe(9))"`. |
 | La page 404 personnalisée n'apparaît pas en local | Avec `DJANGO_DEBUG=1`, Django affiche sa page technique (qui liste les routes), toujours avec le statut `404` ; `templates/404.html` n'est utilisé que si `DEBUG=0`. Pour la voir : `DJANGO_DEBUG=0 DJANGO_HTTPS=0 DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost DJANGO_ADMIN_URL=<valeur> python manage.py runserver --insecure` (`--insecure` sert les fichiers statiques sans `DEBUG`), puis ouvrez une adresse inexistante. |
+| Les pages de cours sont lentes à la première visite | La conversion Markdown → HTML se fait à la première demande. Lancez `python manage.py warm_courses` à chaque déploiement. |
+| `/healthz/` répond 503 | La base est injoignable : cherchez « Sonde de santé » dans les journaux et vérifiez `DJANGO_DB_PATH` (dossier existant, inscriptible). |
+| Aucune erreur 500 dans les journaux | Vérifiez `DJANGO_LOG_LEVEL` (≤ `ERROR`) et que la sortie d'erreur du processus est collectée (journalctl, Docker). |
+| Les aperçus de liens (Open Graph) restent vides | Le site doit être public (`DJANGO_PUBLIC_COURSES=1`) et joignable depuis Internet ; renseignez `DJANGO_SITE_URL`. |
 | `/admin/` renvoie 404 | Normal : l'administration est sous `/<DJANGO_ADMIN_URL>/` (en développement sans réglage : `/espace-cl-dev/`). |
 | `DJANGO_ALLOWED_HOSTS est obligatoire` | Vous êtes en `DJANGO_DEBUG=0` : renseignez les hôtes, ou passez à `1` en local. |
 | La page redirige vers `https://` en local | `DJANGO_DEBUG=0` active la redirection HTTPS. Mettez `DJANGO_DEBUG=1` (ou `DJANGO_HTTPS=0`). |

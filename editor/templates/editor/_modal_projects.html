@@ -1,8 +1,8 @@
 {# Fenêtres « Projets » et « Import / export » : identiques dans les trois éditeurs. #}
 <div id="project-controls" class="custom-modal-overlay">
-    <div class="custom-modal">
+    <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modal-projects-title">
         <div class="custom-modal-header">
-            <h2 class="custom-modal-title">Projets</h2>
+            <h2 class="custom-modal-title" id="modal-projects-title">Projets</h2>
             <button class="custom-modal-close" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="custom-modal-body">
@@ -43,9 +43,9 @@
 </div>
 
 <div id="zip-controls" class="custom-modal-overlay">
-    <div class="custom-modal">
+    <div class="custom-modal" role="dialog" aria-modal="true" aria-labelledby="modal-zip-title">
         <div class="custom-modal-header">
-            <h2 class="custom-modal-title">Import / export</h2>
+            <h2 class="custom-modal-title" id="modal-zip-title">Import / export</h2>
             <button class="custom-modal-close" aria-label="Fermer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
         </div>
         <div class="custom-modal-body">

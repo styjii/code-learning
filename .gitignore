@@ -6,3 +6,8 @@ staticfiles/
 .env
 certs/
 *.pem
+db.sqlite3-wal
+db.sqlite3-shm
+.env.*
+!.env.example
+*.log

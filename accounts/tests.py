@@ -275,3 +275,45 @@ class EnvExampleTests(SimpleTestCase):
         sensitive = re.compile(r"SECRET|PASSWORD|TOKEN|KEY")
         self.assertEqual({k: v for k, v in self.values.items() if sensitive.search(k) and v}, {})
         self.assertEqual(re.findall(r"^#\s*\w*(?:SECRET|PASSWORD|TOKEN)\w*=\S+", self.text, re.M), [])
+
+
+class NormalizeSiteUrlTests(SimpleTestCase):
+    """Validation de DJANGO_SITE_URL (config/settings.py)."""
+
+    def test_normalizes(self):
+        for raw, expected in (("https://cours.example.com", "https://cours.example.com"),
+                              (" https://Cours.Example.com/ ", "https://cours.example.com"),
+                              ("http://localhost:8000/", "http://localhost:8000"), ("", ""), ("   ", "")):
+            with self.subTest(raw=raw):
+                self.assertEqual(project_settings.normalize_site_url(raw), expected)
+
+    def test_rejects_anything_but_scheme_and_host(self):
+        for raw in ("cours.example.com", "ftp://cours.example.com", "https://", "https://cours.example.com/cours",
+                    "https://cours.example.com?a=1", "https://cours.example.com#haut", "//cours.example.com"):
+            with self.subTest(raw=raw), self.assertRaises(ImproperlyConfigured):
+                project_settings.normalize_site_url(raw)
+
+
+class ProductionSettingsTests(SimpleTestCase):
+    """Réglages de production qui ne se voient pas dans le comportement des pages."""
+
+    def test_sqlite_is_tuned_for_concurrent_workers(self):
+        options = settings.DATABASES["default"]["OPTIONS"]
+        self.assertGreaterEqual(options["timeout"], 20)  # attend un verrou au lieu d'échouer aussitôt
+        self.assertEqual(options["transaction_mode"], "IMMEDIATE")
+        self.assertIn("journal_mode=WAL", options["init_command"])
+
+    def test_server_errors_reach_the_console_even_with_debug_off(self):
+        """Sans LOGGING, Django n'écrit aucune erreur 500 quand DEBUG=0 : on exige un gestionnaire explicite."""
+        logging_config = project_settings.LOGGING
+        self.assertEqual(logging_config["loggers"]["django"]["handlers"], ["console"])
+        self.assertEqual(logging_config["handlers"]["console"]["class"], "logging.StreamHandler")
+        for app in ("accounts", "editor", "language", "webapp", "seo"):
+            self.assertEqual(logging_config["loggers"][app]["handlers"], ["console"])
+
+    def test_middleware_order(self):
+        middleware = settings.MIDDLEWARE
+        self.assertEqual(middleware[0], "django.middleware.gzip.GZipMiddleware")  # compresse la réponse finale
+        # « noindex » doit aussi être posé sur la redirection vers la connexion : il passe donc avant l'authentification.
+        self.assertLess(middleware.index("seo.middleware.RobotsTagMiddleware"),
+                        middleware.index("accounts.middleware.StrictLoginRequiredMiddleware"))

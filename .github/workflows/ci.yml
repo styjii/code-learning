@@ -87,8 +87,23 @@ jobs:
       - name: Vérifier qu'aucune migration ne manque
         run: python manage.py makemigrations --check --dry-run
 
-      - name: Tests Django (accounts, editor, language, webapp)
-        run: python manage.py test accounts editor language webapp
+      - name: Tests Django (accounts, editor, language, seo, webapp)
+        run: python manage.py test accounts editor language seo webapp
+
+      # Configuration de PRODUCTION (DEBUG=0) avec des valeurs factices : tout avertissement de sécurité de Django
+      # (cookies, HTTPS, HSTS, clé secrète, cache partagé…) fait échouer la CI.
+      - name: Contrôle de déploiement (check --deploy)
+        env:
+          DJANGO_DEBUG: "0"
+          DJANGO_SECRET_KEY: ci-only-not-a-secret-ci-only-not-a-secret-ci-only-not-a-secret
+          DJANGO_ALLOWED_HOSTS: cours.example.com
+          DJANGO_ADMIN_URL: ci-q7Zk-m2Xv9Lp
+          DJANGO_HSTS_SECONDS: "3600"
+          DJANGO_CACHE_URL: redis://127.0.0.1:6379/1
+        run: python manage.py check --deploy --fail-level WARNING
+
+      - name: Collecte des fichiers statiques
+        run: python manage.py collectstatic --noinput -v 0
 
 
   javascript:
