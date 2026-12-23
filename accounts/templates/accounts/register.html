@@ -1,0 +1,17 @@
+{% extends "accounts/auth_base.html" %}
+
+{% block auth_title %}Créer un compte{% endblock %}
+{% block description %}Créez un compte pour enregistrer vos projets.{% endblock %}
+{% block auth_heading %}Créer un compte{% endblock %}
+
+{% block auth_content %}
+<p class="auth-lead">Vos projets sont enregistrés sur votre compte et visibles par vous seul dans l'application.</p>
+{% include "accounts/_errors.html" %}
+<form method="post" action="{% url 'register' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ next }}">
+    {% for field in form %}{% include "accounts/_field.html" %}{% endfor %}
+    <button type="submit" class="btn btn-primary auth-submit">Créer un compte</button>
+</form>
+<p class="auth-links">Déjà inscrit ? <a href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Se connecter</a></p>
+{% endblock %}

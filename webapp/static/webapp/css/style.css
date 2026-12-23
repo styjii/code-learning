@@ -247,6 +247,9 @@ main, .site-nav, .site-footer { position: relative; z-index: 1; }
 
 .nav-actions { display: flex; align-items: center; gap: 0.6rem; margin-left: auto; }
 .logout-form { display: inline-flex; margin: 0; }
+.nav-actions { position: relative; }
+.nav-user { position: absolute; top: calc(100% + 3px); right: 0; max-width: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.72rem; line-height: 1.2; opacity: 0.75; }
+@media (max-width: 1099px) { .nav-user { width: 1px; height: 1px; clip-path: inset(50%); } }
 
 .icon-pill, .pill-btn {
     display: inline-flex;
@@ -919,3 +922,4 @@ html:not(.js) .swoosh path { stroke-dashoffset: 0; }
 #cancel-btn:hover { background: var(--h-card-2); color: var(--h-text); }
 .progress-bar-wrapper { height: 6px; overflow: hidden; border-radius: 999px; background: var(--h-line); }
 #progress-bar { width: 0; height: 100%; border-radius: inherit; background: var(--h-grad); transition: width 0.3s; }
+@media (max-width: 559px) { .nav-actions .nav-register { display: none; } }

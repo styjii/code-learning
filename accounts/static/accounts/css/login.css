@@ -90,3 +90,11 @@
 
 .auth-submit:disabled { opacity: 0.55; cursor: not-allowed; }
 .auth-lock { margin: 0.75rem 0 0; color: var(--muted); font-size: 0.88rem; text-align: center; }
+
+/* Liens sous les formulaires, aide et erreurs des champs */
+.auth-links { margin: 0.9rem 0 0; color: var(--muted); font-size: 0.9rem; text-align: center; }
+.auth-links a { color: var(--accent); font-weight: 600; }
+.field-help { margin-top: 0.35rem; color: var(--muted); font-size: 0.8rem; }
+.field-help ul { margin: 0; padding-left: 1.1rem; }
+.field-error p { margin: 0; }
+a.auth-submit { display: inline-flex; justify-content: center; text-decoration: none; }

@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import django
 from django.core.exceptions import ImproperlyConfigured
 from dotenv import load_dotenv
 
@@ -106,6 +107,15 @@ LOGIN_MAX_ATTEMPTS_PER_USERNAME = env_int("DJANGO_LOGIN_MAX_ATTEMPTS_PER_USERNAM
 LOGIN_LOCKOUT_SECONDS = env_int("DJANGO_LOGIN_LOCKOUT_SECONDS", 300)  # 5 minutes
 # Durée de validité du cookie « appareil de confiance » posé après une connexion réussie.
 LOGIN_TRUSTED_DEVICE_DAYS = env_int("DJANGO_LOGIN_TRUSTED_DEVICE_DAYS", 30)
+
+# Inscription publique, réinitialisation du mot de passe et leurs plafonds (voir accounts/views.py).
+REGISTRATION_OPEN = env_bool("DJANGO_REGISTRATION_OPEN", True)
+REGISTER_MAX_ATTEMPTS_PER_IP = env_int("DJANGO_REGISTER_MAX_ATTEMPTS_PER_IP", 30)  # envois du formulaire
+REGISTER_MAX_ACCOUNTS_PER_IP = env_int("DJANGO_REGISTER_MAX_ACCOUNTS_PER_IP", 5)   # comptes créés
+RESET_MAX_PER_IP = env_int("DJANGO_RESET_MAX_PER_IP", 10)
+RESET_MAX_PER_EMAIL = env_int("DJANGO_RESET_MAX_PER_EMAIL", 3)
+ACCOUNT_RATE_WINDOW_SECONDS = env_int("DJANGO_ACCOUNT_RATE_WINDOW_SECONDS", 3600)
+PASSWORD_RESET_TIMEOUT = env_int("DJANGO_RESET_LINK_MINUTES", 60) * 60  # validité du lien envoyé
 
 # Adresse IP réelle du client derrière un proxy inverse (voir accounts/netutils.py).
 # Les en-têtes de proxy ne sont lus que si DJANGO_BEHIND_PROXY=1 ET si la connexion TCP vient
@@ -279,6 +289,7 @@ TEMPLATES = [
                 "django.template.context_processors.request",
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
+                "accounts.context_processors.registration",
             ],
         },
     },
@@ -337,6 +348,37 @@ AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
 ]
+
+# ---------------------------------------------------------------------------
+# E-mail (réinitialisation du mot de passe). Sans DJANGO_EMAIL_HOST : en développement, les messages
+# s'affichent dans la console ; en production, envoi SMTP vers localhost (jamais de lien dans les journaux).
+# ---------------------------------------------------------------------------
+DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "").strip() or "webmaster@localhost"
+
+
+def email_config() -> tuple:
+    """(backend, options SMTP) d'après l'environnement."""
+    host = os.environ.get("DJANGO_EMAIL_HOST", "").strip()
+    if not host and DEBUG:
+        return "django.core.mail.backends.console.EmailBackend", {}
+    return "django.core.mail.backends.smtp.EmailBackend", {
+        "host": host or "localhost",
+        "port": env_int("DJANGO_EMAIL_PORT", 587 if host else 25),
+        "username": os.environ.get("DJANGO_EMAIL_HOST_USER", "").strip(),
+        "password": os.environ.get("DJANGO_EMAIL_HOST_PASSWORD", ""),
+        "use_tls": env_bool("DJANGO_EMAIL_USE_TLS", bool(host)),
+        "timeout": 10,
+    }
+
+
+_email_backend, _email_options = email_config()
+if django.VERSION >= (6, 1):
+    MAILERS = {"default": {"BACKEND": _email_backend, "OPTIONS": _email_options}}
+else:  # Django 5.x et 6.0
+    EMAIL_BACKEND = _email_backend
+    _EMAIL_NAMES = {"host": "EMAIL_HOST", "port": "EMAIL_PORT", "username": "EMAIL_HOST_USER",
+                    "password": "EMAIL_HOST_PASSWORD", "use_tls": "EMAIL_USE_TLS", "timeout": "EMAIL_TIMEOUT"}
+    globals().update({_EMAIL_NAMES[key]: value for key, value in _email_options.items()})
 
 LANGUAGE_CODE = "fr"
 TIME_ZONE = "Indian/Antananarivo"

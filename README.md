@@ -54,7 +54,8 @@
 - Préférences d'éditeur (retour à la ligne, taille de tabulation, minimap...) propres à chaque compte.
 
 **Comptes et sécurité**
-- Toute page exige une connexion ; pas d'inscription publique (les comptes sont créés par l'administrateur).
+- Toute page exige une connexion (sauf connexion, inscription et mot de passe oublié). Inscription publique, fermable avec `DJANGO_REGISTRATION_OPEN=0`, et réinitialisation du mot de passe par e-mail.
+- Chaque compte ne consulte, ne modifie et ne supprime que ses propres projets ; ils sont conservés d'une connexion à l'autre.
 - Blocage temporaire après plusieurs échecs de connexion, protection CSRF, aperçu en bac à sable, import zip plafonné. Détails : [Sécurité](#sécurité).
 
 ## Cours disponibles
@@ -163,7 +164,13 @@ Ouvrez ensuite `https://localhost:8443/`. Sur un autre appareil, installez d'abo
 
 ## Utilisation
 
-1. **Connexion** sur `/accounts/login/`. Il n'y a pas d'inscription : créez les comptes avec `createsuperuser`, ou dans l'administration (*Utilisateurs > Ajouter*). Elle n'est **pas** sous `/admin/` : son adresse est `/<DJANGO_ADMIN_URL>/` (en développement, sans réglage : `/espace-cl-dev/`), voir [Configuration](#configuration-env).
+1. **Comptes** :
+   - `/accounts/register/` : inscription (nom d'utilisateur, e-mail, mot de passe), suivie de la connexion.
+   - `/accounts/login/` : connexion. La déconnexion se fait par le bouton de l'en-tête.
+   - `/accounts/password-reset/` : lien envoyé par e-mail, à usage unique, valable 60 minutes. En développement sans `DJANGO_EMAIL_HOST`, l'e-mail s'affiche dans la console. **En production, renseignez `DJANGO_EMAIL_*`**, sinon rien n'arrive. Un compte sans adresse e-mail ne peut pas l'utiliser : ajoutez-la dans l'administration.
+   - Les inscriptions et les demandes de réinitialisation sont plafonnées par IP (et par adresse e-mail pour ces dernières).
+
+   L'administration permet aussi de créer des comptes. Elle n'est **pas** sous `/admin/` : son adresse est `/<DJANGO_ADMIN_URL>/` (en développement, sans réglage : `/espace-cl-dev/`), voir [Configuration](#configuration-env).
 2. **Premier lancement** : l'accueil convertit les cours un par un et affiche une barre de progression (annulable). Les pages sont ensuite servies depuis le cache.
 3. **Cours** : choisissez une carte sur l'accueil, naviguez par sections, recherchez avec `/` ou `Ctrl + K`.
 4. **Éditeurs** : bouton `</>` en haut d'un cours, ou directement <http://127.0.0.1:8000/editor/codelab-js/> (les anciennes adresses `/editor/`, `/editor/python/` et `/editor/typescript/` redirigent vers les nouvelles). Le commutateur **Web | Python | TypeScript** passe de l'un à l'autre (détails : [Les éditeurs en ligne](#les-éditeurs-en-ligne)).

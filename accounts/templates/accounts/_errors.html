@@ -1,0 +1,6 @@
+{% if form.non_field_errors or throttle_message %}
+<div class="auth-error" role="alert">
+    {% if throttle_message %}<p>{{ throttle_message }}</p>{% endif %}
+    {% for error in form.non_field_errors %}<p>{{ error }}</p>{% endfor %}
+</div>
+{% endif %}

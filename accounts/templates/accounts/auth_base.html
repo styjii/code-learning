@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% comment %}Carte commune aux pages de compte (même apparence que la connexion).{% endcomment %}
+
+{% block title %}{% block auth_title %}{% endblock %} · Langage Learning{% endblock %}
+{% block styles %}<link rel="stylesheet" href="{% static 'accounts/css/login.css' %}">{% endblock %}
+
+{% block body %}
+<main class="auth">
+    <div class="auth-theme">{% include "partials/theme_toggle.html" %}</div>
+
+    <section class="auth-card" aria-labelledby="auth-title">
+        <div class="brand">
+            {% include "partials/logo.html" with logo_id="login" %}
+            <span>Langage Learning</span>
+        </div>
+
+        <h1 id="auth-title">{% block auth_heading %}{% endblock %}</h1>
+        {% block auth_content %}{% endblock %}
+    </section>
+</main>
+{% endblock %}
+
+{% block scripts %}<script type="module" src="{% static 'accounts/js/login.js' %}"></script>{% endblock %}

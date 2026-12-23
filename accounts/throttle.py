@@ -168,6 +168,12 @@ class LoginThrottle:
                 _refund(scope.counter_key)
 
 
+# --- limitation simple (inscription, réinitialisation) ------------------------------------------------
+def allow(action: str, identifier: str, limit: int, window: int) -> bool:
+    """Compte une action de façon atomique ; False au-delà de ``limit`` par fenêtre de ``window`` secondes."""
+    return _hit(f"rate:{action}:{_digest(identifier)}", window) <= limit
+
+
 # --- appareil de confiance -----------------------------------------------------------------------------
 def _device_cookie(username: str) -> str:
     return "ld_" + _digest(normalize_username(username))[:16]

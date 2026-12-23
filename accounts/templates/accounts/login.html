@@ -47,6 +47,11 @@
             <button type="submit" class="btn btn-primary auth-submit" id="login-submit"{% if locked %} disabled aria-disabled="true"{% endif %}>Se connecter</button>
             <p class="auth-lock" id="lock-hint" role="timer" aria-live="off"{% if not locked %} hidden{% endif %}>{% if locked %}Connexion indisponible. Réessayez dans {{ lock_time }}.{% endif %}</p>
         </form>
+
+        <p class="auth-links"><a href="{% url 'password_reset' %}">Mot de passe oublié ?</a></p>
+        {% if registration_open %}
+        <p class="auth-links">Pas encore de compte ? <a href="{% url 'register' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Créer un compte</a></p>
+        {% endif %}
     </section>
 </main>
 {% endblock %}

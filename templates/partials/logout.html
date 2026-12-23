@@ -6,6 +6,11 @@
     </button>
 </form>
 {% else %}
+{% if registration_open %}
+<a class="icon-btn" href="{% url 'register' %}" title="Créer un compte" aria-label="Créer un compte">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6.5 7-6.5s7 2.5 7 6.5M19 8v6M16 11h6"/></svg>
+</a>
+{% endif %}
 <a class="icon-btn" href="{% url 'login' %}" title="Se connecter" aria-label="Se connecter">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l-5-5 5-5M5 12h12"/></svg>
 </a>
