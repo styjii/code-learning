@@ -249,7 +249,9 @@ class EnvExampleTests(SimpleTestCase):
         super().setUpClass()
         path = Path(settings.BASE_DIR) / ".env.example"
         assert path.is_file(), ".env.example est introuvable à la racine du projet."
-        cls.text = path.read_text(encoding="utf-8")
+        # Octets bruts : read_text() convertirait « \r\n » en « \n » et masquerait des fins de ligne Windows,
+        # qui laissent un « \r » dans les valeurs lues par « source .env » ou « docker --env-file ».
+        cls.text = path.read_bytes().decode("utf-8")
         cls.values = dotenv_values(path)
         cls.active = set(cls.values)
         cls.optional = set(re.findall(r"^# ((?:DJANGO|EDITOR)_[A-Z_]+)=", cls.text, re.M))  # « # NOM=valeur »
@@ -269,7 +271,7 @@ class EnvExampleTests(SimpleTestCase):
 
     def test_file_is_well_formed(self):
         self.assertEqual([name for name, value in self.values.items() if value is None], [])
-        self.assertNotIn("\r", self.text)
+        self.assertNotIn("\r", self.text, ".env.example doit avoir des fins de ligne LF (voir .gitattributes)")
 
     def test_no_secret_in_the_template(self):
         sensitive = re.compile(r"SECRET|PASSWORD|TOKEN|KEY")

@@ -1,0 +1,3 @@
+# Les modèles de configuration restent en LF sur toutes les plateformes : un « \r » en fin de ligne
+# serait lu comme partie de la valeur par « source .env » et « docker --env-file ».
+.env.example text eol=lf
